@@ -62,7 +62,6 @@ struct Fleet {
     models: [Handle<Mesh>; 4],
     shuttle: Handle<Mesh>,
     habitat: Handle<Mesh>,
-    spare: Handle<Mesh>,
     paint: Handle<Hull>,
     valid: Handle<Hull>,
     invalid: Handle<Hull>,
@@ -172,16 +171,11 @@ fn setup(
         machinery: machinery.clone(),
     };
     let paint = paints.add(surface(Vec4::ZERO));
-    commands.spawn((
-        Mesh3d(meshes.add(shipyard::backbone())),
-        MeshMaterial3d(paint.clone()),
-    ));
     commands.insert_resource(Fleet {
         models: Kind::ALL.map(|kind| meshes.add(shipyard::structure(kind))),
         shuttle: meshes.add(shipyard::shuttle()),
         habitat: meshes.add(shipyard::habitat()),
         paint,
-        spare: meshes.add(shipyard::spare()),
         valid: paints.add(surface(Vec4::new(0.04, 1.1, 1.8, 0.76))),
         invalid: paints.add(surface(Vec4::new(2., 0.11, 0.06, 0.84))),
         space,
@@ -203,32 +197,20 @@ fn build(
     }
     let s = &city.0;
     let paint = MeshMaterial3d(fleet.paint.clone());
-    for (i, p) in station::PORTS[..12].iter().enumerate() {
-        if !s.structures.iter().any(|node| node.position == *p) {
-            commands.spawn((
-                Built,
-                Mesh3d(fleet.spare.clone()),
-                paint.clone(),
-                Transform::from_translation((*p).into())
-                    .with_rotation(Quat::from_rotation_y(i as f32 * std::f32::consts::PI / 6.)),
-            ));
-        }
-    }
     for node in &s.structures {
         let mut base = commands.spawn((
             Built,
             Structure(node.id),
             Mesh3d(fleet.models[node.kind as usize].clone()),
             paint.clone(),
-            Transform::from_translation(node.position.into())
-                .with_rotation(port_rotation(node.position)),
+            Transform::from_translation(node.position.into()),
         ));
         if node.kind == Kind::Backend {
             base.with_child((
                 Rotating,
                 Mesh3d(fleet.habitat.clone()),
                 paint.clone(),
-                Transform::from_xyz(0., 0.54, 0.),
+                Transform::from_scale(Vec3::splat(0.32)),
             ));
         }
     }
@@ -273,13 +255,20 @@ fn preview(
         } else {
             &fleet.invalid
         };
-        commands.spawn((
+        let mut base = commands.spawn((
             Blueprint,
             Mesh3d(fleet.models[ghost.kind as usize].clone()),
             MeshMaterial3d(color.clone()),
-            Transform::from_translation(ghost.position)
-                .with_rotation(port_rotation(ghost.position.into())),
+            Transform::from_translation(ghost.position),
         ));
+        if ghost.kind == Kind::Backend {
+            base.with_child((
+                Rotating,
+                Mesh3d(fleet.habitat.clone()),
+                MeshMaterial3d(color.clone()),
+                Transform::from_scale(Vec3::splat(0.32)),
+            ));
+        }
     }
 }
 
@@ -297,7 +286,7 @@ fn animate(
             pose.translation = camera.translation
         }
         if ring {
-            pose.rotation = Quat::from_rotation_y(t * 0.31)
+            pose.rotation = Quat::from_rotation_x(0.54) * Quat::from_rotation_y(t * 0.15)
         }
         if let Some(lane) = route {
             let u = (t * 1.9 / lane.0.distance(lane.1) + lane.0.x * 0.125).rem_euclid(1.);
@@ -305,8 +294,4 @@ fn animate(
             pose.look_to(lane.at(u + 0.001) - lane.at(u), Vec3::Y);
         }
     }
-}
-
-fn port_rotation(p: station::Point) -> Quat {
-    Quat::from_rotation_y(station::port(p).unwrap_or(0) as f32 * std::f32::consts::PI / 6.)
 }

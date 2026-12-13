@@ -270,7 +270,7 @@ impl Yard {
             );
         }
     }
-    /// An empty hardpoint still has life support, utility runs and a docking collar.
+    /// A pressurized sector of the centrifuge with utility runs and a docking collar.
     fn coupling(&mut self) {
         self.cabin(Vec3::ZERO, Vec3::new(4.40, 1.38, 2.07), STEEL);
         self.cabin(Vec3::NEG_Y * 0.10, Vec3::new(2.78, 1.41, 2.31), GRAPHITE);
@@ -436,6 +436,22 @@ impl Yard {
     fn array(&mut self) {
         self.service_module();
         for side in [-1., 1.] {
+            self.mount(Vec3::ZERO, Quat::from_rotation_y(side * FRAC_PI_2), |y| {
+                y.girder(Vec3::Z * 2.1, Vec3::Z * 5.62, 0.14, 8);
+                for sign in [-1., 1.] {
+                    y.mount(
+                        Vec3::new(sign * 1.30, 0., 3.86),
+                        Quat::from_rotation_z(0.31 * sign),
+                        |y| {
+                            for j in -1..=1 {
+                                let base = Vec3::Z * (j as f32 * 1.16);
+                                y.panel(base, Vec3::new(2.08, 0.08, 1.11), BRASS);
+                                y.panel(base, Vec3::new(2.01, 0.095, 1.04), [0., 0., 0., -2.]);
+                            }
+                        },
+                    );
+                }
+            });
             self.mount(
                 Vec3::new(1.14 * side, 0.88, 0.15),
                 Quat::from_rotation_x(FRAC_PI_2),
@@ -539,13 +555,7 @@ pub fn structure(kind: Kind) -> Mesh {
     y.finish()
 }
 
-pub fn spare() -> Mesh {
-    let mut y = Yard::default();
-    y.coupling();
-    y.finish()
-}
-
-pub fn backbone() -> Mesh {
+pub fn habitat() -> Mesh {
     let mut y = Yard::default();
     // Dual tracks encircle a latticed pressure tunnel. The outer faces carry
     // berthing arms and beacons, the inner ones the fast passenger loop.
@@ -650,50 +660,12 @@ pub fn backbone() -> Mesh {
                     WARM,
                 );
             }
-            if i == 3 || i == 9 {
-                y.girder(Vec3::Z * 11.71, Vec3::Z * 15.5, 0.14, 8);
-                for sign in [-1., 1.] {
-                    y.mount(
-                        Vec3::new(sign * 1.30, 0., 13.72),
-                        Quat::from_rotation_z(0.31 * sign),
-                        |y| {
-                            for j in -1..=1 {
-                                let base = Vec3::Z * (j as f32 * 1.16);
-                                y.panel(base, Vec3::new(2.08, 0.08, 1.11), BRASS);
-                                y.panel(base, Vec3::new(2.01, 0.095, 1.04), [0., 0., 0., -2.]);
-                            }
-                        },
-                    );
-                }
-            }
+            y.mount(Vec3::Z * 10.5, Quat::IDENTITY, Yard::coupling);
         });
     }
     y.finish()
 }
 
-pub fn habitat() -> Mesh {
-    let mut y = Yard::default();
-    y.ring(2.88, 0., 0.65, 0.34, GRAPHITE);
-    y.ring(2.92, 0.16, 0.11, 0.06, BRASS);
-    y.ring(2.83, 0.23, 0.056, 0.04, ICE);
-    y.ring(2.96, -0.16, 0.08, 0.049, WARM);
-    for i in 0..16 {
-        let a = i as f32 * TAU / 16.;
-        y.mount(polar(2.75, 0., a), Quat::from_rotation_y(a), |y| {
-            y.cabin(
-                Vec3::ZERO,
-                Vec3::new(0.77, 0.65, 0.84),
-                if i % 4 == 0 { BRASS } else { CERAMIC },
-            );
-            y.panel(Vec3::new(0., 0., 0.427), Vec3::new(0.7, 0.26, 0.02), GLASS);
-            y.panel(Vec3::new(0., 0.34, 0.), Vec3::new(0.53, 0.05, 0.23), STEEL);
-            if i % 2 == 0 {
-                y.panel(Vec3::new(0., 0.4, 0.), Vec3::new(0.24, 0.06, 0.064), WARM);
-            }
-        });
-    }
-    y.finish()
-}
 pub fn shuttle() -> Mesh {
     let mut y = Yard::default();
     y.block(Vec3::ZERO, Vec3::new(0.16, 0.1, 0.45), 0., CERAMIC);
