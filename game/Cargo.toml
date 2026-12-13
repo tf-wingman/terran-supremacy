@@ -17,7 +17,7 @@ bevy = { version = "0.17.3", default-features = false, features = [
     "bevy_core_pipeline", "bevy_gilrs", "bevy_image", "bevy_light",
     "bevy_log", "bevy_mesh", "bevy_pbr", "bevy_post_process",
     "bevy_render", "bevy_shader", "bevy_window", "bevy_winit",
-    "multi_threaded", "wayland", "x11",
+    "jpeg", "multi_threaded", "wayland", "x11",
 ] }
 bevy_egui = { version = "0.38", default-features = false, features = ["render", "default_fonts"] }
 ehttp = "0.6"
