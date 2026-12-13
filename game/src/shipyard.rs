@@ -14,7 +14,7 @@ const CERAMIC: Paint = [0.73, 0.81, 0.90, 0.];
 const SILVER: Paint = [0.32, 0.41, 0.52, 0.];
 const STEEL: Paint = [0.11, 0.16, 0.24, 0.];
 const GRAPHITE: Paint = [0.029, 0.047, 0.083, 0.];
-const GLASS: Paint = [0.014, 0.065, 0.12, 0.];
+const GLASS: Paint = [0.014, 0.065, 0.12, -1.];
 const BRASS: Paint = [0.86, 0.373, 0.072, 0.];
 const ICE: Paint = [0.16, 0.78, 1., 4.8];
 const WARM: Paint = [1., 0.46, 0.12, 4.];
@@ -27,6 +27,7 @@ struct Yard {
     pos: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     colors: Vec<Paint>,
+    uv: Vec<[f32; 2]>,
     indices: Vec<u32>,
 }
 
@@ -46,6 +47,7 @@ impl Yard {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
         .with_inserted_indices(Indices::U32(self.indices))
     }
     fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, paint: Paint) {
@@ -53,6 +55,21 @@ impl Yard {
         let n = (b - a).cross(d - a).normalize_or_zero();
         if n == Vec3::ZERO {
             return;
+        }
+        let v = n.abs();
+        let axis = if v.x > v.y && v.x > v.z {
+            0
+        } else if v.y > v.z {
+            1
+        } else {
+            2
+        };
+        for p in [a, b, c, d] {
+            self.uv.push(match axis {
+                0 => [p.z, p.y],
+                1 => [p.x, p.z],
+                _ => [p.x, p.y],
+            });
         }
         self.pos.extend([a, b, c, d].map(<[f32; 3]>::from));
         self.normals.extend([n.to_array(); 4]);
@@ -331,7 +348,7 @@ impl Yard {
                     q + rot * Vec3::Y * 0.051,
                     Vec3::new(1.67, 0.027, 0.88),
                     rot,
-                    [0.028, 0.085, 0.38, 0.23],
+                    [0.028, 0.085, 0.38, -2.],
                 );
                 for k in -2..=2 {
                     self.slab(

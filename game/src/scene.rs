@@ -44,6 +44,12 @@ impl Material for Space {
 struct Hull {
     #[uniform(0)]
     tint: Vec4,
+    #[texture(1)]
+    #[sampler(2)]
+    ceramic: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    machinery: Handle<Image>,
 }
 impl Material for Hull {
     fn fragment_shader() -> ShaderRef {
@@ -78,6 +84,9 @@ impl Plugin for ScenePlugin {
         embedded_asset!(app, "sky.wgsl");
         embedded_asset!(app, "assets/nebula.jpg");
         embedded_asset!(app, "hull.wgsl");
+        embedded_asset!(app, "assets/ceramic.jpg");
+        embedded_asset!(app, "assets/machinery.jpg");
+        app.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
         embedded_asset!(app, "assets/2k_earth_daymap.jpg");
         app.init_resource::<City>()
             .init_resource::<Preview>()
@@ -110,6 +119,7 @@ fn setup(
         .unwrap();
     commands.spawn((
         SpaceDome,
+        bevy::light::NotShadowCaster,
         Mesh3d(meshes.add(dome)),
         MeshMaterial3d(space.clone()),
     ));
@@ -137,17 +147,36 @@ fn setup(
     ));
     #[cfg(feature = "webgl")]
     camera.insert(Msaa::Off);
+    commands.spawn((
+        DirectionalLight {
+            shadows_enabled: true,
+            shadow_depth_bias: 0.002,
+            shadow_normal_bias: 1.1,
+            ..default()
+        },
+        Transform::from_xyz(0.72, 0.45, -0.66).looking_at(Vec3::ZERO, Vec3::Y),
+        bevy::light::CascadeShadowConfigBuilder {
+            num_cascades: if cfg!(feature = "webgl") { 1 } else { 2 },
+            first_cascade_far_bound: 17.,
+            maximum_distance: 54.,
+            ..default()
+        }
+        .build(),
+    ));
+    let ceramic = server.load("embedded://terran/assets/ceramic.jpg");
+    let machinery = server.load("embedded://terran/assets/machinery.jpg");
+    let surface = |tint| Hull {
+        tint,
+        ceramic: ceramic.clone(),
+        machinery: machinery.clone(),
+    };
     commands.insert_resource(Fleet {
         models: Kind::ALL.map(|kind| meshes.add(shipyard::structure(kind))),
         shuttle: meshes.add(shipyard::shuttle()),
         habitat: meshes.add(shipyard::habitat()),
-        paint: paints.add(Hull { tint: Vec4::ZERO }),
-        valid: paints.add(Hull {
-            tint: Vec4::new(0.04, 1.1, 1.8, 0.76),
-        }),
-        invalid: paints.add(Hull {
-            tint: Vec4::new(2., 0.11, 0.06, 0.84),
-        }),
+        paint: paints.add(surface(Vec4::ZERO)),
+        valid: paints.add(surface(Vec4::new(0.04, 1.1, 1.8, 0.76))),
+        invalid: paints.add(surface(Vec4::new(2., 0.11, 0.06, 0.84))),
         space,
     });
 }
