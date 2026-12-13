@@ -1,4 +1,6 @@
 //! Loopback-only local service for Terran Supremacy.
+mod reports;
+mod runtime;
 use axum::{
     Json, Router,
     body::Body,
@@ -19,6 +21,7 @@ use tower_http::services::ServeDir;
 
 #[derive(Clone)]
 struct Service {
+    project: PathBuf,
     db: PgPool,
     changes: watch::Sender<i64>,
 }
@@ -151,7 +154,12 @@ pub async fn run() -> anyhow::Result<()> {
     sqlx::migrate!().run(&db).await?;
     sqlx::query("INSERT INTO orbit.station(slug,snapshot) VALUES('meridian',$1) ON CONFLICT(slug) DO NOTHING")
         .bind(DbJson(Station::default())).execute(&db).await?;
+    let project = env::var_os("TERRAN_PROJECT").map(PathBuf::from).unwrap_or(
+        PathBuf::from(env::var("HOME")?).join(".local/share/terran-supremacy/port-meridian"),
+    );
+    tokio::fs::create_dir_all(&project).await?;
     let s = Service {
+        project: project.canonicalize()?,
         changes: watch::channel(
             read(&db)
                 .await
@@ -167,6 +175,11 @@ pub async fn run() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/api/station", get(snapshot).post(edit))
         .route("/api/live", get(live))
+        .route("/api/reports", get(reports::archive).post(reports::create))
+        .route(
+            "/api/reports/{id}/export",
+            axum::routing::post(reports::export),
+        )
         .fallback_service(ServeDir::new(web))
         .layer(middleware::from_fn_with_state(port, guard))
         .with_state(s);
