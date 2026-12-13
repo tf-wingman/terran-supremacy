@@ -214,7 +214,14 @@ impl Glass {
             x += spacing(key, caption);
         }
     }
-    fn header(&self, city: &Station, rig: &Flight, sync: &SyncState, preview: &Preview) {
+    fn header(
+        &self,
+        city: &Station,
+        rig: &Flight,
+        sync: &SyncState,
+        preview: &Preview,
+        connected: bool,
+    ) {
         self.fade(0., 144., ink(225), C::TRANSPARENT);
         self.logo(34., 45.);
         self.text(88., 38., A::LEFT_CENTER, "TERRAN SUPREMACY", 23., WHITE);
@@ -231,7 +238,16 @@ impl Glass {
             12.,
             GREY,
         );
-        if self.w > 940. {
+        if !connected {
+            self.text(
+                self.w / 2.,
+                44.,
+                A::CENTER_CENTER,
+                "CONNECT A CONTROLLER  /  PRESS ANY BUTTON",
+                14.,
+                GOLD,
+            );
+        } else if self.w > 940. {
             let mid = self.w / 2.;
             let orientation = (-rig.yaw.to_degrees()).rem_euclid(360.);
             for tick in -13..=13 {
@@ -368,7 +384,7 @@ impl Glass {
     }
 }
 impl Glass {
-    fn instruments(&self, s: &Station, f: &Flight, pad: &Pad) {
+    fn instruments(&self, s: &Station, f: &Flight) {
         self.fade(self.h - 174., 174., C::TRANSPARENT, ink(244));
         self.line(
             [32., self.h - 66.],
@@ -405,18 +421,6 @@ impl Glass {
             self.circle(x, y, 1.7, WHITE);
         }
         self.compass(s, f);
-        if !pad.connected {
-            let x = self.w / 2.;
-            self.box_at(x - 170., self.h - 111., 340., 28., ink(220));
-            self.text(
-                x,
-                self.h - 97.,
-                A::CENTER_CENTER,
-                "CONNECT A CONTROLLER  /  PRESS ANY BUTTON",
-                12.,
-                GOLD,
-            );
-        }
         self.legend(&[
             ("L1 R1", "Target"),
             ("X", "Inspect"),
@@ -750,7 +754,7 @@ fn draw(
     };
     let city = &data.city.0;
     let f = &data.flight;
-    ui.header(city, f, &data.sync, &data.preview);
+    ui.header(city, f, &data.sync, &data.preview, data.pad.connected);
     match deck.page {
         Page::Flight => {
             if f.labels {
@@ -784,7 +788,7 @@ fn draw(
                     ui.marker(x, y, &name_tag(n), Some(n.id) == f.selected, &mut taken);
                 }
             }
-            ui.instruments(city, f, &data.pad);
+            ui.instruments(city, f);
         }
         Page::Wheel => ui.wheel(&deck, city, f),
         Page::Read | Page::Help => ui.reader(&mut deck),
