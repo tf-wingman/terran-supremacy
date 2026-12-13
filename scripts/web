@@ -6,13 +6,15 @@ export PATH="$HOME/.cargo/bin:$PATH"
 target=wasm32-unknown-unknown
 out="${CARGO_TARGET_DIR:-target}/$target/release"
 bind() {
-    wasm-bindgen --target no-modules --no-typescript --no-modules-global "$1" \
+    wasm-bindgen --remove-name-section --target no-modules --no-typescript --no-modules-global "$1" \
         --out-dir "$2" --out-name "$3" "$out/$4.wasm"
 }
-cargo build --locked -p terran-launcher --target "$target" --release
+# Let wasm-bindgen read the final target_features section before trimming names.
+cargo rustc --locked -p terran-launcher --target "$target" --release -- -C strip=none
 bind launch web/pkg launcher terran-launcher
 for backend in webgpu webgl; do
     if [[ $# != 0 && $1 != "$backend" ]]; then continue; fi
-    cargo build --locked -p terran --bin terran --no-default-features --features "$backend" --target "$target" --release
+    cargo rustc --locked -p terran --bin terran --no-default-features --features "$backend" \
+        --target "$target" --release -- -C strip=none
     bind start_game "web/pkg/$backend" terran terran
 done
