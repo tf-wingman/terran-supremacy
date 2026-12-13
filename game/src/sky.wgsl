@@ -161,7 +161,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dir=normalize(in.world_position.xyz-view.world_position);
     let t=globals.time;
     let bg=deep_space(dir,t);
-    let axis=normalize(vec3(0.346,-0.14,-1.));
+    let axis=normalize(vec3(0.374,-0.32,-1.));
     let horizontal=normalize(cross(axis,vec3(0.,1.,0.)));
     let vertical=cross(horizontal,axis);
     let facing=dot(axis,dir);

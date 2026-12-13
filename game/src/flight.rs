@@ -82,9 +82,9 @@ impl Default for Flight {
             aim: None,
             labels: true,
             yaw: 0.,
-            pitch: 0.35,
-            distance: 29.2,
-            pivot: Vec3::Y * 1.6,
+            pitch: 0.505,
+            distance: 31.8,
+            pivot: Vec3::Y * 1.1,
             locked: true,
             overview: true,
         }
