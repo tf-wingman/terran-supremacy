@@ -208,36 +208,64 @@ impl Default for Station {
                 "Harbor Core",
                 Backend,
                 "Rust",
-                PORTS[12],
+                [0., 0., 0.],
                 "Coordinate ships and docking reservations. Prevent overlapping bookings.",
             ),
             (
                 "Arrivals",
                 Frontend,
                 "TypeScript",
-                PORTS[10],
+                [-11.5, 0., 0.],
                 "Display arrivals and delays to the harbor master.",
             ),
             (
                 "Berth Registry",
                 Database,
                 "PostgreSQL",
-                PORTS[2],
+                [9., 0., 0.],
                 "Store berths and their reservation history.",
             ),
             (
                 "Dock Control",
                 Module,
                 "Scheduling",
-                PORTS[8],
+                [0., 0., -8.],
                 "Assign an available berth to each ship.",
             ),
             (
                 "Relay",
                 Module,
                 "Notifications",
-                PORTS[4],
+                [9., 0., -8.],
                 "Notify crews when a berth becomes available.",
+            ),
+            (
+                "Crew Access",
+                Module,
+                "Authentication",
+                [-11.5, 6.5, 0.],
+                "Only the harbor master can override a docking assignment.",
+            ),
+            (
+                "Telemetry",
+                Module,
+                "Monitoring",
+                [0., -6.5, 0.],
+                "Flag delays and stalled bookings for the operations team.",
+            ),
+            (
+                "Vessel Index",
+                Database,
+                "SQLite",
+                [0., 0., 8.],
+                "Look up vessel size and clearance before confirming a berth.",
+            ),
+            (
+                "Dispatch",
+                Module,
+                "Messaging",
+                [9., -6.5, -8.],
+                "Queue notifications while a ship is out of range.",
             ),
         ] {
             s.edit(Edit::Add(kind, tech.into(), pos)).unwrap();
@@ -251,6 +279,10 @@ impl Default for Station {
             (1, 4, Uses),
             (4, 5, Publishes),
             (5, 3, Reads),
+            (2, 6, Uses),
+            (1, 7, Publishes),
+            (1, 8, Reads),
+            (5, 9, Publishes),
         ] {
             s.edit(Edit::Connect(Link { from, to, relation })).unwrap();
         }
@@ -294,12 +326,6 @@ impl Station {
     ) -> Result<(), &'static str> {
         if point.iter().any(|n| !n.is_finite() || n.abs() > 120.) {
             return Err("Outside the construction zone");
-        }
-        if port(point).is_none()
-            && point[1].abs() < 3.0
-            && (point[0].hypot(point[2]) - 10.5).abs() < 3.45
-        {
-            return Err("Use L1 or R1 to snap to an orbital port");
         }
         for s in &self.structures {
             if Some(s.id) == moving {
@@ -421,20 +447,16 @@ impl Station {
 mod tests {
     use super::*;
     #[test]
-    fn port_cycle_skips_occupied_bays_and_allows_full_ring() {
-        let mut city = Station::default();
-        let mut p = PORTS[12];
-        for _ in 0..8 {
-            p = city.next_port(Kind::Backend, None, p, 1).unwrap();
-            city.edit(Edit::Add(Kind::Backend, "Rust".into(), p))
-                .unwrap();
-        }
-        assert_eq!(city.next_port(Kind::Module, None, p, -1), None);
-        assert_eq!(
-            city.next_port(Kind::Backend, Some(1), p, -1),
-            Some(PORTS[12])
+    fn starter_station_is_connected_across_three_axes() {
+        let s = Station::default();
+        assert!(
+            s.structures
+                .iter()
+                .all(|node| s.touching(node.id).next().is_some())
         );
-        assert!(city.placement(Kind::Backend, None, [0., 1., 9.]).is_err());
+        for axis in 0..3 {
+            assert!(s.structures.iter().any(|node| node.position[axis] != 0.));
+        }
     }
     #[test]
     fn attachment_is_all_or_nothing_in_both_directions() {
@@ -518,7 +540,7 @@ mod tests {
         })
         .unwrap();
         assert!(s.get(1).is_none());
-        assert_eq!(s.get(6).unwrap().id, 6);
+        assert!(s.get(before.next_structure_id()).is_some());
         assert_eq!(
             serde_json::from_str::<Station>(&serde_json::to_string(&s).unwrap()).unwrap(),
             s

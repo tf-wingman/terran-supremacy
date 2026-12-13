@@ -235,7 +235,7 @@ mod tests {
         let city = Station::default();
         let mut f = Flight::default();
         f.cycle(&city, -1);
-        assert_eq!(f.selected, Some(5));
+        assert_eq!(f.selected, city.structures.last().map(|n| n.id));
         f.fly(
             &city,
             &Pad {

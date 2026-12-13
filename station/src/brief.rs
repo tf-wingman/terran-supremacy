@@ -278,7 +278,7 @@ mod tests {
                 runtime: Runtime::Local,
             };
             let b = s.brief(r).unwrap();
-            assert_eq!(b.context["structures"].as_array().unwrap().len(), 2);
+            assert_eq!(b.context["structures"].as_array().unwrap().len(), 3);
             assert!(b.prompt().contains("Harbor Core"));
             assert!(!b.prompt().contains("Dock Control"));
             assert!(!b.prompt().contains("position"));
