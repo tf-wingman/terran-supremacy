@@ -627,7 +627,7 @@ impl Glass {
     }
 }
 
-const HELP: &str = "Flight\n\nLeft stick    Fly forward, backward or sideways\nRight stick    Orbit a target or look around in free flight\nL2 / R2    Descend / ascend\nL1 / R1    Focus the previous / next structure\nL3    Center on the structure in the reticle\nD-pad left / right    Zoom out / in\nD-pad down    Show or hide names\nCircle    Return to overview\nR3    Cinematic view. Press a face button to return.\n\nConstruction\n\nSquare opens construction. Choose a structure and technology, position it with the sticks and triggers, then press Cross to confirm. L1 / R1 cycle open docks on the selected structure along all three axes. Use the D-pad for precise adjustments in free space. For routes, select the source, choose Draw route, then pick the destination and relationship.\n\nDesign\n\nCross inspects a target. Triangle opens agent actions. Use the right stick or D-pad to choose an action. Change scope to include the entire station. Local outlines use only diagram data. The service saves reports to the archive. Square exports the open report into DIRECTIVES.\n\nOptions opens backgrounds, runtimes, recent reports and view settings.";
+const HELP: &str = "Flight\n\nLeft stick    Fly forward, backward or sideways\nRight stick    Orbit a target or look around in free flight\nL2 / R2    Descend / ascend\nL1 / R1    Focus the previous / next structure\nL3    Center on the structure in the reticle\nD-pad left / right    Zoom out / in\nD-pad down    Show or hide names\nCircle    Return to overview\nR3    Cinematic view. Press a face button to return.\n\nConstruction\n\nSquare opens construction. Choose a structure and technology, position it with the sticks and triggers, then press Cross to confirm. L1 / R1 cycle open docks on the selected structure along all three axes. While adding a structure, Triangle cycles relationships including no route. Square reverses the direction. Use the D-pad for precise adjustments in free space. For routes, select the source, choose Draw route, then pick the destination and relationship.\n\nDesign\n\nCross inspects a target. Triangle opens agent actions. Use the right stick or D-pad to choose an action. Change scope to include the entire station. Local outlines use only diagram data. The service saves reports to the archive. Square exports the open report into DIRECTIVES.\n\nOptions opens backgrounds, runtimes, recent reports and view settings.";
 
 pub struct HudPlugin;
 impl Plugin for HudPlugin {
@@ -742,7 +742,34 @@ fn draw(
                 } else {
                     "BLOCKED  /  MOVE CLEAR"
                 };
-                ui.fade(ui.h - 167., 167., C::TRANSPARENT, ink(250));
+                ui.fade(ui.h - 237., 100., C::TRANSPARENT, ink(218));
+                ui.fade(ui.h - 137., 137., ink(218), ink(250));
+                let new = g.kind.name();
+                let relation = if let Some(id) = g.moving {
+                    format!(
+                        "Moving {}   /   {} retained routes",
+                        city.get(id).map_or(new, |n| &n.name),
+                        city.touching(id).count()
+                    )
+                } else if let Some(a) = g.attachment {
+                    let existing = city.get(a.anchor).map_or("Missing structure", |n| &n.name);
+                    let (from, to) = if a.from_new {
+                        (new, existing)
+                    } else {
+                        (existing, new)
+                    };
+                    format!("{from}  {}  {to}", a.relation.name().to_lowercase())
+                } else {
+                    "No route".into()
+                };
+                ui.text(
+                    ui.w / 2.,
+                    ui.h - 150.,
+                    A::CENTER_CENTER,
+                    &relation,
+                    24.,
+                    WHITE,
+                );
                 ui.text(
                     ui.w / 2.,
                     ui.h - 117.,
@@ -762,15 +789,19 @@ fn draw(
                     13.,
                     WHITE,
                 );
-                ui.legend(&[
+                let mut buttons = vec![
                     ("LS", "Move"),
                     ("RS", "Orbit"),
                     ("L2 R2", "Height"),
                     ("L1 R1", "Dock"),
-                    ("D-PAD", "Nudge"),
-                    ("X", "Place"),
-                    ("O", "Back"),
-                ]);
+                ];
+                if g.moving.is_none() && g.anchor.is_some() {
+                    buttons.extend([("T", "Route"), ("S", "Reverse")]);
+                } else {
+                    buttons.push(("D-PAD", "Nudge"));
+                }
+                buttons.extend([("X", "Place"), ("O", "Back")]);
+                ui.legend(&buttons);
             }
         }
         _ => ui.list(&deck, city, f),

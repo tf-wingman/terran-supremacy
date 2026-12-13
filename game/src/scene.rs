@@ -20,6 +20,7 @@ pub struct Ghost {
     pub position: Vec3,
     pub moving: Option<Id>,
     pub anchor: Option<Id>,
+    pub attachment: Option<station::Attachment>,
     pub valid: bool,
 }
 

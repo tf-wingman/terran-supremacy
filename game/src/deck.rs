@@ -6,7 +6,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use station::{
-    Edit, Id, Kind, Link, Relation, Sky, Station,
+    Attachment, Edit, Id, Kind, Link, Relation, Sky, Station,
     brief::{Action, Report, Request, Runtime},
 };
 use std::{
@@ -46,7 +46,36 @@ pub struct Placement {
     choice: usize,
     moving: Option<Id>,
     anchor: Option<Id>,
+    relation: Option<Relation>,
+    from_new: bool,
     p: Vec3,
+}
+
+impl Placement {
+    fn attachment(self) -> Option<Attachment> {
+        Some(Attachment {
+            anchor: self.anchor?,
+            relation: self.relation?,
+            from_new: self.from_new,
+        })
+    }
+    fn change_route(&mut self, pad: &Pad) {
+        if self.moving.is_some() || self.anchor.is_none() {
+            return;
+        }
+        if pad.square {
+            self.from_new = !self.from_new;
+        }
+        if pad.triangle {
+            self.relation = match self.relation {
+                None => Some(Relation::Uses),
+                Some(Relation::Uses) => Some(Relation::Reads),
+                Some(Relation::Reads) => Some(Relation::Writes),
+                Some(Relation::Writes) => Some(Relation::Publishes),
+                Some(Relation::Publishes) => None,
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -468,6 +497,14 @@ impl Deck {
             choice,
             moving,
             anchor: dock,
+            relation: if moving.is_some() {
+                None
+            } else if kind == Kind::Database || selected.is_some_and(|n| n.kind == Kind::Database) {
+                Some(Relation::Reads)
+            } else {
+                Some(Relation::Uses)
+            },
+            from_new: kind == Kind::Frontend || selected.is_some_and(|n| n.kind == Kind::Database),
             p,
         });
         self.open(Page::Place, city);
@@ -485,6 +522,7 @@ impl Deck {
             self.close();
             return;
         };
+        draft.change_route(pad);
         rig.orbit(pad.right, dt);
         draft.p += rig.movement(pad) * dt * 8.;
         draft.p += Quat::from_rotation_y(rig.yaw) * Vec3::new(pad.x as f32, 0., pad.y as f32) * 0.5;
@@ -500,16 +538,22 @@ impl Deck {
         }
         draft.p = draft.p.clamp(Vec3::splat(-120.), Vec3::splat(120.));
         rig.pivot = draft.p;
+        if let Some(anchor) = draft.attachment().and_then(|a| s.get(a.anchor)) {
+            let delta = Vec3::from(anchor.position) - draft.p;
+            rig.pivot += delta.clamp_length_max(12.) * 0.45;
+            rig.distance = 20. + (delta.length() - 6.).clamp(0., 9.) * 0.85;
+        }
         if pad.cross {
             let p = (draft.p * 4.).round() * 0.25;
             let edit = if let Some(id) = draft.moving {
                 Edit::Move(id, p.into())
             } else {
-                Edit::Add(
-                    draft.kind,
-                    draft.kind.choices()[draft.choice].into(),
-                    p.into(),
-                )
+                let variant = draft.kind.choices()[draft.choice].into();
+                if let Some(route) = draft.attachment() {
+                    Edit::Attach(draft.kind, variant, p.into(), route)
+                } else {
+                    Edit::Add(draft.kind, variant, p.into())
+                }
             };
             if sync.submit(s, edit) {
                 if draft.moving.is_none() {
@@ -550,6 +594,7 @@ impl Deck {
                     kind: draft.kind,
                     moving: draft.moving,
                     anchor: draft.anchor,
+                    attachment: draft.attachment(),
                     valid: s
                         .placement(draft.kind, draft.moving, position.into())
                         .is_ok(),
@@ -846,6 +891,30 @@ mod tests {
             &city,
         );
         assert_eq!(d.page, Page::Confirm(Action::Audit));
+    }
+    #[test]
+    fn players_can_reverse_a_route_or_build_without_one() {
+        let city = Station::default();
+        let mut d = Deck::default();
+        d.place(&city, &mut Flight::default(), Kind::Database, 0, None);
+        let draft = d.placement.as_mut().unwrap();
+        let route = draft.attachment().unwrap();
+        assert_eq!(route.relation, Relation::Reads);
+        assert_eq!(route.link(10).from, 1);
+        draft.change_route(&Pad {
+            square: true,
+            ..default()
+        });
+        assert_eq!(draft.attachment().unwrap().link(10).from, 10);
+        for _ in 0..3 {
+            draft.change_route(&Pad {
+                triangle: true,
+                ..default()
+            });
+        }
+        assert!(draft.attachment().is_none());
+        d.place(&city, &mut Flight::default(), Kind::Backend, 0, Some(1));
+        assert!(d.placement.unwrap().attachment().is_none());
     }
     #[test]
     fn placement_preview_is_disposable() {
