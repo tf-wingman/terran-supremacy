@@ -29,5 +29,11 @@ pub fn run() {
             deck::DeckPlugin,
             hud::HudPlugin,
         ));
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var_os("TERRAN_MAXIMIZED").is_some() {
+        app.add_systems(Startup, |mut window: Single<&mut Window>| {
+            window.set_maximized(true)
+        });
+    }
     app.run();
 }
