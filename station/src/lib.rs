@@ -71,7 +71,7 @@ impl Kind {
         }
     }
     /// Half extents include the swept volume of the centrifuge and collectors.
-    fn clearance(self) -> Point {
+    pub fn clearance(self) -> Point {
         match self {
             Self::Backend => [4., 2.5, 3.75],
             Self::Frontend => [5.65, 1.5, 3.25],

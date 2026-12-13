@@ -104,6 +104,47 @@ impl Flight {
     pub fn movement(&self, pad: &Pad) -> Vec3 {
         Quat::from_rotation_y(self.yaw) * Vec3::new(pad.left.x, pad.lift, -pad.left.y)
     }
+    /// Find the smallest camera retreat that contains all hulls inside the HUD.
+    /// A corner at camera-space depth z needs an extra z units of retreat.
+    /// Solve both axes together, keeping the starting pivot whenever it fits.
+    fn fit(&mut self, city: &Station, aspect: f32, fov: f32) {
+        if city.structures.is_empty() {
+            return;
+        }
+        let home = Self::default();
+        let slopes = Vec2::new(0.88 * aspect.max(0.15), 0.75) * (fov * 0.5).tan();
+        let view = self.rotation().inverse();
+        let mut far = Vec2::NEG_INFINITY;
+        let mut near = Vec2::INFINITY;
+        let mut low = Vec3::INFINITY;
+        let mut high = Vec3::NEG_INFINITY;
+        for node in &city.structures {
+            let p = Vec3::from(node.position);
+            low = low.min(p);
+            high = high.max(p);
+            let size = Vec3::from(node.kind.clearance());
+            for i in 0..8 {
+                let signs = Vec3::new(
+                    if i & 1 == 0 { -1. } else { 1. },
+                    if i & 2 == 0 { -1. } else { 1. },
+                    if i & 4 == 0 { -1. } else { 1. },
+                );
+                let corner = view * (p + signs * size);
+                far = far.max(corner.truncate() + slopes * corner.z);
+                near = near.min(corner.truncate() - slopes * corner.z);
+            }
+        }
+        let origin = view * (Vec3::ZERO.clamp(low, high) + home.pivot);
+        let depth = (0.5 * (far - near) / slopes)
+            .max_element()
+            .max(origin.z + home.distance);
+        let center = origin
+            .truncate()
+            .max(far - slopes * depth)
+            .min(near + slopes * depth);
+        self.distance = depth - origin.z;
+        self.pivot = self.rotation() * center.extend(origin.z);
+    }
     pub fn home(&mut self) {
         *self = Self {
             labels: self.labels,
@@ -172,7 +213,7 @@ impl Flight {
             self.labels = !self.labels
         }
         if pad.x != 0 {
-            self.distance = (self.distance * 1.25f32.powi(-pad.x)).clamp(2., 150.);
+            self.distance = (self.distance * 1.25f32.powi(-pad.x)).clamp(2., 900.);
             self.overview = false;
         }
         self.look(pad.right, dt);
@@ -192,13 +233,13 @@ pub fn track(
     camera: Single<(&mut Transform, &Projection), With<Camera3d>>,
     window: Single<&Window>,
 ) {
-    let (mut pose, _) = camera.into_inner();
-    let extra = if rig.overview {
-        (1.53 * window.height() / window.width().max(1.)).max(1.)
-    } else {
-        1.
-    };
-    let target = rig.pivot + rig.rotation() * Vec3::Z * rig.distance * extra;
+    let (mut pose, projection) = camera.into_inner();
+    if rig.overview
+        && let Projection::Perspective(lens) = projection
+    {
+        rig.fit(&city.0, window.width() / window.height().max(1.), lens.fov);
+    }
+    let target = rig.position();
     let fraction = 1. - (-time.delta_secs() * 6.9).exp();
     pose.translation = pose.translation.lerp(target, fraction);
     pose.rotation = pose.rotation.slerp(rig.rotation(), fraction);
@@ -260,6 +301,34 @@ mod tests {
             0.05,
         );
         assert!(f.locked);
+    }
+    #[test]
+    fn overview_frames_remote_branches_after_orbit_and_resize() {
+        let mut city = Station::default();
+        let mut f = Flight::default();
+        let fov = 0.77;
+        for p in [[-22.75, 6.5, -23.75], [15.5, 10., -9.75], [111., -89., 42.]] {
+            city.apply(station::Command {
+                revision: city.revision,
+                edit: station::Edit::Add(Kind::Backend, "Rust".into(), p),
+            })
+            .unwrap();
+        }
+        for aspect in [16. / 9., 1., 0.55] {
+            for yaw in [-1.9, 0., 0.77, 2.2] {
+                f.yaw = yaw;
+                f.fit(&city, aspect, fov);
+                for node in &city.structures {
+                    let p = f.rotation().inverse() * (Vec3::from(node.position) - f.position());
+                    let available = -p.z * (fov * 0.5).tan();
+                    assert!(p.x.abs() < available * aspect * 0.88);
+                    assert!(p.y.abs() < available * 0.75);
+                }
+                let eye = f.position();
+                f.fit(&city, aspect, fov);
+                assert!(f.position().distance(eye) < 0.001);
+            }
+        }
     }
     #[test]
     fn drift_is_ignored_and_full_diagonal_input_is_bounded() {

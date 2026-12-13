@@ -117,7 +117,7 @@ fn setup(
         map: server.load("embedded://terran/assets/2k_earth_daymap.jpg"),
         nebula: server.load("embedded://terran/assets/nebula.jpg"),
     });
-    let dome = Sphere::new(540.)
+    let dome = Sphere::new(1800.)
         .mesh()
         .uv(32, 16)
         .with_inverted_winding()
@@ -133,7 +133,7 @@ fn setup(
         Projection::Perspective(PerspectiveProjection {
             fov: 0.77,
             near: 0.04,
-            far: 900.,
+            far: 2400.,
             ..default()
         }),
         Transform::from_xyz(0., 11.6, 27.5).looking_at(Vec3::Y * 1.6, Vec3::Y),
