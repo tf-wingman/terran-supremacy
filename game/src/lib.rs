@@ -1,6 +1,7 @@
 //! Bevy systems shared by native and WebAssembly clients.
 mod deck;
 mod flight;
+mod hud;
 mod link;
 mod scene;
 mod shipyard;
@@ -26,6 +27,7 @@ pub fn run() {
             link::LinkPlugin,
             flight::FlightPlugin,
             deck::DeckPlugin,
+            hud::HudPlugin,
         ));
     app.run();
 }
