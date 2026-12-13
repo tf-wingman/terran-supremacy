@@ -4,29 +4,26 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[lib]
-crate-type = ["cdylib", "rlib"]
+[features]
+default = ["webgpu"]
+webgpu = ["bevy/webgpu"]
+webgl = ["bevy/webgl2"]
 
 [dependencies]
 station.workspace = true
 serde_json.workspace = true
-bevy_app = "0.17.3"
-bevy_ecs = "0.17.3"
-bevy_math = "0.17.3"
-bevy_input = "0.17.3"
-bevy_gilrs = "0.17.3"
-bevy_time = "0.17.3"
-bevy_transform = "0.17.3"
-bytemuck = { version = "1", features = ["derive"] }
-eframe = { version = "0.33.3", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
-egui-wgpu = "0.33.3"
-wgpu = { version = "27", features = ["webgl", "webgpu"] }
+bevy = { version = "0.17.3", default-features = false, features = [
+    "std", "async_executor", "bevy_asset", "bevy_camera", "bevy_color",
+    "bevy_core_pipeline", "bevy_gilrs", "bevy_image", "bevy_light",
+    "bevy_log", "bevy_mesh", "bevy_pbr", "bevy_post_process",
+    "bevy_render", "bevy_shader", "bevy_window", "bevy_winit",
+    "multi_threaded", "wayland", "x11",
+] }
+bevy_egui = { version = "0.38", default-features = false, features = ["render", "default_fonts"] }
 ehttp = "0.6"
 ewebsock = "0.8"
-web-time = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { version = "0.17.3", default-features = false, features = ["web"] }
 wasm-bindgen = "=0.2.130"
-wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Location", "Window", "Document"] }
-console_error_panic_hook = "0.1"
+web-sys = { version = "0.3", features = ["Location", "Window", "Document"] }
