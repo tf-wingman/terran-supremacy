@@ -3,7 +3,7 @@ use bevy::{
     asset::embedded_asset, core_pipeline::tonemapping::Tonemapping, prelude::*,
     render::render_resource::AsBindGroup, shader::ShaderRef,
 };
-use station::{Id, Kind, Sky, Station};
+use station::{Id, Kind, Link, Relation, Sky, Station};
 
 #[derive(Resource, Default)]
 pub struct City(pub Station);
@@ -63,6 +63,7 @@ impl Material for Hull {
 struct Fleet {
     models: [Handle<Mesh>; 4],
     shuttle: Handle<Mesh>,
+    spans: [Handle<Mesh>; 4],
     habitat: Handle<Mesh>,
     paint: Handle<Hull>,
     valid: Handle<Hull>,
@@ -73,6 +74,8 @@ struct Fleet {
 struct SpaceDome;
 #[derive(Component)]
 struct Structure(Id);
+#[derive(Component)]
+struct Span(Link);
 #[derive(Component)]
 struct Rotating;
 #[derive(Component)]
@@ -176,6 +179,8 @@ fn setup(
     commands.insert_resource(Fleet {
         models: Kind::ALL.map(|kind| meshes.add(shipyard::structure(kind))),
         shuttle: meshes.add(shipyard::shuttle()),
+        // Reuse a unit corridor for each route type while the sticks are moving.
+        spans: Relation::ALL.map(|r| meshes.add(Lane(Vec3::ZERO, Vec3::Y * 8., r).mesh())),
         habitat: meshes.add(shipyard::habitat()),
         paint,
         valid: paints.add(surface(Vec4::new(0.04, 1.1, 1.8, 0.76))),
@@ -221,8 +226,19 @@ fn build(
             continue;
         };
         let lane = Lane(a.position.into(), b.position.into(), l.relation);
-        commands.spawn((Built, Mesh3d(meshes.add(lane.mesh())), paint.clone()));
-        commands.spawn((Built, lane, Mesh3d(fleet.shuttle.clone()), paint.clone()));
+        commands.spawn((
+            Built,
+            Span(*l),
+            Mesh3d(meshes.add(lane.mesh())),
+            paint.clone(),
+        ));
+        commands.spawn((
+            Built,
+            Span(*l),
+            lane,
+            Mesh3d(fleet.shuttle.clone()),
+            paint.clone(),
+        ));
     }
 }
 
@@ -232,7 +248,7 @@ fn preview(
     draft: Res<Preview>,
     fleet: Res<Fleet>,
     mut skies: ResMut<Assets<Space>>,
-    mut built: Query<(&Structure, &mut Visibility)>,
+    mut built: Query<(Option<&Structure>, Option<&Span>, &mut Visibility), With<Built>>,
     ghosts: Query<Entity, With<Blueprint>>,
 ) {
     if !draft.is_changed() && !city.is_changed() {
@@ -244,8 +260,12 @@ fn preview(
     for entity in &ghosts {
         commands.entity(entity).despawn();
     }
-    for (s, mut visible) in &mut built {
-        *visible = if draft.placement.and_then(|g| g.moving) == Some(s.0) {
+    for (node, span, mut visible) in &mut built {
+        let moving = draft.placement.and_then(|g| g.moving);
+        let affected = moving.is_some_and(|id| {
+            node.is_some_and(|n| n.0 == id) || span.is_some_and(|s| s.0.from == id || s.0.to == id)
+        });
+        *visible = if affected {
             Visibility::Hidden
         } else {
             Visibility::Inherited
@@ -257,6 +277,39 @@ fn preview(
         } else {
             &fleet.invalid
         };
+        let mut show_route = |link: Link, id: Id| {
+            let endpoint = |end| {
+                if end == id {
+                    Some(ghost.position)
+                } else {
+                    city.0.get(end).map(|node| Vec3::from(node.position))
+                }
+            };
+            let (Some(from), Some(to)) = (endpoint(link.from), endpoint(link.to)) else {
+                return;
+            };
+            let delta = to - from;
+            if delta.length_squared() < 0.01 {
+                return;
+            }
+            commands.spawn((
+                Blueprint,
+                bevy::light::NotShadowCaster,
+                Mesh3d(fleet.spans[link.relation as usize].clone()),
+                MeshMaterial3d(color.clone()),
+                Transform::from_translation(from)
+                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, delta.normalize()))
+                    .with_scale(Vec3::new(0.83, delta.length() / 8., 0.83)),
+            ));
+        };
+        if let Some(id) = ghost.moving {
+            for link in city.0.touching(id) {
+                show_route(*link, id)
+            }
+        } else if let Some(route) = ghost.attachment {
+            let id = city.0.next_structure_id();
+            show_route(route.link(id), id);
+        }
         let mut base = commands.spawn((
             Blueprint,
             Mesh3d(fleet.models[ghost.kind as usize].clone()),
