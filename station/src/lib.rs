@@ -1,4 +1,5 @@
 //! Shared rules. Coordinates are construction units in a Y-up orbital worksite.
+pub mod brief;
 use serde::{Deserialize, Serialize};
 
 pub type Id = u32;
