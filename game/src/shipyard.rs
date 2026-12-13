@@ -694,7 +694,7 @@ pub fn shuttle() -> Mesh {
 
 /// The pressure corridor follows the declared dependency, including vertical spans.
 /// Its local Y coordinate measures distance from the source for the running lights.
-#[derive(Clone, Copy, Component)]
+#[derive(Clone, Copy)]
 pub struct Lane(pub Vec3, pub Vec3, pub Relation);
 
 impl Lane {

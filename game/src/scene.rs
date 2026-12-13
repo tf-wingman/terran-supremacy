@@ -71,15 +71,16 @@ struct Fleet {
     space: Handle<Space>,
 }
 #[derive(Component)]
-struct SpaceDome;
+enum Motion {
+    SpaceDome,
+    Habitat,
+    Transit(Lane),
+}
 #[derive(Component)]
-struct Structure(Id);
-#[derive(Component)]
-struct Span(Link);
-#[derive(Component)]
-struct Rotating;
-#[derive(Component)]
-struct Built;
+enum Built {
+    Structure(Id),
+    Span(Link),
+}
 #[derive(Component)]
 struct Blueprint;
 
@@ -101,7 +102,12 @@ impl Plugin for ScenePlugin {
             ))
             .add_systems(Startup, setup)
             .add_systems(Update, (build, preview).chain())
-            .add_systems(PostUpdate, animate.before(TransformSystems::Propagate));
+            .add_systems(
+                PostUpdate,
+                animate
+                    .after(crate::flight::track)
+                    .before(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -123,7 +129,7 @@ fn setup(
         .with_inverted_winding()
         .unwrap();
     commands.spawn((
-        SpaceDome,
+        Motion::SpaceDome,
         bevy::light::NotShadowCaster,
         Mesh3d(meshes.add(dome)),
         MeshMaterial3d(space.clone()),
@@ -206,15 +212,14 @@ fn build(
     let paint = MeshMaterial3d(fleet.paint.clone());
     for node in &s.structures {
         let mut base = commands.spawn((
-            Built,
-            Structure(node.id),
+            Built::Structure(node.id),
             Mesh3d(fleet.models[node.kind as usize].clone()),
             paint.clone(),
             Transform::from_translation(node.position.into()),
         ));
         if node.kind == Kind::Backend {
             base.with_child((
-                Rotating,
+                Motion::Habitat,
                 Mesh3d(fleet.habitat.clone()),
                 paint.clone(),
                 Transform::from_scale(Vec3::splat(0.32)),
@@ -227,15 +232,13 @@ fn build(
         };
         let lane = Lane(a.position.into(), b.position.into(), l.relation);
         commands.spawn((
-            Built,
-            Span(*l),
+            Built::Span(*l),
             Mesh3d(meshes.add(lane.mesh())),
             paint.clone(),
         ));
         commands.spawn((
-            Built,
-            Span(*l),
-            lane,
+            Built::Span(*l),
+            Motion::Transit(lane),
             Mesh3d(fleet.shuttle.clone()),
             paint.clone(),
         ));
@@ -248,7 +251,7 @@ fn preview(
     draft: Res<Preview>,
     fleet: Res<Fleet>,
     mut skies: ResMut<Assets<Space>>,
-    mut built: Query<(Option<&Structure>, Option<&Span>, &mut Visibility), With<Built>>,
+    mut built: Query<(&Built, &mut Visibility)>,
     ghosts: Query<Entity, With<Blueprint>>,
 ) {
     if !draft.is_changed() && !city.is_changed() {
@@ -260,10 +263,11 @@ fn preview(
     for entity in &ghosts {
         commands.entity(entity).despawn();
     }
-    for (node, span, mut visible) in &mut built {
-        let moving = draft.placement.and_then(|g| g.moving);
-        let affected = moving.is_some_and(|id| {
-            node.is_some_and(|n| n.0 == id) || span.is_some_and(|s| s.0.from == id || s.0.to == id)
+    let moving = draft.placement.and_then(|g| g.moving);
+    for (built, mut visible) in &mut built {
+        let affected = moving.is_some_and(|id| match built {
+            Built::Structure(n) => *n == id,
+            Built::Span(l) => l.from == id || l.to == id,
         });
         *visible = if affected {
             Visibility::Hidden
@@ -318,7 +322,7 @@ fn preview(
         ));
         if ghost.kind == Kind::Backend {
             base.with_child((
-                Rotating,
+                Motion::Habitat,
                 Mesh3d(fleet.habitat.clone()),
                 MeshMaterial3d(color.clone()),
                 Transform::from_scale(Vec3::splat(0.32)),
@@ -330,23 +334,20 @@ fn preview(
 fn animate(
     time: Res<Time>,
     camera: Single<&Transform, With<Camera3d>>,
-    mut objects: Query<
-        (&mut Transform, Has<SpaceDome>, Has<Rotating>, Option<&Lane>),
-        Without<Camera3d>,
-    >,
+    mut objects: Query<(&Motion, &mut Transform), Without<Camera3d>>,
 ) {
     let t = time.elapsed_secs();
-    for (mut pose, dome, ring, route) in &mut objects {
-        if dome {
-            pose.translation = camera.translation
-        }
-        if ring {
-            pose.rotation = Quat::from_rotation_x(0.54) * Quat::from_rotation_y(t * 0.15)
-        }
-        if let Some(lane) = route {
-            let u = (t * 1.9 / lane.0.distance(lane.1) + lane.0.x * 0.125).rem_euclid(1.);
-            pose.translation = lane.at(u);
-            pose.look_to(lane.at(u + 0.001) - lane.at(u), Vec3::Y);
+    for (motion, mut pose) in &mut objects {
+        match motion {
+            Motion::SpaceDome => pose.translation = camera.translation,
+            Motion::Habitat => {
+                pose.rotation = Quat::from_rotation_x(0.54) * Quat::from_rotation_y(t * 0.15)
+            }
+            Motion::Transit(lane) => {
+                let u = (t * 1.9 / lane.0.distance(lane.1) + lane.0.x * 0.125).rem_euclid(1.);
+                pose.translation = lane.at(u);
+                pose.look_to(lane.at(u + 0.001) - lane.at(u), Vec3::Y);
+            }
         }
     }
 }
