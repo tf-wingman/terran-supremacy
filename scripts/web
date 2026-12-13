@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Compile both graphics backends. An optional argument rebuilds just one.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+target=wasm32-unknown-unknown
+out="${CARGO_TARGET_DIR:-target}/$target/release"
+bind() {
+    wasm-bindgen --target no-modules --no-typescript --no-modules-global "$1" \
+        --out-dir "$2" --out-name "$3" "$out/$4.wasm"
+}
+cargo build --locked -p terran-launcher --target "$target" --release
+bind launch web/pkg launcher terran-launcher
+for backend in webgpu webgl; do
+    if [[ $# != 0 && $1 != "$backend" ]]; then continue; fi
+    cargo build --locked -p terran --bin terran --no-default-features --features "$backend" --target "$target" --release
+    bind start_game "web/pkg/$backend" terran terran
+done

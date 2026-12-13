@@ -1,0 +1,11 @@
+[package]
+name = "terran-launcher"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window","Location","Document","Element","Navigator","HtmlElement"] }

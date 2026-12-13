@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#030711">
+<title>Terran Supremacy</title>
+<style>
+  body,html {margin:0;width:100%;height:100%;overflow:hidden;background:#030711;color:#edf7ff}
+  main {position:absolute;inset:0;display:grid;place-content:center;text-align:center;font:600 clamp(14px,2vw,26px) system-ui;letter-spacing:.22em}
+  progress {width:100%;height:4px;accent-color:#61e9ff;margin-top:20px}
+  a {color:#8ad4ea;font:14px system-ui;letter-spacing:normal;margin-top:32px}
+  canvas {pointer-events:none;position:absolute;inset:0;display:block;outline:0}
+</style>
+<body>
+<main id="loading">
+  TERRAN SUPREMACY
+  <progress aria-label="Starting station"></progress>
+  <a href="?webgl">Use WebGL 2 if WebGPU fails to start</a>
+</main>
+<canvas id="station" tabindex="0" aria-label="Terran Supremacy. Connect a controller and press a button to begin."></canvas>
+<script src="pkg/launcher.js" onload="launch()"></script>
+</body>
+</html>
