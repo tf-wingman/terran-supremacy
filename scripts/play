@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Start the desktop client and reuse an existing local station if available.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ -z ${TERRAN_BIN_DIR:-} ]]; then
+    cargo build --locked --workspace
+    TERRAN_BIN_DIR="${CARGO_TARGET_DIR:-target}/debug"
+fi
+url="http://127.0.0.1:${TERRAN_PORT:-7410}/api/station"
+station_ready() {
+    curl --noproxy '*' --max-time 1 --fail --silent "$url" | grep '"structures":' >/dev/null
+}
+if station_ready; then
+    exec "$TERRAN_BIN_DIR/terran"
+fi
+
+"$TERRAN_BIN_DIR/terran-server" &
+server=$!
+trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+for _ in {1..150}; do
+    if ! kill -0 "$server" 2>/dev/null; then
+        wait "$server"
+        exit 1
+    fi
+    if station_ready; then
+        "$TERRAN_BIN_DIR/terran"
+        exit 0
+    fi
+    sleep 0.1
+done
+printf 'Could not connect to %s. Check the database settings in notes.md.\n' "$url" >&2
+exit 1
