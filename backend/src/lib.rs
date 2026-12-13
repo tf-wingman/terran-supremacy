@@ -1,1 +1,194 @@
-//! Local station service.
+//! Loopback-only local service for Terran Supremacy.
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{
+        State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    http::{HeaderMap, Request, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use sqlx::{PgPool, postgres::PgConnectOptions, types::Json as DbJson};
+use station::{Command, Station};
+use std::{env, path::PathBuf};
+use tokio::sync::watch;
+use tower_http::services::ServeDir;
+
+#[derive(Clone)]
+struct Service {
+    db: PgPool,
+    changes: watch::Sender<i64>,
+}
+
+type Failure = (StatusCode, &'static str);
+
+fn internal(e: impl std::fmt::Display) -> Failure {
+    eprintln!("Station service error: {e}");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Station service unavailable",
+    )
+}
+
+async fn read(db: &PgPool) -> Result<Station, Failure> {
+    sqlx::query_scalar::<_, DbJson<Station>>(
+        "SELECT snapshot FROM orbit.station WHERE slug='meridian'",
+    )
+    .fetch_one(db)
+    .await
+    .map(|v| v.0)
+    .map_err(internal)
+}
+
+async fn snapshot(State(s): State<Service>) -> Result<Json<Station>, Failure> {
+    Ok(Json(read(&s.db).await?))
+}
+
+async fn edit(
+    State(s): State<Service>,
+    Json(command): Json<Command>,
+) -> Result<Json<Station>, Failure> {
+    let mut tx = s.db.begin().await.map_err(internal)?;
+    let mut city = sqlx::query_scalar::<_, DbJson<Station>>(
+        "SELECT snapshot FROM orbit.station WHERE slug='meridian' FOR UPDATE",
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(internal)?
+    .0;
+    if city.revision != command.revision {
+        return Err((StatusCode::CONFLICT, "Station changed. Review and retry"));
+    }
+    city.apply(command.clone())
+        .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    sqlx::query(
+        "WITH updated AS (
+        UPDATE orbit.station SET snapshot=$1, revision=$2, updated_at=now()
+        WHERE slug='meridian' RETURNING id,revision
+    ) INSERT INTO orbit.construction(station_id,revision,command)
+        SELECT id,revision,$3 FROM updated",
+    )
+    .bind(DbJson(&city))
+    .bind(city.revision)
+    .bind(DbJson(&command))
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    s.changes.send_replace(city.revision);
+    Ok(Json(city))
+}
+
+async fn live(State(s): State<Service>, ws: WebSocketUpgrade) -> Response {
+    ws.on_upgrade(move |socket| stream(s, socket))
+}
+
+async fn stream(s: Service, mut socket: WebSocket) {
+    let mut changes = s.changes.subscribe();
+    loop {
+        let Ok(city) = read(&s.db).await else { break };
+        let Ok(payload) = serde_json::to_string(&city) else {
+            break;
+        };
+        if socket.send(Message::Text(payload.into())).await.is_err() {
+            break;
+        }
+        loop {
+            tokio::select! {
+                _ = changes.changed() => break,
+                result = socket.recv() => match result {
+                    Some(Ok(Message::Pong(_) | Message::Ping(_))) => (),
+                    _ => return,
+                }
+            }
+        }
+    }
+}
+
+// The game can start local coding sessions. Reject foreign web origins and DNS rebinding.
+fn allowed(headers: &HeaderMap, port: u16) -> bool {
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    if host != format!("127.0.0.1:{port}") && host != format!("localhost:{port}") {
+        return false;
+    }
+    headers
+        .get(header::ORIGIN)
+        .is_none_or(|origin| origin == &format!("http://{host}"))
+        && headers
+            .get("sec-fetch-site")
+            .is_none_or(|v| v == "none" || v == "same-origin")
+}
+
+async fn guard(State(port): State<u16>, request: Request<Body>, next: Next) -> Response {
+    if !allowed(request.headers(), port) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::X_FRAME_OPTIONS, "DENY".parse().unwrap());
+    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    response
+}
+
+pub async fn run() -> anyhow::Result<()> {
+    let port = env::var("TERRAN_PORT")
+        .unwrap_or_else(|_| "7410".into())
+        .parse::<u16>()?;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    let options = match env::var("TERRAN_DATABASE_URL") {
+        Ok(url) => url.parse()?,
+        Err(_) => PgConnectOptions::new()
+            .socket("/run/postgresql")
+            .username("terran_game")
+            .database("terran_supremacy"),
+    };
+    let db = PgPool::connect_with(options).await?;
+    sqlx::migrate!().run(&db).await?;
+    sqlx::query("INSERT INTO orbit.station(slug,snapshot) VALUES('meridian',$1) ON CONFLICT(slug) DO NOTHING")
+        .bind(DbJson(Station::default())).execute(&db).await?;
+    let s = Service {
+        changes: watch::channel(
+            read(&db)
+                .await
+                .map_err(|(_, e)| anyhow::anyhow!(e))?
+                .revision,
+        )
+        .0,
+        db,
+    };
+    let web = env::var_os("TERRAN_WEB")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web"));
+    let app = Router::new()
+        .route("/api/station", get(snapshot).post(edit))
+        .route("/api/live", get(live))
+        .fallback_service(ServeDir::new(web))
+        .layer(middleware::from_fn_with_state(port, guard))
+        .with_state(s);
+    println!("Terran Supremacy running at http://127.0.0.1:{port}");
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_local_clients() {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, "127.0.0.1:7410".parse().unwrap());
+        assert!(allowed(&h, 7410));
+        h.insert(header::ORIGIN, "http://127.0.0.1:7410".parse().unwrap());
+        assert!(allowed(&h, 7410));
+        h.insert(header::ORIGIN, "https://other.example".parse().unwrap());
+        assert!(!allowed(&h, 7410));
+        h.remove(header::ORIGIN);
+        h.insert(header::HOST, "other.example:7410".parse().unwrap());
+        assert!(!allowed(&h, 7410));
+    }
+}
