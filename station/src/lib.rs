@@ -139,6 +139,29 @@ pub struct Link {
     pub relation: Relation,
 }
 
+/// A new structure and its first directed relationship share a single revision.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Attachment {
+    pub anchor: Id,
+    pub relation: Relation,
+    pub from_new: bool,
+}
+
+impl Attachment {
+    pub fn link(self, new: Id) -> Link {
+        let (from, to) = if self.from_new {
+            (new, self.anchor)
+        } else {
+            (self.anchor, new)
+        };
+        Link {
+            from,
+            to,
+            relation: self.relation,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Station {
     pub name: String,
@@ -158,6 +181,7 @@ pub struct Command {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum Edit {
     Add(Kind, String, Point),
+    Attach(Kind, String, Point, Attachment),
     Move(Id, Point),
     Rename(Id, String),
     Note(Id, String),
@@ -303,6 +327,16 @@ impl Station {
     fn edit(&mut self, edit: Edit) -> Result<(), &'static str> {
         match edit {
             Edit::Sky(sky) => self.sky = sky,
+            Edit::Attach(kind, specialization, position, attachment) => {
+                self.require(attachment.anchor)?;
+                if self.links.len() >= 192 {
+                    return Err("Route capacity reached");
+                }
+                // The new ID is unused, so this route cannot be a duplicate or a self-link.
+                let link = attachment.link(self.next_id);
+                self.edit(Edit::Add(kind, specialization, position))?;
+                self.links.push(link);
+            }
             Edit::Add(kind, specialization, position) => {
                 if self.structures.len() >= 64 {
                     return Err("Station capacity reached");
@@ -402,6 +436,39 @@ mod tests {
         );
         assert!(city.placement(Kind::Backend, None, [0., 1., 9.]).is_err());
     }
+    #[test]
+    fn attachment_is_all_or_nothing_in_both_directions() {
+        for from_new in [true, false] {
+            let mut s = Station::default();
+            let before = s.clone();
+            let new = s.next_structure_id();
+            let attach = |anchor, position| Command {
+                revision: 0,
+                edit: Edit::Attach(
+                    Kind::Module,
+                    "Search".into(),
+                    position,
+                    Attachment {
+                        anchor,
+                        relation: Relation::Uses,
+                        from_new,
+                    },
+                ),
+            };
+            let point = [0., 18., 0.];
+            assert!(s.apply(attach(900, point)).is_err());
+            assert!(s.apply(attach(1, s.get(1).unwrap().position)).is_err());
+            assert_eq!(s, before);
+            s.apply(attach(1, point)).unwrap();
+            assert_eq!(s.revision, 1);
+            let route = s.touching(new).next().unwrap();
+            assert_eq!(
+                (route.from, route.to),
+                if from_new { (new, 1) } else { (1, new) }
+            );
+        }
+    }
+
     #[test]
     fn stale_and_invalid_edits_leave_no_trace() {
         let mut s = Station::default();
