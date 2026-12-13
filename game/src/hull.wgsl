@@ -16,7 +16,7 @@ fn random(p:vec2<f32>)->f32 {
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(in.world_normal);
     let v = normalize(view.world_position-in.world_position.xyz);
-    let sun = normalize(vec3(0.84,0.79,-0.36));
+    let sun = normalize(vec3(0.72,0.45,-0.66));
     let t=globals.time;
     let pos=in.uv;
     let uv=fract(pos*0.392+0.502);
@@ -28,20 +28,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let key = max(0.,dot(n,sun))*shadow;
     let reflected=reflect(-v,n);
     let grazing=pow(1.-clamp(dot(n,v),0.,1.),4.);
-    let sky_fill=max(0.,dot(n,normalize(vec3(-0.35,0.28,0.94))));
-    let bounce=max(0.,-n.y);
-    let ambient=vec3(0.064,0.077,0.115)+vec3(0.24,0.32,0.53)*sky_fill+vec3(0.069,0.14,0.32)*bounce;
-    let light=ambient+key*vec3(2.8,2.83,2.92);
-    let highlight=pow(max(0.,dot(reflected,sun)),85.)*shadow;
+    let diffuse=max(0.,dot(n,normalize(vec3(-0.66,0.4,0.36))));
+    let ambient=vec3(0.021,0.029,0.049)+vec3(0.093,0.17,0.31)*diffuse;
+    let light=ambient+key*vec3(4.4,2.87,1.72);
+    let highlight=pow(max(0.,dot(reflected,sun)),36.)*shadow;
     let cobalt=pow(max(0.,dot(reflected,normalize(vec3(-0.8,0.2,-0.4)))),12.);
     let machined=paint.r<0.21 && paint.b<0.31;
-    let glint=vec3(5.)*highlight+vec3(0.1,0.27,0.76)*cobalt+grazing*vec3(0.25,0.41,0.66);
-    let ceramic=paint*(plate.g*0.57+0.61);
-    let metal=paint*(tech.g*6.+0.57);
+    let glint=vec3(2.4,1.72,1.11)*highlight+vec3(0.09,0.23,0.41)*cobalt+grazing*vec3(0.14,0.2,0.31);
+    let ceramic=paint*(plate*1.26+0.07);
+    let metal=paint*(tech*9.+0.34);
     let alloy=select(ceramic,metal,machined);
-    var lit=alloy*light + glint*(0.44+plate.g)*select(0.68,1.,machined);
-    let window=vec3(0.65,0.82,1.);
-    if machined {lit+=max(0.,tech.g-0.33)*tech.g*vec3(0.23,0.36,0.81);}
+    var lit=alloy*light + glint*(0.19+plate.g)*select(1.,0.38,machined);
+    let window = vec3(1.,0.49,0.14);
+    if machined {lit+= max(vec3(0.),tech-0.14)*tech*2.;}
     if finish>0. {
         var power=finish;
         if paint.r>0.9 && paint.g<0.09 {
@@ -59,15 +58,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let seed=random(cell);
         let mask=step(0.24,fract(q.x))*step(0.37,fract(q.y));
         let power=smoothstep(0.38,0.58,seed+0.16*sin(seed*85.+t*0.73));
-        let color=select(window,vec3(0.04,0.24,1.),seed>0.89);
+        let color=select(window,vec3(0.39,0.82,1.),seed>0.89);
         lit=glint*0.33+paint*light+color*mask*power*(0.8+seed);
     } else if finish< -1.5 && finish> -2.5 {
-        // Thin-film photovoltaic cells and the conductors between wafers.
+        // Thin-film photovoltaic cells and the copper grid between wafers.
         let q=pos*vec2(6.,9.);
         let cell=fract(q);
         let grid=step(0.952,max(cell.x,cell.y));
-        let colour=mix(vec3(0.003,0.015,0.076),vec3(0.011,0.061,0.24),random(floor(q)));
-        lit=mix(colour,vec3(0.15,0.24,0.46),grid)*light+glint+colour*0.28;
+        let colour=mix(vec3(0.009,0.033,0.11),vec3(0.092,0.044,0.18),random(floor(q)));
+        lit=mix(colour,vec3(0.62,0.42,0.24),grid)*light+glint+colour*0.28;
     }
     let scan=0.52+0.23*sin(15.*in.world_position.y-t*3.);
     return vec4(mix(lit,tint.rgb*(scan+grazing+key),tint.a),1.);

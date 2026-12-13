@@ -10,17 +10,17 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 type Paint = [f32; 4];
 // RGB is linear albedo, W controls emission in hull.wgsl.
-const CERAMIC: Paint = [0.83, 0.86, 0.92, 0.];
-const SILVER: Paint = [0.34, 0.39, 0.47, 0.];
-const STEEL: Paint = [0.055, 0.084, 0.14, 0.];
-const GRAPHITE: Paint = [0.009, 0.015, 0.028, 0.];
-const GLASS: Paint = [0.006, 0.025, 0.074, -1.];
-const SCARLET: Paint = [0.82, 0.009, 0.022, 0.];
-const ICE: Paint = [0.069, 0.36, 1., 4.];
-const STRIP: Paint = [0.61, 0.83, 1., 2.7];
-const BLUE: Paint = [0.012, 0.095, 0.91, 3.4];
-const RED: Paint = [1., 0.008, 0.015, 6.];
-const PEARL: Paint = [0.93, 0.98, 1., 3.];
+const CERAMIC: Paint = [0.57, 0.50, 0.39, 0.];
+const SILVER: Paint = [0.26, 0.25, 0.24, 0.];
+const STEEL: Paint = [0.11, 0.16, 0.24, 0.];
+const GRAPHITE: Paint = [0.029, 0.047, 0.083, 0.];
+const GLASS: Paint = [0.014, 0.065, 0.12, -1.];
+const BRASS: Paint = [1.0, 0.63, 0.058, 0.];
+const ICE: Paint = [0.055, 0.91, 0.95, 3.4];
+const WARM: Paint = [1., 0.62, 0.084, 4.];
+const BLUE: Paint = [0.02, 0.46, 0.62, 2.6];
+const RED: Paint = [1., 0.027, 0.012, 6.];
+const PEARL: Paint = [0.9, 1., 1., 3.];
 
 #[derive(Default)]
 struct Yard {
@@ -208,7 +208,7 @@ impl Yard {
             (0., 1., 0.36, STEEL),
             (0.22, 0.94, 0.11, CERAMIC),
             (0.31, 0.83, 0.13, GRAPHITE),
-            (0.38, 0.82, 0.035, SCARLET),
+            (0.38, 0.82, 0.035, BRASS),
             (0.42, 0.77, 0.07, SILVER),
             (0.46, 0.60, 0.037, GRAPHITE),
             (0.49, 0.46, 0.04, GLASS),
@@ -222,7 +222,7 @@ impl Yard {
                 p + polar(0.75 * r, 0.47 * r, a),
                 Vec3::new(0.18, 0.08, 0.21) * r,
                 a,
-                if i % 2 == 0 { STRIP } else { STEEL },
+                if i % 2 == 0 { WARM } else { STEEL },
             );
         }
     }
@@ -277,11 +277,7 @@ impl Yard {
         for side in [-1., 1.] {
             self.mount(Vec3::new(1.53 * side, 0., 0.), Quat::IDENTITY, |y| {
                 y.cabin(Vec3::ZERO, Vec3::new(0.72, 1.59, 2.36), CERAMIC);
-                y.cabin(
-                    Vec3::X * (0.26 * side),
-                    Vec3::new(0.13, 1.62, 2.39),
-                    SCARLET,
-                );
+                y.cabin(Vec3::X * (0.26 * side), Vec3::new(0.13, 1.62, 2.39), BRASS);
                 y.panel(Vec3::Y * 0.80, Vec3::new(0.27, 0.025, 0.72), STEEL);
             });
             self.panel(
@@ -299,7 +295,7 @@ impl Yard {
             self.panel(
                 Vec3::new(0., 0.315, side * 1.164),
                 Vec3::new(1.98, 0.032, 0.048),
-                STRIP,
+                WARM,
             );
         }
         self.lock(Vec3::Y * 0.66, 0.68);
@@ -333,7 +329,7 @@ impl Yard {
             self.panel(
                 Vec3::new(0., -0.39, side * 1.52),
                 Vec3::new(3.4, 0.075, 0.09),
-                SCARLET,
+                BRASS,
             );
             for x in -3..=3 {
                 self.panel(
@@ -345,7 +341,7 @@ impl Yard {
             self.panel(
                 Vec3::new(1.86 * side, 0.9, 0.),
                 Vec3::new(0.07, 0.28, 0.83),
-                SCARLET,
+                BRASS,
             );
             self.panel(
                 Vec3::new(1.84 * side, 1.10, 0.),
@@ -371,7 +367,7 @@ impl Yard {
             (0., 1.93, 0.64, GLASS),
             (0.67, 1.96, 0.21, CERAMIC),
             (0.84, 1.84, 0.2, STEEL),
-            (1.02, 1.36, 0.18, SCARLET),
+            (1.02, 1.36, 0.18, BRASS),
             (1.12, 1.25, 0.23, GRAPHITE),
             (1.27, 1.08, 0.14, SILVER),
             (1.36, 0.88, 0.13, STEEL),
@@ -382,7 +378,7 @@ impl Yard {
             (-0.73, 1.95, 0.2, CERAMIC),
             (-1.08, 1.52, 0.57, STEEL),
             (-1.54, 1.23, 0.42, GRAPHITE),
-            (-1.8, 1.32, 0.12, STRIP),
+            (-1.8, 1.32, 0.12, WARM),
             (-1.92, 1.42, 0.16, STEEL),
             (-2.05, 1.17, 0.12, BLUE),
             (-2.14, 0.88, 0.08, ICE),
@@ -391,7 +387,7 @@ impl Yard {
         }
         for i in 0..16 {
             let a = i as f32 * TAU / 16.;
-            let armor = if i % 4 == 1 { SCARLET } else { CERAMIC };
+            let armor = if i % 4 == 1 { BRASS } else { CERAMIC };
             self.mount(Vec3::ZERO, Quat::from_rotation_y(a), |y| {
                 y.panel(Vec3::new(0., 0., 1.96), Vec3::new(0.17, 1.52, 0.19), armor);
                 y.panel(
@@ -409,24 +405,24 @@ impl Yard {
                 y.panel(
                     Vec3::new(0., 1.12, 1.57),
                     Vec3::new(0.15, 0.095, 0.21),
-                    if i % 4 == 0 { STRIP } else { STEEL },
+                    if i % 4 == 0 { WARM } else { STEEL },
                 );
                 y.beam(
                     Vec3::new(0., -0.82, 1.78),
                     Vec3::new(0., -1.89, 1.26),
                     0.09,
                     0.11,
-                    SCARLET,
+                    BRASS,
                 );
                 if i % 2 == 0 {
                     y.rib(Vec3::new(0., -1.32, 1.53), 0.22, 0.89, SILVER);
                     y.drum(Vec3::new(0., -1.8, 1.53), 0.11, 0.06, ICE);
-                    y.panel(Vec3::new(0., 0., 2.12), Vec3::new(0.11, 0.08, 0.07), STRIP);
+                    y.panel(Vec3::new(0., 0., 2.12), Vec3::new(0.11, 0.08, 0.07), WARM);
                 }
             });
         }
         self.ring(1.89, 0.45, 0.12, 0.03, ICE);
-        self.ring(1.92, -0.45, 0.16, 0.03, STRIP);
+        self.ring(1.92, -0.45, 0.16, 0.03, WARM);
         for i in 0..4 {
             let a = i as f32 * FRAC_PI_2;
             self.mount(
@@ -449,7 +445,7 @@ impl Yard {
                         |y| {
                             for j in -1..=1 {
                                 let base = Vec3::Z * (j as f32 * 1.16);
-                                y.panel(base, Vec3::new(2.08, 0.08, 1.11), SCARLET);
+                                y.panel(base, Vec3::new(2.08, 0.08, 1.11), BRASS);
                                 y.panel(base, Vec3::new(2.01, 0.095, 1.04), [0., 0., 0., -2.]);
                             }
                         },
@@ -476,7 +472,7 @@ impl Yard {
             self.panel(
                 Vec3::new(side * 0.91, 0.46, 3.17),
                 Vec3::new(0.19, 0.22, 0.16),
-                STRIP,
+                WARM,
             );
         }
         self.radiators(Vec3::new(0., 0.99, -0.83), 17, 1.46);
@@ -494,7 +490,7 @@ impl Yard {
                         Vec3::ZERO,
                         0.287,
                         2.27,
-                        if row % 3 == 0 { SCARLET } else { CERAMIC },
+                        if row % 3 == 0 { BRASS } else { CERAMIC },
                     );
                     for z in [-0.94, -0.51, 0.51, 0.94] {
                         y.drum(Vec3::Y * z, 0.311, 0.09, GRAPHITE)
@@ -505,7 +501,7 @@ impl Yard {
                             Vec3::Y * (1.21 * side),
                             0.12,
                             0.044,
-                            if row % 2 == 0 { STRIP } else { ICE },
+                            if row % 2 == 0 { WARM } else { ICE },
                         );
                     }
                 },
@@ -532,7 +528,7 @@ impl Yard {
                         (0.005, 0., CERAMIC),
                         (0.43, 0.08, SILVER),
                         (0.79, 0.29, CERAMIC),
-                        (0.83, 0.33, SCARLET),
+                        (0.83, 0.33, BRASS),
                         (0.84, 0.27, STEEL),
                         (0.38, -0.03, GRAPHITE),
                         (0.005, -0.07, STEEL),
@@ -568,12 +564,12 @@ pub fn habitat() -> Mesh {
         (8.67, -0.02, 0.18, 0.15, STEEL),
         (8.52, 0.01, 0.063, 0.037, ICE),
         (8.71, 0.014, 0.046, 0.027, ICE),
-        (8.96, 0.01, 0.108, 0.08, SCARLET),
-        (8.53, -0.21, 0.09, 0.06, STRIP),
+        (8.96, 0.01, 0.108, 0.08, BRASS),
+        (8.53, -0.21, 0.09, 0.06, WARM),
         (11.92, -0.58, 0.17, 0.13, STEEL),
-        (11.89, -0.49, 0.081, 0.033, STRIP),
+        (11.89, -0.49, 0.081, 0.033, WARM),
         (10.44, -0.91, 0.37, 0.38, STEEL),
-        (10.50, -1.11, 0.08, 0.08, SCARLET),
+        (10.50, -1.11, 0.08, 0.08, BRASS),
     ] {
         y.ring(r, h, w, d, c);
     }
@@ -588,14 +584,14 @@ pub fn habitat() -> Mesh {
                         Vec3::Y * (j as f32 * 0.18),
                         0.672,
                         0.087,
-                        if j == 0 { STRIP } else { SILVER },
+                        if j == 0 { WARM } else { SILVER },
                     );
                 }
             });
             for k in [-1., 1.] {
                 let p = base + Vec3::Z * k * 0.89;
                 y.girder(p - Vec3::X * 1.2, p + Vec3::X * 1.2, 0.21, 6);
-                y.panel(p + Vec3::Y * 0.23, Vec3::new(2.15, 0.062, 0.064), SCARLET);
+                y.panel(p + Vec3::Y * 0.23, Vec3::new(2.15, 0.062, 0.064), BRASS);
             }
             y.panel(
                 Vec3::new(0., -0.36, 9.37),
@@ -656,12 +652,12 @@ pub fn habitat() -> Mesh {
                 y.panel(
                     Vec3::new(k * 1.03, -0.47, 11.85),
                     Vec3::new(0.23, 0.34, 0.55),
-                    SCARLET,
+                    BRASS,
                 );
                 y.panel(
                     Vec3::new(k * 1.03, -0.45, 12.18),
                     Vec3::new(0.16, 0.15, 0.11),
-                    STRIP,
+                    WARM,
                 );
             }
             y.mount(Vec3::Z * 10.5, Quat::IDENTITY, Yard::coupling);
@@ -719,9 +715,9 @@ impl Lane {
         let len = delta.length();
         let mut strip = match self.2 {
             Relation::Uses => ICE,
-            Relation::Reads => BLUE,
-            Relation::Writes => RED,
-            Relation::Publishes => STRIP,
+            Relation::Reads => [0.1, 0.4, 1., 0.],
+            Relation::Writes => WARM,
+            Relation::Publishes => [0.83, 0.21, 1., 0.],
         };
         strip[3] = -3.;
         yard.mount(self.0, Quat::from_rotation_arc(Vec3::Y, delta / len), |y| {
@@ -732,8 +728,8 @@ impl Lane {
             for i in 1..count {
                 let p = Vec3::Y * (i as f32 * step);
                 y.rib(p, 0.565, 0.34, STEEL);
-                y.drum(p, 0.57, 0.105, if i % 3 == 0 { SCARLET } else { CERAMIC });
-                y.drum(p + Vec3::Y * 0.23, 0.407, 0.049, STRIP);
+                y.drum(p, 0.57, 0.105, if i % 3 == 0 { BRASS } else { CERAMIC });
+                y.drum(p + Vec3::Y * 0.23, 0.407, 0.049, WARM);
             }
             for j in 0..4 {
                 y.mount(
@@ -753,7 +749,7 @@ impl Lane {
                             let b = p + Vec3::new(0.43, step * 0.5, 0.43);
                             let c = a + Vec3::Y * step;
                             y.beam(a, b, 0.066, 0.071, CERAMIC);
-                            y.beam(b, c, 0.066, 0.071, SCARLET);
+                            y.beam(b, c, 0.066, 0.071, BRASS);
                             y.beam(b, p + Vec3::X * 0.535, 0.061, 0.061, SILVER);
                             y.beam(b, p + Vec3::X * 0.535 + Vec3::Y * step, 0.061, 0.061, STEEL);
                         }
