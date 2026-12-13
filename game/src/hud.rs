@@ -258,9 +258,34 @@ impl Glass {
             GREY,
         );
     }
-    fn marker(&self, x: f32, y: f32, title: &str, selected: bool) {
+    fn marker(&self, x: f32, y: f32, title: &str, selected: bool, taken: &mut Vec<Rect>) {
         let c = if selected { AMBER } else { WHITE };
         let r = if selected { 8. } else { 5. };
+        let caption = shorten(title, 21);
+        let label = self
+            .p
+            .layout_no_wrap(caption, FontId::proportional(15. * self.k), c);
+        let w = (label.size().x / self.k + 18.).max(62.);
+        let mut slot = None;
+        // Try small leader offsets before hiding a label. The selection goes first.
+        for (dx, dy) in [
+            (0., 0.),
+            (32., 0.),
+            (-32., 0.),
+            (0., 29.),
+            (64., 0.),
+            (-64., 0.),
+        ] {
+            let l = (x + dx - w / 2.).clamp(8., self.w - w - 8.);
+            let top = y + 20. + dy;
+            let area = self.rect(l - 5., top - 2., w + 10., 28.);
+            if top + 24. < self.h - 69. && !taken.iter().any(|r| area.intersects(*r)) {
+                taken.push(area);
+                slot = Some((l, top));
+                break;
+            }
+        }
+        let Some((l, top)) = slot else { return };
         self.circle(x, y, r + 1., ink(205));
         self.path(
             &[[x, y - r], [x + r, y], [x, y + r], [x - r, y], [x, y - r]],
@@ -268,15 +293,21 @@ impl Glass {
             1.45,
         );
         self.circle(x, y, 1.8, c);
-        let caption = shorten(title, 21);
-        let w = (caption.chars().count() as f32 * 8.5 + 18.).max(70.);
-        let l = (x - w / 2.).clamp(8., self.w - w - 8.);
-        self.line([x, y + r + 2.], [x, y + 20.], 1., pale(190));
-        self.box_at(l, y + 20., w, 24., ink(218));
+        self.line(
+            [x, y + r + 2.],
+            [x.clamp(l + 5., l + w - 5.), top],
+            1.,
+            pale(190),
+        );
+        self.box_at(l, top, w, 24., ink(218));
         if selected {
-            self.box_at(l, y + 20., w, 1.5, AMBER)
+            self.box_at(l, top, w, 1.5, AMBER)
         }
-        self.text(l + w / 2., y + 32., A::CENTER_CENTER, &caption, 15., c);
+        self.p.galley(
+            self.at(l + w / 2., top + 12.) - label.size() * 0.5,
+            label,
+            c,
+        );
     }
     fn compass(&self, city: &Station, f: &Flight) {
         let x = self.w - 93.;
@@ -734,11 +765,7 @@ fn draw(
                     {
                         continue;
                     }
-                    let area = ui.rect(x - 80., y, 160., 49.);
-                    if !taken.iter().any(|r| area.intersects(*r)) {
-                        ui.marker(x, y, name_tag(n), Some(n.id) == f.selected);
-                        taken.push(area);
-                    }
+                    ui.marker(x, y, name_tag(n), Some(n.id) == f.selected, &mut taken);
                 }
             }
             ui.instruments(city, f, &data.pad);
