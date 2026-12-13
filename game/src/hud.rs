@@ -14,7 +14,10 @@ use station::{
     Kind, Station, Structure,
     brief::{Action, Runtime},
 };
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::{
+    borrow::Cow,
+    f32::consts::{FRAC_PI_2, TAU},
+};
 
 const WHITE: C = C::from_rgb(237, 248, 255);
 const AMBER: C = C::from_rgb(255, 212, 101);
@@ -24,10 +27,9 @@ const MINT: C = C::from_rgb(94, 255, 190);
 const BASE: C = C::from_rgb(6, 17, 32);
 const ROSE: C = C::from_rgb(255, 136, 161);
 
-/// Display-only aliases for the original Port Meridian demo. Player names,
-/// persisted snapshots and the design context used in reports stay intact.
-fn name_tag(node: &Structure) -> &str {
-    match (node.name.as_str(), node.specialization.as_str()) {
+/// Keep display aliases separate from player names and report context.
+fn name_tag(node: &Structure) -> Cow<'_, str> {
+    let alias = match (node.name.as_str(), node.specialization.as_str()) {
         ("Harbor Core", "Rust") => "Backend",
         ("Arrivals", "TypeScript") => "Frontend",
         ("Berth Registry", "PostgreSQL") => "Postgres",
@@ -37,8 +39,22 @@ fn name_tag(node: &Structure) -> &str {
         ("Telemetry", "Monitoring") => "Monitoring",
         ("Vessel Index", "SQLite") => "SQLite",
         ("Dispatch", "Messaging") => "Queue",
-        _ => &node.name,
-    }
+        (name, tech) => {
+            // Keep the number on automatically named structures so duplicate
+            // technologies remain distinguishable during construction.
+            let (prefix, role) = match (node.kind, tech) {
+                (Kind::Database, "PostgreSQL") => ("Database", "Postgres"),
+                (Kind::Database, "SQLite") => ("Database", "SQLite"),
+                (Kind::Module, "Messaging") => ("Messaging", "Queue"),
+                _ => return Cow::Borrowed(name),
+            };
+            if name == format!("{prefix} {:02}", node.id) {
+                return Cow::Owned(format!("{role} {:02}", node.id));
+            }
+            name
+        }
+    };
+    Cow::Borrowed(alias)
 }
 
 fn ink(alpha: u8) -> C {
@@ -765,7 +781,7 @@ fn draw(
                     {
                         continue;
                     }
-                    ui.marker(x, y, name_tag(n), Some(n.id) == f.selected, &mut taken);
+                    ui.marker(x, y, &name_tag(n), Some(n.id) == f.selected, &mut taken);
                 }
             }
             ui.instruments(city, f, &data.pad);
@@ -874,6 +890,20 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn numbered_databases_keep_their_number_and_custom_name() {
+        let mut s = Station::default();
+        s.apply(station::Command {
+            revision: 0,
+            edit: station::Edit::Add(Kind::Database, "PostgreSQL".into(), [25.; 3]),
+        })
+        .unwrap();
+        let n = s.structures.last_mut().unwrap();
+        assert_eq!(name_tag(n), format!("Postgres {:02}", n.id));
+        assert_eq!(n.name, format!("Database {:02}", n.id));
+        n.name = "Receipts".into();
+        assert_eq!(name_tag(n), "Receipts");
+    }
     #[test]
     fn starter_tags_preserve_the_snapshot_and_respect_renames() {
         let mut s = Station::default();
