@@ -82,12 +82,8 @@ impl Plugin for ScenePlugin {
                 MaterialPlugin::<Hull>::default(),
             ))
             .add_systems(Startup, setup)
-            .add_systems(
-                PostUpdate,
-                (build, preview, animate)
-                    .chain()
-                    .before(TransformSystems::Propagate),
-            );
+            .add_systems(Update, (build, preview).chain())
+            .add_systems(PostUpdate, animate.before(TransformSystems::Propagate));
     }
 }
 
