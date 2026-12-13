@@ -17,9 +17,9 @@ use station::{
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 const WHITE: C = C::from_rgb(237, 248, 255);
-const ICE: C = C::from_rgb(95, 234, 255);
+const AMBER: C = C::from_rgb(255, 212, 101);
 const GREY: C = C::from_rgb(156, 183, 206);
-const GOLD: C = C::from_rgb(255, 192, 115);
+const GOLD: C = C::from_rgb(255, 177, 67);
 const MINT: C = C::from_rgb(94, 255, 190);
 const BASE: C = C::from_rgb(6, 17, 32);
 const ROSE: C = C::from_rgb(255, 136, 161);
@@ -28,7 +28,7 @@ fn ink(alpha: u8) -> C {
     C::from_rgba_unmultiplied(3, 9, 20, alpha)
 }
 fn pale(alpha: u8) -> C {
-    C::from_rgba_unmultiplied(142, 212, 253, alpha)
+    C::from_rgba_unmultiplied(229, 222, 196, alpha)
 }
 fn shorten(text: &str, max: usize) -> String {
     if text.chars().count() > max {
@@ -118,9 +118,9 @@ impl Glass {
     fn logo(&self, x: f32, y: f32) {
         for (pts, c) in [
             ([[0., 17.], [24., -22.], [14., 6.]], WHITE),
-            ([[8., 19.], [14., 10.], [22., 15.]], ICE),
+            ([[8., 19.], [14., 10.], [22., 15.]], AMBER),
             ([[24., -22.], [21., 6.], [39., 19.]], WHITE),
-            ([[22., 10.], [28., 19.], [38., 19.]], ICE),
+            ([[22., 10.], [28., 19.], [38., 19.]], AMBER),
         ] {
             self.poly(&pts.map(|p| [x + p[0], y + p[1]]), c);
         }
@@ -219,7 +219,7 @@ impl Glass {
                     self.text(x, 50., A::CENTER_CENTER, &format!("{degree:03}"), 11., GREY)
                 }
             }
-            self.poly(&[[mid - 4., 18.], [mid + 4., 18.], [mid, 24.]], ICE);
+            self.poly(&[[mid - 4., 18.], [mid + 4., 18.], [mid, 24.]], AMBER);
         }
         let right = self.w - 35.;
         self.circle(right - 9., 39., 4., if sync.online { MINT } else { GOLD });
@@ -242,7 +242,7 @@ impl Glass {
         );
     }
     fn marker(&self, x: f32, y: f32, title: &str, selected: bool) {
-        let c = if selected { ICE } else { WHITE };
+        let c = if selected { AMBER } else { WHITE };
         let r = if selected { 8. } else { 5. };
         self.circle(x, y, r + 1., ink(205));
         self.path(
@@ -257,7 +257,7 @@ impl Glass {
         self.line([x, y + r + 2.], [x, y + 20.], 1., pale(190));
         self.box_at(l, y + 20., w, 24., ink(218));
         if selected {
-            self.box_at(l, y + 20., w, 1.5, ICE)
+            self.box_at(l, y + 20., w, 1.5, AMBER)
         }
         self.text(l + w / 2., y + 32., A::CENTER_CENTER, &caption, 15., c);
     }
@@ -294,7 +294,7 @@ impl Glass {
         }
         for n in &city.structures {
             if let Some([u, v]) = point(n.id) {
-                self.circle(u, v, 2.6, ICE);
+                self.circle(u, v, 2.6, AMBER);
                 if Some(n.id) == f.selected {
                     self.ring(u, v, 6., WHITE, 1.2)
                 }
@@ -331,8 +331,8 @@ impl Glass {
                 "L1 / R1    ACQUIRE TARGET".into(),
             )
         };
-        self.box_at(35., y - 35., 2., 73., ICE);
-        self.text(51., y - 31., A::LEFT_CENTER, &tag, 12., ICE);
+        self.box_at(35., y - 35., 2., 73., AMBER);
+        self.text(51., y - 31., A::LEFT_CENTER, &tag, 12., AMBER);
         self.text(49., y - 1., A::LEFT_CENTER, &shorten(name, 26), 32., WHITE);
         self.text(51., y + 29., A::LEFT_CENTER, &description, 12., GREY);
         if !f.locked {
@@ -373,7 +373,7 @@ impl Glass {
         for (i, action) in Action::ALL.into_iter().enumerate() {
             let a = i as f32 * TAU / n - FRAC_PI_2;
             let selected = i == d.index;
-            let c = if selected { ICE } else { WHITE };
+            let c = if selected { AMBER } else { WHITE };
             let delta = TAU / n - 0.035;
             let point = |j: f32, r: f32| {
                 let v = a + delta * (j / 30. - 0.5);
@@ -390,7 +390,7 @@ impl Glass {
                         point(t + 1., 109.),
                     ],
                     if selected {
-                        C::from_rgb(16, 78, 105)
+                        C::from_rgb(102, 67, 17)
                     } else {
                         C::from_rgb(12, 29, 48)
                     },
@@ -398,7 +398,7 @@ impl Glass {
             }
             self.path(
                 &(0..=30).map(|j| point(j as f32, 224.)).collect::<Vec<_>>(),
-                if selected { ICE } else { pale(108) },
+                if selected { AMBER } else { pale(108) },
                 if selected { 3. } else { 1. },
             );
             let [u, v] = point(15., 165.);
@@ -408,11 +408,11 @@ impl Glass {
                 A::CENTER_CENTER,
                 &format!("0{}", i + 1),
                 12. * k,
-                if selected { ICE } else { GREY },
+                if selected { AMBER } else { GREY },
             );
             self.text(u, v + 11. * k, A::CENTER_CENTER, action.name(), 19. * k, c);
         }
-        self.ring(mid.x, mid.y, 103. * k, ICE, 1.);
+        self.ring(mid.x, mid.y, 103. * k, AMBER, 1.);
         self.ps(mid.x, mid.y - 29. * k, "T");
         self.text(
             mid.x,
@@ -456,7 +456,7 @@ impl Glass {
             pale(98),
             1.,
         );
-        self.line([x, y], [x + 74., y], 2.5, ICE);
+        self.line([x, y], [x + 74., y], 2.5, AMBER);
         for i in 0..3 {
             let a = x + w - 68. + (i as f32) * 9.;
             self.line([a, y + 25.], [a + 5., y + 16.], 3., pale(135));
@@ -509,7 +509,7 @@ impl Glass {
             A::LEFT_CENTER,
             &shorten(d.scope(s, f), 30).to_uppercase(),
             12.,
-            ICE,
+            AMBER,
         );
         self.text(x + 22., y + 60., A::LEFT_CENTER, d.title(), 27., WHITE);
         if note_h > 0. {
@@ -535,7 +535,7 @@ impl Glass {
                     if d.page == Page::Remove && i == 1 {
                         ROSE
                     } else {
-                        ICE
+                        AMBER
                     },
                 );
             } else {
@@ -599,7 +599,7 @@ impl Glass {
         } else {
             return;
         };
-        self.text(x + 30., y + 34., A::LEFT_CENTER, &label, 13., ICE);
+        self.text(x + 30., y + 34., A::LEFT_CENTER, &label, 13., AMBER);
         let viewport = self.rect(x + 30., y + 65., w - 70., h - 94.);
         let content = self.paragraph(viewport, text, 19., WHITE, d.scroll);
         let height = viewport.height() / self.k;
@@ -611,7 +611,7 @@ impl Glass {
                 y + 65. + height * d.scroll / content,
                 3.,
                 height * height / content,
-                ICE,
+                AMBER,
             );
         }
         if d.page == Page::Read {
@@ -776,7 +776,7 @@ fn draw(
                     A::CENTER_CENTER,
                     &format!("{}    /    {msg}", g.kind.name().to_uppercase()),
                     17.,
-                    if g.valid { ICE } else { ROSE },
+                    if g.valid { AMBER } else { ROSE },
                 );
                 ui.text(
                     ui.w / 2.,
