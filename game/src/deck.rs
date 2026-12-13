@@ -45,6 +45,7 @@ pub struct Placement {
     kind: Kind,
     choice: usize,
     moving: Option<Id>,
+    anchor: Option<Id>,
     p: Vec3,
 }
 
@@ -434,12 +435,20 @@ impl Deck {
     ) {
         let selected = rig.selected.and_then(|id| city.get(id));
         let anchor = selected.map_or(rig.pivot, |n| Vec3::from(n.position));
+        let dock = match moving {
+            Some(id) => city
+                .touching(id)
+                .next()
+                .map(|l| if l.from == id { l.to } else { l.from })
+                .or_else(|| city.structures.iter().find(|n| n.id != id).map(|n| n.id)),
+            None => selected.map(|n| n.id),
+        };
         let mut p = anchor;
         if moving.is_none()
-            && let Some(bay) = city.next_port(kind, None, anchor.into(), 1)
+            && let Some(bay) = dock.and_then(|id| city.next_port(id, kind, None, anchor.into(), 1))
         {
             p = bay.into();
-        } else if moving.is_none() {
+        } else if moving.is_none() && selected.is_some() {
             let gap = selected.map_or(0., |n| n.kind.radius()) + kind.radius() + 2.;
             for i in 0..16 {
                 let a = rig.yaw - 0.5 - i as f32 * TAU / 16.;
@@ -458,6 +467,7 @@ impl Deck {
             kind,
             choice,
             moving,
+            anchor: dock,
             p,
         });
         self.open(Page::Place, city);
@@ -479,10 +489,13 @@ impl Deck {
         draft.p += rig.movement(pad) * dt * 8.;
         draft.p += Quat::from_rotation_y(rig.yaw) * Vec3::new(pad.x as f32, 0., pad.y as f32) * 0.5;
         if pad.cycle != 0 {
-            if let Some(p) = s.next_port(draft.kind, draft.moving, draft.p.into(), pad.cycle) {
+            if let Some(p) = draft
+                .anchor
+                .and_then(|id| s.next_port(id, draft.kind, draft.moving, draft.p.into(), pad.cycle))
+            {
                 draft.p = p.into()
             } else {
-                sync.show("All ports occupied. Place in free space.")
+                sync.show("No open dock here. Move freely with the sticks and triggers.")
             }
         }
         draft.p = draft.p.clamp(Vec3::splat(-120.), Vec3::splat(120.));
@@ -536,6 +549,7 @@ impl Deck {
                     position,
                     kind: draft.kind,
                     moving: draft.moving,
+                    anchor: draft.anchor,
                     valid: s
                         .placement(draft.kind, draft.moving, position.into())
                         .is_ok(),

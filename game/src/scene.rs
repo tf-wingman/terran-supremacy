@@ -19,6 +19,7 @@ pub struct Ghost {
     pub kind: Kind,
     pub position: Vec3,
     pub moving: Option<Id>,
+    pub anchor: Option<Id>,
     pub valid: bool,
 }
 

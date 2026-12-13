@@ -4,28 +4,6 @@ use serde::{Deserialize, Serialize};
 
 pub type Id = u32;
 pub type Point = [f32; 3];
-// Twelve standardized couplings plus the axial dock. All coordinates are on
-// the quarter-unit construction grid, including on WebAssembly.
-pub const PORTS: [Point; 13] = [
-    [0., 0., 10.5],
-    [5.25, 0., 9.],
-    [9., 0., 5.25],
-    [10.5, 0., 0.],
-    [9., 0., -5.25],
-    [5.25, 0., -9.],
-    [0., 0., -10.5],
-    [-5.25, 0., -9.],
-    [-9., 0., -5.25],
-    [-10.5, 0., 0.],
-    [-9., 0., 5.25],
-    [-5.25, 0., 9.],
-    [0., 0., 0.],
-];
-
-pub fn port(point: Point) -> Option<usize> {
-    PORTS.iter().position(|p| *p == point)
-}
-
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Sky {
     #[default]
@@ -90,6 +68,15 @@ impl Kind {
                 "Monitoring",
                 "AI",
             ],
+        }
+    }
+    /// Half extents include the swept volume of the centrifuge and collectors.
+    fn clearance(self) -> Point {
+        match self {
+            Self::Backend => [4., 2.5, 3.75],
+            Self::Frontend => [5.65, 1.5, 3.25],
+            Self::Database => [2.6, 1.7, 1.65],
+            Self::Module => [2.6, 2.35, 1.75],
         }
     }
     pub fn radius(self) -> f32 {
@@ -312,10 +299,34 @@ impl Station {
             .iter()
             .filter(move |l| l.from == id || l.to == id)
     }
-    pub fn next_port(&self, kind: Kind, moving: Option<Id>, p: Point, step: i32) -> Option<Point> {
-        let start = port(p).unwrap_or(PORTS.len() - 1) as i32;
-        (1..=PORTS.len() as i32)
-            .map(|i| PORTS[(start + i * step.signum()).rem_euclid(PORTS.len() as i32) as usize])
+    /// Each module owns six docking directions. A connection can be extended
+    /// again from the far end without needing a slot on any central structure.
+    pub fn ports(&self, anchor: Id, kind: Kind) -> Option<[Point; 6]> {
+        let base = self.get(anchor)?;
+        Some(std::array::from_fn(|i| {
+            let axis = [1, 0, 2][i % 3];
+            let gap = (base.kind.clearance()[axis] + kind.clearance()[axis] + 1.5)
+                .max([9., 6.5, 8.][axis]);
+            let mut p = base.position;
+            p[axis] += if i < 3 { gap } else { -gap };
+            p.map(|v| (v * 4.).round() * 0.25)
+        }))
+    }
+    pub fn next_port(
+        &self,
+        anchor: Id,
+        kind: Kind,
+        moving: Option<Id>,
+        p: Point,
+        step: i32,
+    ) -> Option<Point> {
+        let ports = self.ports(anchor, kind)?;
+        let start = ports
+            .iter()
+            .position(|v| *v == p)
+            .map_or(if step > 0 { 5 } else { 0 }, |i| i as i32);
+        (1..=6)
+            .map(|i| ports[(start + i * step.signum()).rem_euclid(6) as usize])
             .find(|position| self.placement(kind, moving, *position).is_ok())
     }
     pub fn placement(
@@ -331,12 +342,9 @@ impl Station {
             if Some(s.id) == moving {
                 continue;
             }
-            let d2 = point
-                .iter()
-                .zip(s.position)
-                .map(|(a, b)| (a - b).powi(2))
-                .sum::<f32>();
-            if d2 < (kind.radius() + s.kind.radius()).powi(2) {
+            let hull = kind.clearance();
+            let other = s.kind.clearance();
+            if (0..3).all(|i| (s.position[i] - point[i]).abs() < hull[i] + other[i]) {
                 return Err("Move farther from nearby structures");
             }
         }
@@ -458,6 +466,38 @@ mod tests {
             assert!(s.structures.iter().any(|node| node.position[axis] != 0.));
         }
     }
+    #[test]
+    fn every_module_can_branch_in_six_directions() {
+        let mut s = Station::default();
+        s.structures.truncate(1);
+        s.links.clear();
+        for kind in Kind::ALL {
+            let mut p = [0.; 3];
+            let mut found = Vec::new();
+            for _ in 0..6 {
+                p = s.next_port(1, kind, None, p, 1).unwrap();
+                assert!(!found.contains(&p));
+                found.push(p);
+            }
+            for axis in 0..3 {
+                assert!(found.iter().any(|p| p[axis] > 0.));
+                assert!(found.iter().any(|p| p[axis] < 0.));
+            }
+        }
+        let p = s.next_port(1, Kind::Frontend, None, [0.; 3], 1).unwrap();
+        let new = s.next_structure_id();
+        s.edit(Edit::Add(Kind::Frontend, "Slint".into(), p))
+            .unwrap();
+        assert_ne!(s.next_port(1, Kind::Frontend, None, [0.; 3], 1), Some(p));
+        assert_eq!(
+            s.next_port(1, Kind::Frontend, Some(new), [0.; 3], 1),
+            Some(p)
+        );
+        let above = s.next_port(new, Kind::Backend, None, p, 1).unwrap();
+        assert!(above[1] > p[1]);
+        assert!(s.placement(Kind::Frontend, None, [6., 0., 0.]).is_err());
+    }
+
     #[test]
     fn attachment_is_all_or_nothing_in_both_directions() {
         for from_new in [true, false] {

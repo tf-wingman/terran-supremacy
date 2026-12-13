@@ -627,7 +627,7 @@ impl Glass {
     }
 }
 
-const HELP: &str = "Flight\n\nLeft stick    Fly forward, backward or sideways\nRight stick    Orbit a target or look around in free flight\nL2 / R2    Descend / ascend\nL1 / R1    Focus the previous / next structure\nL3    Center on the structure in the reticle\nD-pad left / right    Zoom out / in\nD-pad down    Show or hide names\nCircle    Return to overview\nR3    Cinematic view. Press a face button to return.\n\nConstruction\n\nSquare opens construction. Choose a structure and technology, position it with the sticks and triggers, then press Cross to confirm. L1 / R1 cycle open ports. Use the D-pad for precise adjustments in free space. For routes, select the source, choose Draw route, then pick the destination and relationship.\n\nDesign\n\nCross inspects a target. Triangle opens agent actions. Use the right stick or D-pad to choose an action. Change scope to include the entire station. Local outlines use only diagram data. The service saves reports to the archive. Square exports the open report into DIRECTIVES.\n\nOptions opens backgrounds, runtimes, recent reports and view settings.";
+const HELP: &str = "Flight\n\nLeft stick    Fly forward, backward or sideways\nRight stick    Orbit a target or look around in free flight\nL2 / R2    Descend / ascend\nL1 / R1    Focus the previous / next structure\nL3    Center on the structure in the reticle\nD-pad left / right    Zoom out / in\nD-pad down    Show or hide names\nCircle    Return to overview\nR3    Cinematic view. Press a face button to return.\n\nConstruction\n\nSquare opens construction. Choose a structure and technology, position it with the sticks and triggers, then press Cross to confirm. L1 / R1 cycle open docks on the selected structure along all three axes. Use the D-pad for precise adjustments in free space. For routes, select the source, choose Draw route, then pick the destination and relationship.\n\nDesign\n\nCross inspects a target. Triangle opens agent actions. Use the right stick or D-pad to choose an action. Change scope to include the entire station. Local outlines use only diagram data. The service saves reports to the archive. Square exports the open report into DIRECTIVES.\n\nOptions opens backgrounds, runtimes, recent reports and view settings.";
 
 pub struct HudPlugin;
 impl Plugin for HudPlugin {
@@ -731,7 +731,10 @@ fn draw(
         Page::Place => {
             if let Some(g) = data.preview.placement {
                 let msg = if g.valid {
-                    if station::port(g.position.into()).is_some() {
+                    if g.anchor
+                        .and_then(|id| city.ports(id, g.kind))
+                        .is_some_and(|ps| ps.contains(&g.position.into()))
+                    {
                         "DOCK ALIGNED"
                     } else {
                         "FREE SPACE"
