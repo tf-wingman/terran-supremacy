@@ -159,7 +159,7 @@ fn setup(
             shadow_normal_bias: 1.1,
             ..default()
         },
-        Transform::from_xyz(0.72, 0.45, -0.66).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(0.84, 0.79, -0.36).looking_at(Vec3::ZERO, Vec3::Y),
         bevy::light::CascadeShadowConfigBuilder {
             num_cascades: if cfg!(feature = "webgl") { 1 } else { 2 },
             first_cascade_far_bound: 17.,
@@ -183,7 +183,7 @@ fn setup(
         spans: Relation::ALL.map(|r| meshes.add(Lane(Vec3::ZERO, Vec3::Y * 8., r).mesh())),
         habitat: meshes.add(shipyard::habitat()),
         paint,
-        valid: paints.add(surface(Vec4::new(0.04, 1.1, 1.8, 0.76))),
+        valid: paints.add(surface(Vec4::new(0.07, 0.45, 2.3, 0.72))),
         invalid: paints.add(surface(Vec4::new(2., 0.11, 0.06, 0.84))),
         space,
     });
