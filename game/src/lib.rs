@@ -1,1 +1,23 @@
-//! Shared desktop and browser client.
+//! Bevy systems shared by native and WebAssembly clients.
+mod scene;
+mod shipyard;
+
+use bevy::prelude::*;
+
+pub fn run() {
+    let mut app = App::new();
+    app.insert_resource(ClearColor(Color::BLACK))
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Terran Supremacy".into(),
+                name: Some("terran-supremacy".into()),
+                resolution: (1600, 900).into(),
+                canvas: Some("#station".into()),
+                fit_canvas_to_parent: true,
+                ..default()
+            }),
+            ..default()
+        }))
+        .add_plugins(scene::ScenePlugin);
+    app.run();
+}
