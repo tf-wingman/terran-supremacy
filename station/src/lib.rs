@@ -218,6 +218,9 @@ pub fn valid_text(value: &str, max: usize) -> bool {
 }
 
 impl Station {
+    pub fn next_structure_id(&self) -> Id {
+        self.next_id
+    }
     pub fn get(&self, id: Id) -> Option<&Structure> {
         self.structures.iter().find(|s| s.id == id)
     }

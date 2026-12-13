@@ -223,13 +223,8 @@ impl Plugin for FlightPlugin {
         app.init_resource::<Flight>()
             .init_resource::<Pad>()
             .add_systems(PreUpdate, read_pad.after(bevy::input::InputSystems))
-            .add_systems(Update, navigate)
             .add_systems(PostUpdate, track.before(TransformSystems::Propagate));
     }
-}
-
-fn navigate(mut rig: ResMut<Flight>, city: Res<City>, pad: Res<Pad>, time: Res<Time>) {
-    rig.fly(&city.0, &pad, time.delta_secs().min(0.06));
 }
 
 #[cfg(test)]

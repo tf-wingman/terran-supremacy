@@ -1,0 +1,840 @@
+//! Controller-only navigation. HUD rows and controller activation share one list.
+use crate::{
+    flight::{Flight, Pad},
+    link::{self, SyncState},
+    scene::{City, Ghost, Preview},
+};
+use bevy::prelude::*;
+use station::{
+    Edit, Id, Kind, Link, Relation, Sky, Station,
+    brief::{Action, Report, Request, Runtime},
+};
+use std::{
+    f32::consts::TAU,
+    sync::mpsc::{self, Receiver},
+    time::Duration,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Page {
+    #[default]
+    Flight,
+    Inspect,
+    Build,
+    Catalog,
+    Variant(Kind),
+    Place,
+    Destination,
+    Relation(Id),
+    Unlink,
+    Remove,
+    Rename,
+    Note,
+    Settings,
+    Skies,
+    Runtime,
+    Help,
+    Wheel,
+    Confirm(Action),
+    Archive,
+    Read,
+}
+
+#[derive(Clone, Copy)]
+pub struct Placement {
+    kind: Kind,
+    choice: usize,
+    moving: Option<Id>,
+    p: Vec3,
+}
+
+#[derive(Clone, Copy)]
+pub enum Choice {
+    Open(Page),
+    Focus(Id),
+    Construct(usize),
+    Move,
+    Connect(Id, Relation),
+    EditLink(Link),
+    Demolish,
+    Name(&'static str),
+    Note(&'static str),
+    Background(Sky),
+    Use(Runtime),
+    Run,
+    Scope,
+    Document(usize),
+    Home,
+    Labels,
+    FullScreen,
+    Hide,
+    Exit,
+}
+
+pub struct Row(pub String, pub String, pub Choice);
+impl Row {
+    fn new(label: impl Into<String>, hint: impl Into<String>, op: Choice) -> Self {
+        Self(label.into(), hint.into(), op)
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct Deck {
+    pub page: Page,
+    pub index: usize,
+    trail: Vec<(Page, usize)>,
+    placement: Option<Placement>,
+    pub runtime: Runtime,
+    pub station_scope: bool,
+    pub archive: Vec<(String, Report)>,
+    pub reading: Option<(String, Report)>,
+    pub scroll: f32,
+    pub scroll_max: f32,
+    pub hidden: bool,
+    pub pending: bool,
+    flicked: bool,
+    last_stick: bool,
+}
+
+const NAMES: [&str; 12] = [
+    "Command",
+    "Workspace",
+    "Identity",
+    "Operations",
+    "Accounts",
+    "Commerce",
+    "Gateway",
+    "Fleet",
+    "Observatory",
+    "Warehouse",
+    "Analytics",
+    "Communications",
+];
+const NOTES: [&str; 10] = [
+    "Support multiple organizations.",
+    "Allow guest access.",
+    "Require sign-in.",
+    "Keep a history of changes.",
+    "Protect private information.",
+    "Show updates in real time.",
+    "Prevent duplicate requests.",
+    "Work offline.",
+    "Send notifications.",
+    "Confirm destructive actions.",
+];
+
+impl Deck {
+    pub fn title(&self) -> &'static str {
+        match self.page {
+            Page::Flight => "Flight",
+            Page::Inspect => "Inspect",
+            Page::Build => "Construction",
+            Page::Catalog => "New structure",
+            Page::Variant(k) => k.name(),
+            Page::Place => "Placement",
+            Page::Destination => "Choose destination",
+            Page::Relation(_) => "Relationship",
+            Page::Unlink => "Remove route",
+            Page::Remove => "Remove structure?",
+            Page::Rename => "Call sign",
+            Page::Note => "Add requirement",
+            Page::Settings => "Station settings",
+            Page::Skies => "Celestial backdrop",
+            Page::Runtime => "Agent runtime",
+            Page::Help => "Flight manual",
+            Page::Wheel => "Agent",
+            Page::Confirm(a) => a.name(),
+            Page::Archive => "Recent reports",
+            Page::Read => "Report",
+        }
+    }
+    pub fn scope<'a>(&self, s: &'a Station, f: &Flight) -> &'a str {
+        if self.station_scope {
+            &s.name
+        } else {
+            f.selected
+                .and_then(|id| s.get(id))
+                .map_or(&s.name, |n| &n.name)
+        }
+    }
+    pub fn rows(&self, s: &Station, f: &Flight) -> Vec<Row> {
+        use Choice::*;
+        let selected = f.selected.and_then(|id| s.get(id));
+        let mut rows = Vec::new();
+        let mut push = |name: &str, hint: &str, command| rows.push(Row::new(name, hint, command));
+        match self.page {
+            Page::Inspect => {
+                push("Agent actions", "", Open(Page::Wheel));
+                if let Some(n) = selected {
+                    push("Add requirement", "", Open(Page::Note));
+                    push("Change call sign", "", Open(Page::Rename));
+                    for route in s.touching(n.id) {
+                        let out = route.from == n.id;
+                        let other = if out { route.to } else { route.from };
+                        if let Some(node) = s.get(other) {
+                            push(
+                                &node.name,
+                                if out {
+                                    route.relation.name()
+                                } else {
+                                    "Inbound"
+                                },
+                                Focus(other),
+                            )
+                        }
+                    }
+                }
+                push("Construction", "", Open(Page::Build));
+                push("Recent reports", "", Open(Page::Archive));
+            }
+            Page::Build => {
+                push("Add structure", "", Open(Page::Catalog));
+                if let Some(n) = selected {
+                    push("Move structure", "", Move);
+                    if s.structures.len() > 1 {
+                        push("Draw route", "", Open(Page::Destination))
+                    }
+                    if s.touching(n.id).next().is_some() {
+                        push("Remove route", "", Open(Page::Unlink))
+                    }
+                    push("Remove structure", "", Open(Page::Remove));
+                }
+            }
+            Page::Catalog => {
+                for (kind, label) in Kind::ALL.into_iter().zip([
+                    "Solar array",
+                    "Control tower",
+                    "Data rings",
+                    "Relay",
+                ]) {
+                    push(kind.name(), label, Open(Page::Variant(kind)))
+                }
+            }
+            Page::Variant(k) => {
+                for (i, tech) in k.choices().iter().enumerate() {
+                    push(tech, "", Construct(i))
+                }
+            }
+            Page::Destination => {
+                for n in &s.structures {
+                    if Some(n.id) != f.selected {
+                        push(&n.name, n.kind.name(), Open(Page::Relation(n.id)))
+                    }
+                }
+            }
+            Page::Relation(id) => {
+                for r in Relation::ALL {
+                    push(r.name(), "", Connect(id, r))
+                }
+            }
+            Page::Unlink => {
+                if let Some(n) = selected {
+                    for &l in s.touching(n.id) {
+                        if let (Some(a), Some(b)) = (s.get(l.from), s.get(l.to)) {
+                            push(
+                                &format!("{}  >  {}", a.name, b.name),
+                                l.relation.name(),
+                                EditLink(l),
+                            )
+                        }
+                    }
+                }
+            }
+            Page::Remove => {
+                push("Keep structure", "", Open(Page::Flight));
+                push("Remove from city", "", Demolish);
+            }
+            Page::Rename => {
+                for label in NAMES {
+                    push(label, "", Name(label))
+                }
+            }
+            Page::Note => {
+                for label in NOTES {
+                    push(label, "", Note(label))
+                }
+            }
+            Page::Settings => {
+                push("Background", s.sky.name(), Open(Page::Skies));
+                push("Agent runtime", self.runtime.name(), Open(Page::Runtime));
+                push("Recent reports", "", Open(Page::Archive));
+                push(
+                    "Structure labels",
+                    if f.labels { "On" } else { "Off" },
+                    Labels,
+                );
+                push("Flight manual", "", Open(Page::Help));
+                push("Station overview", "", Home);
+                push("Cinematic view", "", Hide);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    push("Toggle fullscreen", "", FullScreen);
+                    push("Exit to desktop", "", Exit);
+                }
+            }
+            Page::Skies => {
+                for sky in Sky::ALL {
+                    push(
+                        sky.name(),
+                        if sky == s.sky { "Active" } else { "" },
+                        Background(sky),
+                    )
+                }
+            }
+            Page::Runtime => {
+                for r in Runtime::ALL {
+                    push(
+                        r.name(),
+                        if self.runtime == r { "Active" } else { "" },
+                        Use(r),
+                    )
+                }
+            }
+            Page::Confirm(_) => {
+                push("Generate report", self.runtime.name(), Run);
+                if selected.is_some() {
+                    push("Scope", self.scope(s, f), Scope)
+                }
+                push("Change runtime", "", Open(Page::Runtime));
+            }
+            Page::Archive => {
+                for (i, (_, r)) in self.archive.iter().enumerate() {
+                    push(
+                        &r.title,
+                        &format!("{} / R{}", r.request.action.name(), r.request.revision),
+                        Document(i),
+                    )
+                }
+            }
+            _ => (),
+        }
+        rows
+    }
+    fn open(&mut self, page: Page, s: &Station) {
+        if page == Page::Flight {
+            self.close();
+            return;
+        }
+        self.trail.push((self.page, self.index));
+        self.index = match page {
+            Page::Skies => s.sky as usize,
+            Page::Runtime => self.runtime as usize,
+            _ => 0,
+        };
+        self.page = page;
+        self.flicked = false;
+        self.scroll = 0.;
+    }
+    fn back(&mut self) {
+        (self.page, self.index) = self.trail.pop().unwrap_or_default();
+        self.flicked = false;
+        self.scroll = 0.;
+    }
+    fn close(&mut self) {
+        self.page = Page::Flight;
+        self.trail.clear();
+        self.index = 0;
+        self.placement = None;
+        self.station_scope = false;
+    }
+}
+
+enum Reply {
+    Generated(String, Report),
+    Archive(Vec<(String, Report)>),
+    Exported(String),
+}
+#[derive(Default)]
+struct Inbox(Option<Receiver<Result<Reply, String>>>);
+
+impl Inbox {
+    fn request(
+        &mut self,
+        mut request: ehttp::Request,
+        handler: fn(Vec<u8>) -> Result<Reply, String>,
+    ) {
+        if self.0.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.0 = Some(rx);
+        request.timeout = Some(Duration::from_secs(190));
+        ehttp::fetch(request, move |r| {
+            let _ = tx.send(r.and_then(|response| {
+                if !response.ok {
+                    return Err(response
+                        .text()
+                        .unwrap_or("Report request failed")
+                        .to_string());
+                }
+                handler(response.bytes)
+            }));
+        });
+    }
+    fn refresh(&mut self) {
+        self.request(
+            ehttp::Request::get(format!("{}/api/reports", link::base())),
+            |data| {
+                serde_json::from_slice(&data)
+                    .map(Reply::Archive)
+                    .map_err(|_| "Could not read archive".into())
+            },
+        )
+    }
+    fn generate(&mut self, job: Request) {
+        self.request(
+            link::post("/api/reports", serde_json::to_vec(&job).unwrap()),
+            |data| {
+                serde_json::from_slice(&data)
+                    .map(|(id, r)| Reply::Generated(id, r))
+                    .map_err(|_| "Could not open report".into())
+            },
+        )
+    }
+    fn export(&mut self, id: &str) {
+        self.request(
+            link::post(&format!("/api/reports/{id}/export"), vec![]),
+            |data| Ok(Reply::Exported(String::from_utf8_lossy(&data).into_owned())),
+        )
+    }
+    fn poll(&mut self, d: &mut Deck, s: &Station, sync: &mut SyncState) {
+        d.pending = self.0.is_some();
+        let Some(Ok(reply)) = self.0.as_ref().map(Receiver::try_recv) else {
+            return;
+        };
+        self.0 = None;
+        d.pending = false;
+        match reply {
+            Ok(Reply::Archive(items)) => d.archive = items,
+            Ok(Reply::Generated(id, r)) => {
+                d.archive.insert(0, (id, r));
+                d.archive.truncate(24);
+                if matches!(d.page, Page::Confirm(_)) {
+                    d.reading = Some(d.archive[0].clone());
+                    d.close();
+                    d.open(Page::Read, s);
+                } else {
+                    sync.show("New report in station settings")
+                }
+            }
+            Ok(Reply::Exported(path)) => sync.show(format!("Exported {path}")),
+            Err(e) => sync.show(e),
+        }
+    }
+}
+
+impl Deck {
+    fn place(
+        &mut self,
+        city: &Station,
+        rig: &mut Flight,
+        kind: Kind,
+        choice: usize,
+        moving: Option<Id>,
+    ) {
+        let selected = rig.selected.and_then(|id| city.get(id));
+        let anchor = selected.map_or(rig.pivot, |n| Vec3::from(n.position));
+        let mut p = anchor;
+        if moving.is_none() {
+            let gap = selected.map_or(0., |n| n.kind.radius()) + kind.radius() + 2.;
+            for i in 0..16 {
+                let a = rig.yaw - 0.5 - i as f32 * TAU / 16.;
+                p = anchor + Quat::from_rotation_y(a) * Vec3::X * gap;
+                if city.placement(kind, None, p.into()).is_ok() {
+                    break;
+                }
+            }
+        }
+        rig.distance = kind.radius() * 2. + 14.;
+        rig.pitch = 0.57;
+        rig.pivot = p;
+        rig.locked = true;
+        rig.overview = false;
+        self.placement = Some(Placement {
+            kind,
+            choice,
+            moving,
+            p,
+        });
+        self.open(Page::Place, city);
+    }
+
+    fn step_place(
+        &mut self,
+        pad: &Pad,
+        dt: f32,
+        rig: &mut Flight,
+        s: &Station,
+        sync: &mut SyncState,
+    ) {
+        let Some(draft) = &mut self.placement else {
+            self.close();
+            return;
+        };
+        rig.orbit(pad.right, dt);
+        draft.p += rig.movement(pad) * dt * 8.;
+        draft.p += Quat::from_rotation_y(rig.yaw) * Vec3::new(pad.x as f32, 0., pad.y as f32) * 0.5;
+        draft.p.y += pad.cycle as f32 * 0.5;
+        draft.p = draft.p.clamp(Vec3::splat(-120.), Vec3::splat(120.));
+        rig.pivot = draft.p;
+        if pad.cross {
+            let p = (draft.p * 4.).round() * 0.25;
+            let edit = if let Some(id) = draft.moving {
+                Edit::Move(id, p.into())
+            } else {
+                Edit::Add(
+                    draft.kind,
+                    draft.kind.choices()[draft.choice].into(),
+                    p.into(),
+                )
+            };
+            if sync.submit(s, edit) {
+                if draft.moving.is_none() {
+                    rig.selected = Some(s.next_structure_id())
+                }
+                self.close()
+            }
+        }
+    }
+
+    fn step_wheel(&mut self, pad: &Pad, s: &Station) {
+        let n = Action::ALL.len();
+        if pad.right.length() > 0.36 {
+            self.index = ((pad.right.x.atan2(pad.right.y).rem_euclid(TAU) / TAU * n as f32).round()
+                as usize)
+                % n;
+            self.flicked = true;
+        } else {
+            self.index = (self.index as i32 + pad.x + pad.y).rem_euclid(n as i32) as usize;
+        }
+        if pad.cross || (pad.triangle_released && self.flicked) {
+            self.open(Page::Confirm(Action::ALL[self.index]), s);
+        }
+    }
+    fn update_preview(&self, preview: &mut Preview, s: &Station) {
+        let sky = if self.page == Page::Skies {
+            Some(Sky::ALL[self.index])
+        } else {
+            None
+        };
+        let placement = self
+            .placement
+            .filter(|_| self.page == Page::Place)
+            .map(|draft| {
+                let position = (draft.p * 4.).round() * 0.25;
+                Ghost {
+                    position,
+                    kind: draft.kind,
+                    moving: draft.moving,
+                    valid: s
+                        .placement(draft.kind, draft.moving, position.into())
+                        .is_ok(),
+                }
+            });
+        if preview.sky != sky || preview.placement != placement {
+            *preview = Preview { sky, placement };
+        }
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct Controls<'w, 's> {
+    view: ResMut<'w, Flight>,
+    sync: ResMut<'w, SyncState>,
+    inbox: NonSendMut<'w, Inbox>,
+    window: Single<'w, 's, &'static mut Window>,
+    exit: MessageWriter<'w, AppExit>,
+}
+
+impl Controls<'_, '_> {
+    fn choose(&mut self, deck: &mut Deck, s: &Station, choice: Choice) {
+        use Choice::*;
+        let rig = &mut self.view;
+        let sync = &mut self.sync;
+        let current = rig.selected.and_then(|id| s.get(id));
+        let mut change = None;
+        match choice {
+            Open(page) => {
+                if page == Page::Archive && sync.online {
+                    self.inbox.refresh()
+                }
+                deck.open(page, s)
+            }
+            Focus(id) => {
+                rig.focus(s, id);
+                deck.close();
+            }
+            Construct(choice) => {
+                if let Page::Variant(k) = deck.page {
+                    deck.place(s, rig, k, choice, None)
+                }
+            }
+            Move => {
+                if let Some(n) = current {
+                    deck.place(s, rig, n.kind, 0, Some(n.id))
+                }
+            }
+            Connect(to, relation) => {
+                if let Some(n) = current {
+                    change = Some(Edit::Connect(Link {
+                        from: n.id,
+                        to,
+                        relation,
+                    }))
+                }
+            }
+            EditLink(l) => change = Some(Edit::Disconnect(l)),
+            Demolish => {
+                if let Some(n) = current {
+                    change = Some(Edit::Remove(n.id))
+                }
+            }
+            Name(name) => {
+                if let Some(n) = current {
+                    change = Some(Edit::Rename(n.id, format!("{name} {:02}", n.id)))
+                }
+            }
+            Note(note) => {
+                if let Some(n) = current {
+                    change = Some(Edit::Note(n.id, note.into()))
+                }
+            }
+            Background(sky) => change = Some(Edit::Sky(sky)),
+            Use(runtime) => {
+                deck.runtime = runtime;
+                deck.back()
+            }
+            Run => {
+                if let Page::Confirm(action) = deck.page {
+                    if deck.pending {
+                        sync.show("Waiting for previous request");
+                        return;
+                    }
+                    let subject = if deck.station_scope {
+                        None
+                    } else {
+                        rig.selected
+                    };
+                    let job = Request {
+                        revision: s.revision,
+                        subject,
+                        action,
+                        runtime: deck.runtime,
+                    };
+                    if sync.online {
+                        self.inbox.generate(job)
+                    } else if deck.runtime == Runtime::Local && sync.sandbox {
+                        if let Ok(b) = s.brief(job) {
+                            deck.archive
+                                .insert(0, (String::new(), b.report(b.outline.clone())));
+                            deck.reading = Some(deck.archive[0].clone());
+                            deck.close();
+                            deck.open(Page::Read, s);
+                        }
+                    } else {
+                        sync.show("Station service required")
+                    }
+                }
+            }
+            Scope => deck.station_scope = !deck.station_scope,
+            Document(i) => {
+                if let Some(record) = deck.archive.get(i) {
+                    deck.reading = Some(record.clone());
+                    deck.open(Page::Read, s);
+                }
+            }
+            Home => {
+                rig.home();
+                deck.close()
+            }
+            Labels => rig.labels = !rig.labels,
+            FullScreen => {
+                use bevy::window::{MonitorSelection, WindowMode};
+                self.window.mode = if self.window.mode == WindowMode::Windowed {
+                    WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+                } else {
+                    WindowMode::Windowed
+                };
+                deck.close();
+            }
+            Hide => {
+                deck.hidden = true;
+                deck.close()
+            }
+            Exit => {
+                self.exit.write(AppExit::Success);
+            }
+        }
+        if let Some(edit) = change
+            && sync.submit(s, edit)
+        {
+            deck.close()
+        }
+    }
+    fn input(&mut self, d: &mut Deck, p: &Pad, s: &Station, dt: f32) {
+        let f = &mut self.view;
+        if f.selected.is_some_and(|id| s.get(id).is_none()) && !self.sync.busy {
+            d.close();
+            f.selected = s.structures.first().map(|n| n.id);
+            f.home();
+        }
+        if d.hidden {
+            if p.options || p.cross || p.circle || p.triangle || p.square || p.detail {
+                d.hidden = false;
+                return;
+            }
+            f.fly(s, p, dt);
+            return;
+        }
+        if p.options {
+            if d.page == Page::Place {
+                f.home()
+            }
+            let settings = d.page == Page::Settings;
+            d.close();
+            if !settings {
+                d.open(Page::Settings, s)
+            }
+            return;
+        }
+        if d.page != Page::Flight && p.circle {
+            if d.page == Page::Place {
+                f.home()
+            }
+            d.back();
+            return;
+        }
+        match d.page {
+            Page::Flight => {
+                f.fly(s, p, dt);
+                if p.detail {
+                    d.hidden = true
+                }
+                if p.square {
+                    d.open(Page::Build, s)
+                } else if p.triangle {
+                    d.open(Page::Wheel, s)
+                } else if p.cross {
+                    if !f.locked
+                        && let Some(id) = f.aim
+                    {
+                        f.focus(s, id)
+                    } else {
+                        d.open(Page::Inspect, s)
+                    }
+                }
+            }
+            Page::Wheel => d.step_wheel(p, s),
+            Page::Place => d.step_place(p, dt, f, s, &mut self.sync),
+            Page::Read | Page::Help => {
+                d.scroll =
+                    (d.scroll + p.y as f32 * 116. - p.left.y * 430. * dt).clamp(0., d.scroll_max);
+                if d.page == Page::Read
+                    && p.square
+                    && let Some((key, _)) = &d.reading
+                {
+                    if key.is_empty() {
+                        self.sync.show("Sandbox reports cannot be exported")
+                    } else {
+                        self.inbox.export(key)
+                    }
+                }
+                if p.triangle {
+                    d.close();
+                    d.open(Page::Wheel, s);
+                }
+            }
+            _ => {
+                let rows = d.rows(s, f);
+                if rows.is_empty() {
+                    return;
+                }
+                let stick = p.left.y.abs() > 0.52;
+                let step = if stick && !d.last_stick {
+                    -(p.left.y.signum() as i32)
+                } else {
+                    p.y + p.x
+                };
+                d.last_stick = stick;
+                d.index = (d.index as i32 + step).rem_euclid(rows.len() as i32) as usize;
+                if p.cross {
+                    self.choose(d, s, rows[d.index].2)
+                }
+            }
+        }
+    }
+}
+
+fn control(
+    mut controls: Controls,
+    mut deck: ResMut<Deck>,
+    mut preview: ResMut<Preview>,
+    pad: Res<Pad>,
+    time: Res<Time>,
+    city: Res<City>,
+) {
+    controls.inbox.poll(&mut deck, &city.0, &mut controls.sync);
+    controls.input(&mut deck, &pad, &city.0, time.delta_secs().min(0.06));
+    let mut next = Preview::default();
+    deck.update_preview(&mut next, &city.0);
+    if preview.sky != next.sky || preview.placement != next.placement {
+        *preview = next
+    }
+}
+
+pub struct DeckPlugin;
+impl Plugin for DeckPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Deck>()
+            .insert_non_send_resource(Inbox::default())
+            .add_systems(Update, control);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn radial_selection_requires_intent() {
+        let mut d = Deck::default();
+        let city = Station::default();
+        d.open(Page::Wheel, &city);
+        d.step_wheel(
+            &Pad {
+                triangle_released: true,
+                ..default()
+            },
+            &city,
+        );
+        assert_eq!(d.page, Page::Wheel);
+        d.step_wheel(
+            &Pad {
+                right: Vec2::NEG_Y,
+                ..default()
+            },
+            &city,
+        );
+        d.step_wheel(
+            &Pad {
+                triangle_released: true,
+                ..default()
+            },
+            &city,
+        );
+        assert_eq!(d.page, Page::Confirm(Action::Audit));
+    }
+    #[test]
+    fn placement_preview_is_disposable() {
+        let city = Station::default();
+        let mut rig = Flight::default();
+        let mut d = Deck::default();
+        let mut p = Preview::default();
+        d.place(&city, &mut rig, Kind::Database, 0, None);
+        d.update_preview(&mut p, &city);
+        assert!(p.placement.unwrap().valid);
+        d.back();
+        d.update_preview(&mut p, &city);
+        assert!(p.placement.is_none());
+        assert_eq!(city.revision, 0);
+    }
+}

@@ -1,4 +1,5 @@
 //! Bevy systems shared by native and WebAssembly clients.
+mod deck;
 mod flight;
 mod link;
 mod scene;
@@ -20,6 +21,11 @@ pub fn run() {
             }),
             ..default()
         }))
-        .add_plugins((scene::ScenePlugin, link::LinkPlugin, flight::FlightPlugin));
+        .add_plugins((
+            scene::ScenePlugin,
+            link::LinkPlugin,
+            flight::FlightPlugin,
+            deck::DeckPlugin,
+        ));
     app.run();
 }
