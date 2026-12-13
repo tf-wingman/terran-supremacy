@@ -202,10 +202,10 @@ impl Deck {
             }
             Page::Catalog => {
                 for (kind, label) in Kind::ALL.into_iter().zip([
-                    "Solar array",
-                    "Control tower",
-                    "Data rings",
-                    "Relay",
+                    "Solar wing",
+                    "Power core",
+                    "Storage vault",
+                    "Docking pod",
                 ]) {
                     push(kind.name(), label, Open(Page::Variant(kind)))
                 }
@@ -435,7 +435,11 @@ impl Deck {
         let selected = rig.selected.and_then(|id| city.get(id));
         let anchor = selected.map_or(rig.pivot, |n| Vec3::from(n.position));
         let mut p = anchor;
-        if moving.is_none() {
+        if moving.is_none()
+            && let Some(bay) = city.next_port(kind, None, anchor.into(), 1)
+        {
+            p = bay.into();
+        } else if moving.is_none() {
             let gap = selected.map_or(0., |n| n.kind.radius()) + kind.radius() + 2.;
             for i in 0..16 {
                 let a = rig.yaw - 0.5 - i as f32 * TAU / 16.;
@@ -474,7 +478,13 @@ impl Deck {
         rig.orbit(pad.right, dt);
         draft.p += rig.movement(pad) * dt * 8.;
         draft.p += Quat::from_rotation_y(rig.yaw) * Vec3::new(pad.x as f32, 0., pad.y as f32) * 0.5;
-        draft.p.y += pad.cycle as f32 * 0.5;
+        if pad.cycle != 0 {
+            if let Some(p) = s.next_port(draft.kind, draft.moving, draft.p.into(), pad.cycle) {
+                draft.p = p.into()
+            } else {
+                sync.show("All ports occupied. Place in free space.")
+            }
+        }
         draft.p = draft.p.clamp(Vec3::splat(-120.), Vec3::splat(120.));
         rig.pivot = draft.p;
         if pad.cross {

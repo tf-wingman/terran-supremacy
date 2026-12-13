@@ -4,6 +4,27 @@ use serde::{Deserialize, Serialize};
 
 pub type Id = u32;
 pub type Point = [f32; 3];
+// Twelve standardized couplings plus the axial dock. All coordinates are on
+// the quarter-unit construction grid, including on WebAssembly.
+pub const PORTS: [Point; 13] = [
+    [0., 0., 10.5],
+    [5.25, 0., 9.],
+    [9., 0., 5.25],
+    [10.5, 0., 0.],
+    [9., 0., -5.25],
+    [5.25, 0., -9.],
+    [0., 0., -10.5],
+    [-5.25, 0., -9.],
+    [-9., 0., -5.25],
+    [-10.5, 0., 0.],
+    [-9., 0., 5.25],
+    [-5.25, 0., 9.],
+    [0., 0., 0.],
+];
+
+pub fn port(point: Point) -> Option<usize> {
+    PORTS.iter().position(|p| *p == point)
+}
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Sky {
@@ -73,10 +94,10 @@ impl Kind {
     }
     pub fn radius(self) -> f32 {
         match self {
-            Self::Backend => 4.4,
-            Self::Frontend => 3.6,
-            Self::Database => 3.7,
-            Self::Module => 1.8,
+            Self::Backend => 2.55,
+            Self::Frontend => 2.48,
+            Self::Database => 2.40,
+            Self::Module => 2.28,
         }
     }
 }
@@ -163,35 +184,35 @@ impl Default for Station {
                 "Harbor Core",
                 Backend,
                 "Rust",
-                [0., -1., 0.],
+                PORTS[12],
                 "Coordinate ships and docking reservations. Prevent overlapping bookings.",
             ),
             (
                 "Arrivals",
                 Frontend,
                 "TypeScript",
-                [-11., -2., 3.],
+                PORTS[10],
                 "Display arrivals and delays to the harbor master.",
             ),
             (
                 "Berth Registry",
                 Database,
                 "PostgreSQL",
-                [10.5, -2.5, 3.],
+                PORTS[2],
                 "Store berths and their reservation history.",
             ),
             (
                 "Dock Control",
                 Module,
                 "Scheduling",
-                [-8., 1., -7.],
+                PORTS[8],
                 "Assign an available berth to each ship.",
             ),
             (
                 "Relay",
                 Module,
                 "Notifications",
-                [7., -1., -8.],
+                PORTS[4],
                 "Notify crews when a berth becomes available.",
             ),
         ] {
@@ -235,6 +256,12 @@ impl Station {
             .iter()
             .filter(move |l| l.from == id || l.to == id)
     }
+    pub fn next_port(&self, kind: Kind, moving: Option<Id>, p: Point, step: i32) -> Option<Point> {
+        let start = port(p).unwrap_or(PORTS.len() - 1) as i32;
+        (1..=PORTS.len() as i32)
+            .map(|i| PORTS[(start + i * step.signum()).rem_euclid(PORTS.len() as i32) as usize])
+            .find(|position| self.placement(kind, moving, *position).is_ok())
+    }
     pub fn placement(
         &self,
         kind: Kind,
@@ -243,6 +270,12 @@ impl Station {
     ) -> Result<(), &'static str> {
         if point.iter().any(|n| !n.is_finite() || n.abs() > 120.) {
             return Err("Outside the construction zone");
+        }
+        if port(point).is_none()
+            && point[1].abs() < 3.0
+            && (point[0].hypot(point[2]) - 10.5).abs() < 3.45
+        {
+            return Err("Use L1 or R1 to snap to an orbital port");
         }
         for s in &self.structures {
             if Some(s.id) == moving {
@@ -353,6 +386,22 @@ impl Station {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn port_cycle_skips_occupied_bays_and_allows_full_ring() {
+        let mut city = Station::default();
+        let mut p = PORTS[12];
+        for _ in 0..8 {
+            p = city.next_port(Kind::Backend, None, p, 1).unwrap();
+            city.edit(Edit::Add(Kind::Backend, "Rust".into(), p))
+                .unwrap();
+        }
+        assert_eq!(city.next_port(Kind::Module, None, p, -1), None);
+        assert_eq!(
+            city.next_port(Kind::Backend, Some(1), p, -1),
+            Some(PORTS[12])
+        );
+        assert!(city.placement(Kind::Backend, None, [0., 1., 9.]).is_err());
+    }
     #[test]
     fn stale_and_invalid_edits_leave_no_trace() {
         let mut s = Station::default();
