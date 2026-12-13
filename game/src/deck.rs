@@ -296,8 +296,7 @@ impl Deck {
                 push("Flight manual", "", Open(Page::Help));
                 push("Station overview", "", Home);
                 push("Cinematic view", "", Hide);
-                #[cfg(not(target_arch = "wasm32"))]
-                {
+                if !cfg!(target_arch = "wasm32") {
                     push("Toggle fullscreen", "", FullScreen);
                     push("Exit to desktop", "", Exit);
                 }
