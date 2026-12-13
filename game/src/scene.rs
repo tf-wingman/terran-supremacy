@@ -29,6 +29,9 @@ struct Space {
     #[texture(1)]
     #[sampler(2)]
     map: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    nebula: Handle<Image>,
 }
 
 impl Material for Space {
@@ -73,6 +76,7 @@ pub struct ScenePlugin;
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "sky.wgsl");
+        embedded_asset!(app, "assets/nebula.jpg");
         embedded_asset!(app, "hull.wgsl");
         embedded_asset!(app, "assets/2k_earth_daymap.jpg");
         app.init_resource::<City>()
@@ -97,6 +101,7 @@ fn setup(
     let space = skies.add(Space {
         mode: Vec4::ZERO,
         map: server.load("embedded://terran/assets/2k_earth_daymap.jpg"),
+        nebula: server.load("embedded://terran/assets/nebula.jpg"),
     });
     let dome = Sphere::new(540.)
         .mesh()
