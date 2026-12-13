@@ -1,0 +1,32 @@
+[package]
+name = "terran"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+station.workspace = true
+serde_json.workspace = true
+bevy_app = "0.17.3"
+bevy_ecs = "0.17.3"
+bevy_math = "0.17.3"
+bevy_input = "0.17.3"
+bevy_gilrs = "0.17.3"
+bevy_time = "0.17.3"
+bevy_transform = "0.17.3"
+bytemuck = { version = "1", features = ["derive"] }
+eframe = { version = "0.33.3", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
+egui-wgpu = "0.33.3"
+wgpu = { version = "27", features = ["webgl", "webgpu"] }
+ehttp = "0.6"
+ewebsock = "0.8"
+web-time = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Location", "Window", "Document"] }
+console_error_panic_hook = "0.1"
