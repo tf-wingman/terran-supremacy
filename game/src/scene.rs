@@ -218,7 +218,7 @@ fn build(
         let (Some(a), Some(b)) = (s.get(l.from), s.get(l.to)) else {
             continue;
         };
-        let lane = Lane(a.position.into(), b.position.into());
+        let lane = Lane(a.position.into(), b.position.into(), l.relation);
         commands.spawn((Built, Mesh3d(meshes.add(lane.mesh())), paint.clone()));
         commands.spawn((Built, lane, Mesh3d(fleet.shuttle.clone()), paint.clone()));
     }
@@ -290,7 +290,7 @@ fn animate(
         }
         if let Some(lane) = route {
             let u = (t * 1.9 / lane.0.distance(lane.1) + lane.0.x * 0.125).rem_euclid(1.);
-            pose.translation = lane.at(u) + Vec3::Y * 0.22;
+            pose.translation = lane.at(u);
             pose.look_to(lane.at(u + 0.001) - lane.at(u), Vec3::Y);
         }
     }

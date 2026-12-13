@@ -47,6 +47,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             power*=0.035+1.4*pow(max(0.,sin(t*3.5+floor(pos.x))),18.);
         }
         lit=paint*power;
+    } else if finish< -2.5 {
+        let phase=fract(pos.y*0.18-t*0.68);
+        let pulse=pow(phase,10.);
+        lit=paint*(1.5+6.*pulse)+vec3(1.8)*pow(phase,38.);
     } else if finish< -0.5 && finish> -1.5 {
         // Occupied cabin walls, with persistent and switching lights.
         let q=pos*vec2(16.,21.);
