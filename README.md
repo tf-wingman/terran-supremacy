@@ -1,189 +1,123 @@
 # Terran Supremacy
 
-**Build software by building a city in orbit.** Fly between the towers of your
-backend, lay out a ring of database modules and draw a route from a screen to
-the API that feeds it. Dock at either end, open the agent menu and ask what
-would break if you changed the contract.
+**Draw a software architecture by building a station in orbit.** Fly through
+the system, dock a new service, connect it to a database and turn the design
+into a specification, plan or audit. One Bevy game runs on desktop and web.
+Both clients share a local PostgreSQL station through the same Rust service.
 
-Terran Supremacy is an experimental AI coding tool in the Wingman family.
-Air Command puts coding sessions at the center of the experience. Here, the
-starting point is a 3D world you design with a PlayStation controller and your
-voice. Take the satisfaction of tracing a production line in *Factorio*, the
-scale of city planning in *Anno 2205* and the freedom to build by hand in
-*Minecraft*. The thing you take away from a session is working software and a
-place you know how to find your way around.
+## Play
 
-**Project status** — This repository contains the design and license. The
-clients and coding integrations described below are planned. There is no
-playable build yet.
+Connect a DualShock 4 or compatible controller. With PostgreSQL configured as
+described in `notes.md`, start the desktop game from the repository root.
 
-## First flight over Port Meridian
+```bash
+scripts/play
+```
 
-Imagine you're building a docking scheduler. Ships need to reserve berths, and
-the harbor master needs a live arrivals board.
+For the browser, build with `scripts/web`, run the station service and open
+http://127.0.0.1:7410/ in a browser. Press a controller button with the tab in focus.
+The launcher selects hardware WebGPU when available and falls back to WebGL 2.
+Both clients can use the same station at once.
 
-1. **Build the database ring.** Place a Database megastructure, choose
-   PostgreSQL and ask for a new instance in Docker. Name a schema “Harbor” by
-   voice. Place two table modules along the ring, `berth` and `reservation`.
-2. **Give the station a rule.** Focus on `reservation`, open **Bounce ideas**
-   and say, “Two ships can request the same berth at the same time. How do we
-   make sure only one gets it?” Ask the agent to compare approaches, then save
-   the decision with the module.
-3. **Build a control tower.** Place a Python Backend megastructure above the
-   ring. Add a Reservations API. Draw a link to `berth` for reads and another
-   to `reservation` for reads and writes. Ask for an implementation plan that
-   includes a test for simultaneous bookings.
-4. **Hang an arrivals board over the docks.** Build a TypeScript Frontend
-   megastructure. Add an Arrivals screen and connect it to the API. Follow the
-   route back down to see which tables supply the board.
-5. **Put the design to work.** Review the plan, ask the agent to implement it
-   in the project workspace and inspect the diff and test results. If the
-   booking test fails, return to the reservation module and continue the
-   conversation with the failure in view.
+## First flight
 
-Later, fly up to the arrivals board and ask, “Can we show why a ship is
-delayed?” The route you built gives you a way to explore that question one
-stop at a time, from the screen through the API to the stored data.
+Port Meridian plans berths for arriving ships. Its **Backend** tag identifies
+the software role. **Harbor Core** in the lower-left panel identifies the
+specific Rust service. The other tags distinguish the frontend, API, Postgres,
+SQLite, authentication, notifications, monitoring and queue.
 
-## How the station maps to software
+1. Press **Cross** to inspect Harbor Core. Read its booking rule and follow
+   one of the listed relationships to its neighbor.
+2. Press **Square** and choose **Add structure**. Pick a type and technology.
+   Each structure has six docking directions. **L1 / R1** cycle open docks.
+   Use the left stick and triggers to place a structure anywhere in 3D.
+3. Read the proposed relationship below the preview. **Triangle** cycles
+   the relationship, including no route. **Square** reverses its direction.
+   **Cross** saves the structure and route in one edit. **Circle** cancels.
+4. Use **Cross → Add requirement** to attach a design note. Use **Square →
+   Draw route** to connect two existing systems. Light pulses travel from
+   the source to the destination.
+5. Press **Triangle**, select **Specify** and choose the subject or the
+   whole station under **Scope**. Confirm **Generate report**. Press
+   **Square** in the reader to export a new Markdown file under
+   `DIRECTIVES/SPECS/` in the configured project.
 
-| In orbit | In the project |
+## Controls
+
+| Control | In flight |
 | --- | --- |
-| Station | A software project, its working directory and its saved world |
-| Megastructure | A major part of the system, such as a frontend, backend or database |
-| Module | A unit you can name, inspect, connect and discuss with an agent |
-| Link | A directed relationship, such as a screen calling an API or a service writing to a table |
-
-You decide the shape of the station. Cluster related modules around a hub,
-stack services in towers or leave a gap in a ring for the next expansion.
-Fly close to work on a single table. Pull back to see which systems depend on
-the whole database.
-
-To draw a link, select a source, trace a path through space and snap the other
-end to a destination. Choose what the connection means and inspect it from
-either end. A bend in the route is a visual choice. Changing its destination
-is an architectural decision.
-
-**Layout, design and implementation are separate.** Moving a tower preserves
-its links and history. Drawing a new link records intent. The station should
-show which connections are still proposals, which have code behind them and
-what the latest checks actually verified. Removing a table from the layout
-must never silently drop it from a database.
-
-## What you can build
-
-The initial design covers three kinds of megastructure. The technology choices
-below describe the software you build inside the game.
-
-| Megastructure | Initial technology choices | Example modules |
-| --- | --- | --- |
-| Frontend | TypeScript for web UIs | Screens, components, forms, API clients |
-| Backend | Python, TypeScript, Go, Rust | APIs, jobs, external service connectors, AI model registries |
-| Database | PostgreSQL, SQLite | A table, a group of tables or a PostgreSQL schema |
-
-Desktop applications belong on the frontend side of the station. Planned
-options include Slint with Rust and Electron with TypeScript, with room for
-other desktop frameworks compatible with the supported languages.
-
-### Bringing a database online
-
-- **PostgreSQL** — Describe an existing service by voice, select the detected
-  instance and verify the target. Alternatively, review and confirm a proposal
-  to provision a new PostgreSQL container with Docker.
-- **SQLite** — Select an existing database file or dictate a name for a new
-  file in the project. SQLite needs no server or container.
-
-Once connected, inspect the database and choose how much detail to give each
-module. A small schema might fit in one module. A busy part of the system
-might deserve a whole district with one module per table. Keep credentials
-out of voice transcripts, agent conversations and station labels.
-
-## Playing with a controller and voice
-
-The **PS4 DualShock 4** defines the entire control scheme. A PS5 DualSense
-uses the equivalent controls. Every client requires a controller and a
-microphone. Keyboard, mouse and controller trackpad input are intentionally
-unsupported. All free-form text comes from speech, including project names,
-paths, identifiers, prompts and corrections.
-
-### Proposed flight controls
-
-| Control | Action |
-| --- | --- |
-| Left stick | Fly forward, backward or sideways |
-| Right stick | Look around or orbit the selected object |
+| Left stick | Fly and release the target lock |
+| Right stick | Orbit a locked target or look around in free flight |
 | L2 / R2 | Descend / ascend |
-| L1 / R1 | Cycle nearby targets or switch tabs in a panel |
-| Cross / Circle | Select or confirm / cancel or back out |
-| Square | Open the build menu to place, move or connect structures |
-| Triangle | Open agent actions for the current selection |
-| D-pad | Navigate choices or page through a document |
-| L3 | Center the view on the selected object |
-| R3 | Hold to speak a command or dictate into the active field |
-| Options | Open station settings, including model and audio choices |
+| L1 / R1 | Focus the previous / next structure |
+| L3 | Focus the structure in the reticle |
+| Cross | Focus or inspect |
+| Circle or D-pad up | Fit the entire station into view |
+| D-pad left / right | Zoom out / in |
+| D-pad down | Toggle software tags |
+| Square | Add, move, connect or remove structures and routes |
+| Triangle | Open agent actions, or hold and flick the right stick to choose one |
+| R3 | Hide the HUD for cinematic flight. Press a face button to restore it |
+| Options | Background, runtime, report archive, flight manual and view settings |
 
-In build mode, fly a preview into position and press Cross to place it.
-While drawing a route, Cross sets a waypoint or attaches the endpoint.
-Circle backs up one step. The same buttons work in a confirmation panel.
+In menus, use the D-pad to navigate, Cross to confirm and Circle to go back.
+During placement the D-pad makes small adjustments. A red preview means the
+hulls overlap or the position is invalid. Keyboard, mouse, voice and the
+controller touchpad are unnecessary for this loop.
 
-For exact text, say “reservation underscore id,” check the preview for
-`reservation_id` and confirm with Cross. If speech recognition gets a path or
-name wrong, select the mistaken part and dictate or spell the replacement.
+## What the agent reads
 
-## Talking to agents
+A station is a graph of structures and directed routes. Each structure has a
+stable ID, name, type, specialization and notes. A route records **Depends on**,
+**Reads from**, **Writes to** or **Publishes to**. Moving a structure keeps
+its ID, relationships and notes. Removing it also removes its routes. These
+edits only update the diagram.
 
-Press Triangle on a module, link, megastructure or the station itself. The
-menu shows what the agent will be discussing. A question about one table can
-stay local to that table or expand to include its callers and related plans.
-
-| Action | What you get |
+| Structure | Available choices |
 | --- | --- |
-| Bounce ideas | A conversation about alternatives and trade-offs |
-| Research | Findings, sources and open questions saved with the subject |
-| Plan | A proposed sequence of changes and checks |
-| Implement | Work in the project directory with changes available for review |
-| Audit | Findings about the design or code, with supporting evidence |
-| Voice chat | An ongoing spoken conversation about the selection or any other topic |
+| Frontend | TypeScript, Slint, Electron |
+| Backend | Rust, Python, TypeScript, Go |
+| Database | PostgreSQL, SQLite |
+| Module | Authentication, scheduling, notifications, search, analytics, storage, payments, messaging, monitoring, AI |
 
-**Voice chat** keeps the conversation open as you fly. The current subject
-stays visible until you switch it, so passing another object won't change the
-topic. Use the controller to mute the microphone or leave the conversation.
+`station/src/brief.rs` extracts the selected system, its incoming and outgoing
+routes, and the systems at the other ends. Station scope includes the entire
+graph. The prompt excludes positions, the backdrop and display aliases.
+The station revision travels with the request and the archived result.
 
-Ask for a spoken reply, open the full text in a reading window or use both.
-For a long audit, listen to the summary while paging through the findings.
-Return to the object later to reopen the report and pick up the discussion.
+| Action | Purpose | Export folder under `DIRECTIVES` |
+| --- | --- | --- |
+| Research | Compare approaches and record open questions | `RESEARCH` |
+| Specify | Draft responsibilities, constraints and acceptance checks | `SPECS` |
+| Plan | Sequence implementation and verification | `PLANS` |
+| Audit | Check dependencies, gaps and failure risks | `AUDITS` |
+| Notes | Collect requirements and decisions | `NOTES` |
+| Explain | Describe the system and its relationships | `NOTES` |
 
-## Three ways to play
+**Local outline** is the default. It summarizes the graph with deterministic
+templates and checks. It never contacts a model, searches the web or runs
+project code. **Codex** and **OpenCode** are optional local runtime adapters.
+Selecting one and generating a report can send the scoped design to its
+configured provider. See `notes.md` for configuration and current limitations.
 
-| Client | View of the same station |
-| --- | --- |
-| Command line | A live terminal rendering of the station with a targeting reticle, routes, menus and reading panes |
-| Native desktop | A full 3D game with free flight, spatial construction and close-up inspection |
-| Web app | A browser-based 3D view with the same building tools, controller actions and voice interactions |
+## Project status
 
-A station belongs to the project across all three clients. Start a design on
-the desktop, reopen it in the terminal and review the resulting plan in the
-browser. Each client must support the whole loop with the controller and
-microphone, including setup, review and recovery from errors.
+This build supports one shared station, up to 64 structures and 192 routes,
+and five animated backdrops. Choose a black hole, white hole, neutron star,
+Earth or the Sun. Construction saves on confirmation. The recent reports
+menu shows the last 24 reports.
 
-## Local coding runtimes and project memory
+The longer-term design includes free-form speech, spoken responses, model
+selection, persistent agent conversations, code implementation and managed
+project databases. The terminal client is deferred. The current build uses
+preset notes and call signs and produces design documents. A Postgres module
+in the station represents an architectural choice and never provisions or
+changes a project database.
 
-Terran Supremacy follows Air Command's approach to native coding sessions.
-It connects directly to the **Codex app-server** and the **OpenCode background
-service** on the player's machine. Choose a runtime and one of the models it
-reports as available. Choose a reasoning level when that runtime and model
-expose the option. Otherwise the runtime's default applies.
-
-Terran Supremacy owns its configuration and a private database for saved
-worlds, object identities, links, conversation history, context, decisions
-and reports. It associates that history with the relevant project files and
-native agent sessions. Renaming a module or moving it across the station
-keeps those associations intact.
-
-This database is separate from every database you build in orbit. Terran
-Supremacy runs independently of Wingman and Air Command. It requires no
-Wingman services, fleet configuration, shared database or conversation store.
+See `DIRECTIVES/SPECS/STACKS.MD` for the target stack and
+`game/src/assets/CREDITS.md` for asset licenses. The original design
+proposal remains available with `git show a89f6fc:README.md`.
 
 ## License
 
-[MIT](LICENSE) © 2026 Task Force Wingman
+MIT © 2026 Task Force Wingman. See `LICENSE`.
