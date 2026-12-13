@@ -1,85 +1,108 @@
 # Terran Supremacy development handoff
 
-Start with the [game design](README.md) and [locked stack](DIRECTIVES/SPECS/STACKS.MD).
-Build the native Bevy desktop game first. The web build follows. The CLI is
-deferred. This checkout contains design documents only. No game build or
-database migration has run yet.
+See `README.md` for a first flight and `DIRECTIVES/SPECS/STACKS.MD` for the
+target stack. The desktop and web clients share a Bevy game, a station model
+and a loopback service. Use a controller for the entire playtest.
 
-## What was checked on the original machine
+## Prerequisites
 
-These results apply to the original Arch Linux machine. Repeat the checks
-on the destination before installing packages.
-
-- Vulkan detected the NVIDIA RTX 4090 Laptop GPU. About 145 GB of disk space
-  was free in the workspace.
-- The Wayland, X11, ALSA and udev development libraries were present, along
-  with GCC, Clang, CMake, pkgconf and the Vulkan loader.
-- Rust stable and the `wasm32-unknown-unknown` target were installed.
-  Codex and OpenCode executables were present. Agent connections are untested.
-- PostgreSQL 18 accepted connections. The `adjutant` login role was missing.
-  The database setup below was suggested but has not been run.
-- Bluetooth was active and PipeWire was installed. The development account
-  had a terminal-only session with no Wayland display, visible microphone
-  or detected PlayStation controller. Gameplay testing is still pending.
-
-## On the destination machine
-
-Run these checks as the development user. Use a terminal inside that user's
-KDE Plasma Wayland session for graphics and audio checks.
+Use Rust stable via rustup. For Linux desktop builds, install a native
+compiler, pkg-config, Wayland or X11, xkbcommon, libudev and a Vulkan driver
+for the active GPU. The desktop launch script uses Bash and curl. Run the
+game in your graphical session. Connect a DualShock 4 by USB or Bluetooth.
 
 ```bash
-id -un
-echo "$XDG_SESSION_TYPE $WAYLAND_DISPLAY"
-df -h .
-pacman -Q base-devel gcc make cmake clang pkgconf wayland wayland-protocols \
-  libxkbcommon libx11 libxcursor libxrandr libxi systemd-libs alsa-lib \
-  pipewire pipewire-alsa wireplumber vulkan-icd-loader vulkan-tools postgresql
-pkg-config --modversion wayland-client xkbcommon libudev alsa
-vulkaninfo --summary
-wpctl status
 rustup show
-command -v codex opencode
+pkg-config --modversion wayland-client xkbcommon libudev
+vulkaninfo --summary
 pg_isready
 ```
 
-### Administrator setup
+## Station storage
 
-The development account has no sudo access. Ask the machine administrator
-to install any missing system dependencies, verify the Vulkan driver for
-that machine's GPU and ensure the local PostgreSQL server is running.
-
-For a fresh setup with the Linux account `adjutant`, the administrator can
-run the following commands. Substitute the destination development username
-in both commands if it differs. Skip creation of an existing role or database
-and verify its ownership and permissions before reusing it.
+Use PostgreSQL 18 with a dedicated role and database. The schema uses
+`uuidv7()`. On a fresh host, create only the resources that are missing.
 
 ```bash
-sudo -u postgres createuser --no-superuser --no-createdb --no-createrole adjutant
-sudo -u postgres createdb --owner=adjutant terran_supremacy
+sudo -u postgres createuser --no-superuser --no-createdb --no-createrole terran_game
+sudo -u postgres createdb --owner=terran_game terran_supremacy
+psql -X -w -h /run/postgresql -U terran_game -d terran_supremacy -c 'SELECT current_user, current_database();'
 ```
 
-As the development user, verify access through the local PostgreSQL socket.
+The default connection uses the socket and role shown above. If your host
+requires different authentication, supply `TERRAN_DATABASE_URL` to the
+server through your environment. Keep credentials out of source control.
+The server applies SQLx migrations from `backend/migrations/` at startup
+and seeds Port Meridian on its first run. The current schema is in
+`backend/db/terran_supremacy.sql`. Use the migrations for normal setup.
+
+## Desktop
 
 ```bash
-psql -X -w -d terran_supremacy -c 'SELECT current_user, current_database();'
+scripts/play
 ```
 
-If authentication fails, check the host's local PostgreSQL authentication
-policy with the administrator. Keep credentials outside Git. Use a dedicated
-Terran Supremacy database independent of Wingman and player projects.
+This builds the workspace and reuses a running service. When the script
+starts a service itself, it shuts that service down when the game exits.
+To use optimized binaries, run the following from the repository root.
 
-### Setup without sudo
+```bash
+cargo build --locked --workspace --release
+TERRAN_BIN_DIR="${CARGO_TARGET_DIR:-target}/release" TERRAN_MAXIMIZED=1 scripts/play
+```
 
-- Use rustup for stable Rust and Cargo. If needed for the web build, run
-  `rustup target add wasm32-unknown-unknown`.
-- Install project-specific WASM tooling and SQLx CLI as needed once the
-  Cargo workspace exists. Fetch Bevy and other Rust dependencies with Cargo.
-- Set up local agent connections, Whisper models and project configuration
-  under the development account. Keep models and runtime data outside Git.
+## Browser
 
-### Before the first playtest
+Install the matching wasm-bindgen CLI once. Rebuild the web packages after
+changing the game, shared station code or launcher.
 
-Connect a DualShock 4 or DualSense by USB or Bluetooth. Select a working
-microphone in KDE and verify it appears under Sources in `wpctl status`.
-Run the game from the same active Wayland session. Test both sticks, buttons,
-voice capture and spoken replies without keyboard, mouse or trackpad input.
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install --locked --version 0.2.130 wasm-bindgen-cli
+scripts/web
+cargo run --locked -p terran-server
+```
+
+Skip the final command if the service is already running. Open
+http://127.0.0.1:7410/ and press a controller button with the tab in focus.
+The launcher chooses the graphics backend. To isolate a rendering problem,
+open http://127.0.0.1:7410/?webgl or http://127.0.0.1:7410/?webgpu directly.
+`scripts/web webgl` and `scripts/web webgpu` rebuild a single backend.
+Generated browser files live in the ignored `web/pkg/` directory.
+
+## Service settings
+
+| Environment variable | Effect |
+| --- | --- |
+| `TERRAN_PORT` | Loopback port, default 7410. Set the same value for the desktop client and server. |
+| `TERRAN_WEB` | Static file directory. Defaults to the source tree's `web/` directory. |
+| `TERRAN_PROJECT` | Working directory for agent requests and root for Markdown exports. Defaults to `$HOME/.local/share/terran-supremacy/port-meridian`. |
+
+The server stores the station and reports in PostgreSQL. Changing the
+project directory changes the export destination and runtime working
+directory while keeping the same saved station. To run an isolated
+playtest, use a separate database, project directory and port.
+
+**Local outline** works without any coding tool. For **Codex**, install and
+sign in to the Codex CLI on the server's PATH. The service starts an
+ephemeral read-only app-server thread over standard input and output.
+For **OpenCode**, run a local OpenCode 2 service and set
+`TERRAN_OPENCODE_PORT` and `OPENCODE_SERVER_PASSWORD` in the station
+service environment. OpenCode uses its own tool permissions. Use a trusted
+workspace and check the runtime before generating a report. A model request
+may send design data to a provider and incur charges.
+
+## Verification
+
+```bash
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+```
+
+For a manual check, open both clients. With Harbor Core selected, confirm
+the floating tag reads **Backend** and the lower-left panel reads **Harbor
+Core**. Add a structure above an existing one and verify that the route
+appears in the second client. Use Triangle to specify the selected subject
+with Local outline. Confirm the report identifies its source revision.
+Press Square to export and verify the new file under `DIRECTIVES/SPECS/`.
