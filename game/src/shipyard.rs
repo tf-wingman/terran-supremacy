@@ -710,7 +710,7 @@ impl Lane {
     }
 
     pub fn mesh(self) -> Mesh {
-        let mut yard = Yard::default();
+        let mut y = Yard::default();
         let delta = self.1 - self.0;
         let len = delta.length();
         let mut strip = match self.2 {
@@ -720,10 +720,10 @@ impl Lane {
             Relation::Publishes => [0.83, 0.21, 1., 0.],
         };
         strip[3] = -3.;
-        yard.mount(self.0, Quat::from_rotation_arc(Vec3::Y, delta / len), |y| {
+        {
             let mid = Vec3::Y * len * 0.5;
             y.drum(mid, 0.365, len, GRAPHITE);
-            let count = (len / 1.36).round() as i32;
+            let count = (len / 1.36).round().clamp(1., 32.) as i32;
             let step = len / count as f32;
             for i in 1..count {
                 let p = Vec3::Y * (i as f32 * step);
@@ -737,7 +737,7 @@ impl Lane {
                     Quat::from_rotation_y(j as f32 * FRAC_PI_2),
                     |y| {
                         y.panel(mid + Vec3::Z * 0.56, Vec3::new(0.24, len, 0.13), STEEL);
-                        y.panel(mid + Vec3::Z * 0.636, Vec3::new(0.094, len, 0.042), strip);
+                        y.panel(mid + Vec3::Z * 0.636, Vec3::new(0.135, len, 0.055), strip);
                         y.panel(
                             mid + Vec3::new(0.43, 0., 0.43),
                             Vec3::new(0.092, len, 0.092),
@@ -756,8 +756,11 @@ impl Lane {
                     },
                 )
             }
-        });
-        yard.finish()
+        }
+        y.finish()
+            .scaled_by(Vec3::new(0.49, 1., 0.49))
+            .rotated_by(Quat::from_rotation_arc(Vec3::Y, delta / len))
+            .translated_by(self.0)
     }
 }
 
