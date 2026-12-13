@@ -45,101 +45,104 @@ fn star_layer(p: vec2<f32>, probability: f32, size: f32, t:f32) -> vec3<f32> {
 
 fn deep_space(dir: vec3<f32>, t:f32) -> vec3<f32> {
     let uv = vec2(atan2(dir.x,-dir.z),asin(clamp(dir.y,-1.,1.)));
-    let p = dir.xy + vec2(dir.z*0.28,dir.z*0.52);
-    let coords = vec2(0.48,0.52) + vec2(0.474,-0.72)*p;
+    let p = vec2(dir.x,dir.y-dir.z*0.54);
+    let coords = vec2(0.47,0.43) + vec2(0.65,-1.03)*p;
     let image = textureSampleLevel(nebula,nebula_sampler,clamp(coords,vec2(0.),vec2(1.)),0.).rgb;
     let mist = clouds(p*5.4+vec2(16.,9.));
     let haze = mix(vec3(0.03,0.11,0.25),vec3(0.24,0.055,0.11),mist);
     var color = vec3(0.0009,0.0018,0.004) + haze*(0.01+pow(mist,5.)*0.28);
     let fade = smoothstep(0.,0.17,min(coords.x,1.-coords.x))*smoothstep(0.,0.15,min(coords.y,1.-coords.y));
-    color += image*vec3(0.68,0.87,1.)*fade;
-    color += star_layer(uv*350.,0.05,0.20,t)*0.52;
-    color += star_layer(uv*105.,0.055,0.109,t)*1.4;
-    color += star_layer(uv*28.,0.047,0.042,t)*3.1;
+    color += image*vec3(0.57,0.94,1.19)*fade;
+    color += star_layer(uv*340.,0.031,0.205,t)*0.52;
+    color += star_layer(uv*105.,0.024,0.099,t)*1.4;
+    color += star_layer(uv*28.,0.032,0.04,t)*3.1;
     return color;
 }
 
-// Log-radius is the material coordinate. As time advances a parcel moves
-// towards smaller radii, completing progressively shorter orbits.
-fn plasma(r:f32,a:f32,t:f32) -> vec3<f32> {
-    let rad=max(r,0.56);
-    let scroll = log(rad)+t*0.147;
-    let twist = 7.3*log(rad)-t*0.52;
-    let spiral = a+twist;
-    let flow = vec2(cos(spiral),sin(spiral));
-    let eddy = noise(flow*2.2+scroll*4.)-0.5;
-    let distance = scroll+0.014*eddy;
-    let ribbons = noise(vec2(distance*49.,flow.x*6.+flow.y*3.));
-    let wave = noise(vec2(distance*18.,flow.x*2.-flow.y*3.));
-    let wisps = noise(vec2(distance*118.,flow.y*9.+flow.x*12.));
-    let knots = pow(max(0.,cos(spiral*3.+eddy+0.9*sin(scroll*11.))),12.);
-    return vec3(wave*wave,ribbons*wisps,knots);
-}
-
-// Many discrete hot particles travel down the disk. Each radial row has
-// a different phase and a finite tail, making its direction legible in motion.
-fn infall(p:vec2<f32>,time:f32,rows:f32) -> f32 {
-    let r=max(length(p),0.03);
-    let m=log(r);
-    let a=atan2(p.y,p.x)/6.283185;
-    let y=(m+0.149*time)*rows;
-    let row=floor(y);
-    let offset=hash(vec2(row,rows));
-    let x=(a+1.12*m-0.086*time)*13.+offset*19.;
-    let id=vec2(modulo13(floor(x)),row);
-    let intensity=hash(id);
-    let dy=abs(fract(y)-0.5);
-    let dx=fract(x);
-    let trail=exp(-dx*(4.+intensity*6.))*exp(-dy*dy*37.);
-    return trail*smoothstep(0.52,1.,intensity)*smoothstep(0.65,1.22,r);
-}
-
-fn modulo13(x:f32)->f32 {return x-13.*floor(x/13.);}
-
+// Trace null geodesics in the camera-ray plane, using inverse Schwarzschild
+// radius u and polar angle theta. u'' = 1.5 u^2 - u, with critical impact
+// parameter 3 sqrt(3) / 2. The same rotating gas is visible in every image.
 fn singularity(q:vec2<f32>, bg:vec3<f32>, white:bool, time:f32) -> vec3<f32> {
     let t=select(time,-time,white);
-    let p = mat2x2<f32>(vec2(0.972,-0.234),vec2(0.234,0.972))*q;
-    let r = length(p);
-    let a = atan2(p.y,p.x);
-    let fire = select(vec3(1.,0.48,0.158),vec3(0.23,0.67,1.),white);
-    let ember = select(vec3(0.79,0.128,0.034),vec3(0.089,0.18,0.76),white);
-    let hot = select(vec3(1.,0.83,0.54),vec3(0.71,0.96,1.),white);
-    let edge = r-1.;
-    let side = clamp(0.87-0.23*p.x,0.30,1.4);
-    let pulse = 0.76+0.18*cos(4.*a-3.8*t)+0.06*sin(9.*a-t*6.);
-    let arc = abs(p.y)/max(0.001,r);
-    let core=select(vec3(0.00004,0.00006,0.00012),hot*(0.35+1.7*pow(max(0.,1.-r),0.5)+0.32*pulse),white);
-    var c = mix(core,bg,smoothstep(-0.005,0.02,edge));
-    // Lensing folds the back of the flow into an arc above and below the shadow.
-    let bent = r-arc*select(0.04,0.13,p.y>0.);
-    let bands = plasma(bent,a,t*2.5);
-    let crest = exp(-abs(bent-1.01)*10.);
-    let flux = 0.17+2.2*bands.x+2.*bands.y+bands.z;
-    c += (fire*flux*crest*side+ember*0.14*exp(-1.82*edge))*smoothstep(-0.018,0.08,edge);
-    c += hot*exp(-abs(edge)*138.)*(2.5+2.4*pulse);
-    c += fire*exp(-abs(edge)*23.)*pulse*0.7;
-    let funnel=plasma(0.87+r*0.24,a,t*1.8);
-    c+=ember*pow(max(0.,funnel.x+funnel.y-0.42),2.)*exp(-abs(edge)*3.)*smoothstep(-0.06,0.14,edge);
-    // Foreground disk crosses the lower shadow. Turbulence rides inward with the gas.
-    let z = (p.y+0.145*exp(-0.19*p.x*p.x))*4.65;
-    let plane = vec2(p.x,z);
-    let radius = length(plane);
-    let phase = atan2(z,p.x);
-    let gas = plasma(radius,phase,t);
-    let turbulence = gas.x+gas.y*0.86+gas.z*0.35;
-    let heat = side*(0.09+2.25*turbulence*turbulence);
-    let near = smoothstep(0.93,1.38,radius);
-    let falloff = exp(-max(0.,radius-1.25)*0.61)*near;
-    let front = max(smoothstep(0.96,1.03,r),1.-smoothstep(-0.08,0.02,z));
-    let density=falloff*front;
-    let light = mix(ember,fire,clamp(0.93-0.155*radius+gas.y,0.,1.));
-    c += light*heat*density*1.44;
-    c += hot*gas.z*gas.y*density*2.5;
-    c += hot*infall(plane,t,29.)*density*14.;
-    c += fire*infall(vec2(p.x,p.y*2.48),t,58.)*exp(-0.34*radius)*smoothstep(0.98,1.09,r)*6.;
-    c += ember*exp(-abs(z)*0.95)*exp(-abs(p.x)*0.49)*0.12;
-    c += hot*exp(-abs(z+0.11)*31.-abs(p.x)*0.76)*smoothstep(0.91,1.12,r)*pulse;
-    return c;
+    let p=mat2x2<f32>(vec2(0.998,-0.055),vec2(0.055,0.998))*q;
+    let radius=max(length(p),0.0001);
+    let direction=p/radius;
+    let b=2.5980762*radius;
+    let inc=0.088;
+    let rise=direction.y*sqrt(1.-inc*inc);
+    let side=clamp(1.0-0.12*p.x,0.50,1.75);
+    let ember=select(vec3(0.80,0.034,0.001),vec3(0.038,0.095,0.91),white);
+    let warm=select(vec3(1.,0.235,0.028),vec3(0.1,0.66,1.),white);
+    let hot=select(vec3(1.,0.53,0.143),vec3(0.55,0.96,1.),white);
+    let inner=select(vec3(0.00004),vec3(2.0,4.5,8.),white);
+    let photon=abs(radius-1.);
+    var light=vec3(0.);
+    var transparency=1.;
+    var u=0.;
+    var du=1./b;
+    var theta=0.;
+    var cos_phi=1.;
+    var sin_phi=0.;
+    // Integrate with a leapfrog step. Stratification avoids contouring at
+    // grazing angles while keeping opacity stable across viewing distances.
+    let step=0.038;
+    let near_step=step*clamp(0.096*b,0.00001,1.);
+    let cs0=cos(near_step); let sn0=sin(near_step);
+    let cs=cos(step);
+    let sn=sin(step);
+    let height=0.017;
+    for(var i=0;i<192;i++){
+        let near=theta<0.5 && u<0.48;
+        let dt=select(step,near_step,near);
+        let cphi=select(cs,cs0,near); let sphi=select(sn,sn0,near);
+        let next_u=u+du*dt;
+        let next_cos=cos_phi*cphi-sin_phi*sphi;
+        let next_sin=sin_phi*cphi+cos_phi*sphi;
+        let h0=cos_phi*inc+rise*sin_phi;
+        let h1=next_cos*inc+rise*next_sin;
+        if min(abs(h0),abs(h1))<0.088 || h0*h1<0. {
+            // Closest point on this step to the equatorial gas layer.
+            let k=mix(0.5,clamp(h0/(h0-h1+0.0000001),0.02,0.98),smoothstep(0.002,0.021,abs(h1-h0)));
+            let scale=mix(u,next_u,k);
+            if scale>0.051 && scale<0.435 {
+                let rad=1./scale;
+                let x=mix(sin_phi,next_sin,k)*direction.x;
+                let z=mix(cos_phi,next_cos,k);
+                let phase=atan2(z,x);
+                let lr=log(rad);
+                let spin=phase+lr*6.9-0.51*t;
+                let flow=vec2(cos(spin),sin(spin));
+                let drift=lr+t*0.119;
+                let plume=noise(flow*2.54+drift*4.);
+                let swirl=noise(flow*8.4+drift*12.);
+                let h=0.5*(h0+h1)+0.013*(swirl-0.5)+0.014*(plume-0.5);
+                let sigma=height+abs(h0-h1)*0.43;
+                let thickness=exp(-h*h/(sigma*sigma));
+                let lane=drift+0.019*plume+0.009*swirl;
+                let eddies=noise(vec2(lane*28.,flow.x*2.1+flow.y*3.7));
+                let streak=noise(vec2(lane*71.,flow.y*4.3+flow.x*2.));
+                let gas=0.14+0.87*eddies+0.52*streak+0.37*plume;
+                let cut=smoothstep(2.58,3.1,rad)*(1.-smoothstep(10.,18.,rad));
+                let surge=pow(max(0.,sin(spin*3.+plume*3.2+swirl*1.45)),9.);
+                let power=cut*side*pow(3.6/rad,1.59)*gas*gas*(1.12+surge*1.41);
+                let tint=mix(ember,warm,smoothstep(0.16,1.51,power));
+                let heat=mix(tint,hot,smoothstep(1.08,3.2,power));
+                let opacity=thickness*cut*(0.12+0.43*gas)*min(1.,rad*0.17)*min(1.,dt*rad/b*7.);
+                light+=transparency*heat*power*opacity*3.25;
+                transparency*=exp(-opacity*1.46);
+            }
+        }
+        u=next_u;
+        cos_phi=next_cos;
+        sin_phi=next_sin;
+        du+=dt*(1.5*u*u-u);
+        theta+=dt;
+        if u>1. || u<0. || transparency<0.018 { break; }
+    }
+    let edge=1.0+0.45*sin(atan2(p.y,p.x)*4.-t*3.4);
+    let ring=hot*(exp(-photon*210.)*edge+0.045*exp(-photon*24.));
+    let under=mix(inner,bg*smoothstep(1.,3.,radius),smoothstep(0.998,1.006,radius));
+    return light + transparency*(under+ring) + ember*exp(-max(radius-1.,0.)*1.6)*0.023*smoothstep(1.,1.31,radius);
 }
 
 fn planet(p:vec2<f32>, bg:vec3<f32>, t:f32) -> vec3<f32> {
@@ -161,7 +164,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dir=normalize(in.world_position.xyz-view.world_position);
     let t=globals.time;
     let bg=deep_space(dir,t);
-    let axis=normalize(vec3(0.374,-0.32,-1.));
+    let axis=normalize(vec3(0.355,-0.305,-1.));
     let horizontal=normalize(cross(axis,vec3(0.,1.,0.)));
     let vertical=cross(horizontal,axis);
     let facing=dot(axis,dir);
@@ -169,7 +172,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var c=bg;
     if facing>0.42 {
         if sky.x<1.5 {
-            c=singularity(pos/0.124,bg,sky.x>0.5,t);
+            c=singularity(pos/0.072,bg,sky.x>0.5,t);
         } else if sky.x<2.5 {
             let p=pos/0.056;
             let beam=abs(p.x+0.41*p.y);
