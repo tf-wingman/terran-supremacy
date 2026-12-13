@@ -11,7 +11,7 @@ use bevy_egui::{
     egui::{self, Align2 as A, Color32 as C, FontId, Pos2, Rect, Shape, Stroke, pos2, vec2},
 };
 use station::{
-    Kind, Station,
+    Kind, Station, Structure,
     brief::{Action, Runtime},
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -23,6 +23,23 @@ const GOLD: C = C::from_rgb(255, 177, 67);
 const MINT: C = C::from_rgb(94, 255, 190);
 const BASE: C = C::from_rgb(6, 17, 32);
 const ROSE: C = C::from_rgb(255, 136, 161);
+
+/// Display-only aliases for the original Port Meridian demo. Player names,
+/// persisted snapshots and the design context used in reports stay intact.
+fn name_tag(node: &Structure) -> &str {
+    match (node.name.as_str(), node.specialization.as_str()) {
+        ("Harbor Core", "Rust") => "Backend",
+        ("Arrivals", "TypeScript") => "Frontend",
+        ("Berth Registry", "PostgreSQL") => "Postgres",
+        ("Dock Control", "Scheduling") => "API",
+        ("Relay", "Notifications") => "Notifications",
+        ("Crew Access", "Authentication") => "Auth",
+        ("Telemetry", "Monitoring") => "Monitoring",
+        ("Vessel Index", "SQLite") => "SQLite",
+        ("Dispatch", "Messaging") => "Queue",
+        _ => &node.name,
+    }
+}
 
 fn ink(alpha: u8) -> C {
     C::from_rgba_unmultiplied(3, 9, 20, alpha)
@@ -719,7 +736,7 @@ fn draw(
                     }
                     let area = ui.rect(x - 80., y, 160., 49.);
                     if !taken.iter().any(|r| area.intersects(*r)) {
-                        ui.marker(x, y, &n.name, Some(n.id) == f.selected);
+                        ui.marker(x, y, name_tag(n), Some(n.id) == f.selected);
                         taken.push(area);
                     }
                 }
@@ -825,4 +842,30 @@ fn draw(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn starter_tags_preserve_the_snapshot_and_respect_renames() {
+        let mut s = Station::default();
+        assert_eq!(
+            s.structures.iter().map(name_tag).collect::<Vec<_>>(),
+            [
+                "Backend",
+                "Frontend",
+                "Postgres",
+                "API",
+                "Notifications",
+                "Auth",
+                "Monitoring",
+                "SQLite",
+                "Queue"
+            ]
+        );
+        assert_eq!(s.structures[0].name, "Harbor Core");
+        s.structures[0].name = "Orders".into();
+        assert_eq!(name_tag(&s.structures[0]), "Orders");
+    }
 }
