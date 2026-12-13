@@ -62,6 +62,9 @@ pub fn read_pad(pads: Query<&Gamepad>, mut pad: ResMut<Pad>) {
     };
 }
 
+// An oblique starting view separates modules on the X, Y and Z docking axes.
+pub const OVERVIEW_YAW: f32 = 0.77;
+
 #[derive(Resource)]
 pub struct Flight {
     pub selected: Option<Id>,
@@ -81,10 +84,10 @@ impl Default for Flight {
             selected: Some(1),
             aim: None,
             labels: true,
-            yaw: 0.,
+            yaw: OVERVIEW_YAW,
             pitch: 0.505,
-            distance: 31.8,
-            pivot: Vec3::Y * 1.1,
+            distance: 32.4,
+            pivot: Vec3::Y * 0.7,
             locked: true,
             overview: true,
         }

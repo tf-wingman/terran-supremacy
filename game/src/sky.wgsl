@@ -161,7 +161,10 @@ fn planet(p:vec2<f32>, bg:vec3<f32>, t:f32) -> vec3<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let dir=normalize(in.world_position.xyz-view.world_position);
+    let ray=normalize(in.world_position.xyz-view.world_position);
+    let c_yaw=cos(sky.y);
+    let s_yaw=sin(sky.y);
+    let dir=vec3(c_yaw*ray.x-s_yaw*ray.z,ray.y,s_yaw*ray.x+c_yaw*ray.z);
     let t=globals.time;
     let bg=deep_space(dir,t);
     let axis=normalize(vec3(0.355,-0.305,-1.));

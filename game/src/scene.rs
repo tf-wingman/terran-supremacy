@@ -108,7 +108,7 @@ fn setup(
     mut skies: ResMut<Assets<Space>>,
 ) {
     let space = skies.add(Space {
-        mode: Vec4::ZERO,
+        mode: Vec4::new(0., crate::flight::OVERVIEW_YAW, 0., 0.),
         map: server.load("embedded://terran/assets/2k_earth_daymap.jpg"),
         nebula: server.load("embedded://terran/assets/nebula.jpg"),
     });
