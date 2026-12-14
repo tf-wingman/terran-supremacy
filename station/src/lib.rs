@@ -1,5 +1,7 @@
 //! Shared rules. Coordinates are construction units in a Y-up orbital worksite.
 pub mod brief;
+mod modules;
+pub use modules::{Equipment, MAX_MODULES, Module};
 use serde::{Deserialize, Serialize};
 
 pub type Id = u32;
@@ -97,6 +99,8 @@ pub struct Structure {
     pub specialization: String,
     pub position: Point,
     pub notes: Vec<String>,
+    #[serde(default)]
+    pub modules: Vec<Module>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -172,6 +176,9 @@ pub enum Edit {
     Move(Id, Point),
     Rename(Id, String),
     Note(Id, String),
+    AddModule(Id, Module),
+    RefitModule(Id, String, Equipment),
+    RemoveModule(Id, String),
     Remove(Id),
     Connect(Link),
     Disconnect(Link),
@@ -394,6 +401,7 @@ impl Station {
                     specialization,
                     position,
                     notes: vec![],
+                    modules: vec![],
                 });
             }
             Edit::Move(id, p) => {
@@ -416,6 +424,17 @@ impl Station {
                     return Err("Note limit reached");
                 }
                 notes.push(note.trim().into());
+            }
+            Edit::AddModule(id, section) => self.require(id)?.add_module(section)?,
+            Edit::RefitModule(id, name, equipment) => {
+                let node = self.require(id)?;
+                let index = node.module_index(&name)?;
+                node.modules[index].equipment = equipment;
+            }
+            Edit::RemoveModule(id, name) => {
+                let node = self.require(id)?;
+                let index = node.module_index(&name)?;
+                node.modules.remove(index);
             }
             Edit::Remove(id) => {
                 self.require(id)?;
