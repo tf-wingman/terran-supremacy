@@ -6,6 +6,7 @@ mod data;
 mod fittings;
 mod frontend;
 mod routes;
+mod solar;
 pub use backend::{habitat, ring_socket};
 use bevy::{
     asset::RenderAssetUsages,

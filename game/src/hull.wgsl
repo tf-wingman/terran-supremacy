@@ -12,6 +12,29 @@ fn random(p:vec2<f32>)->f32 {
     return fract((h.x+h.z)*h.y);
 }
 
+// Analytic widths keep the cell interconnects from scintillating in orbit.
+fn conductor(p:vec2<f32>, footprint:vec2<f32>, width:vec2<f32>)->f32 {
+    let d=abs(fract(p+0.5)-0.5);
+    let wire=1.-smoothstep(width-0.5*footprint,width+0.5*footprint,d);
+    let filtered=mix(wire,2.*width,smoothstep(vec2(0.21),vec2(0.83),footprint));
+    return max(filtered.x,filtered.y);
+}
+
+fn cells(pos:vec2<f32>, footprint:vec2<f32>, grazing:f32)->vec3<f32> {
+    let q=pos*vec2(32.,48.);
+    let fw=max(footprint*vec2(32.,48.),vec2(0.001));
+    let resolved=1.-smoothstep(0.26,0.85,max(fw.x,fw.y));
+    let wafer=fract(q)-0.5;
+    let corners=smoothstep(0.87,0.945,abs(wafer.x)+abs(wafer.y))*resolved;
+    let variation=(random(floor(q))-0.5)*resolved;
+    let film=mix(vec3(0.008,0.031,0.092),vec3(0.029,0.051,0.184),0.58+variation+grazing);
+    let isolation=conductor(q,fw,vec2(0.015,0.019));
+    let bus=conductor(q/vec2(5.,6.),fw/vec2(5.,6.),vec2(0.013,0.01));
+    let contact=conductor(q*vec2(3.,1.),fw*vec2(3.,1.),vec2(0.014,0.012));
+    let silicon=mix(film,vec3(0.26,0.37,0.5),0.24*contact);
+    return mix(mix(silicon,vec3(0.23,0.15,0.059),max(isolation,corners)),vec3(0.4,0.47,0.54),bus);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(in.world_normal);
@@ -19,6 +42,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let sun = normalize(vec3(0.72,0.45,-0.66));
     let t=globals.time;
     let pos=in.uv;
+    let footprint=fwidth(pos);
     let uv=fract(pos*0.392+0.502);
     let plate=textureSampleLevel(plates,panel_sampler,uv,0.).rgb;
     let tech=textureSampleLevel(hardware,tech_sampler,fract(pos*0.51+0.73),0.).rgb;
@@ -47,6 +71,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             power*=0.035+1.4*pow(max(0.,sin(t*3.5+floor(pos.x))),18.);
         }
         lit=paint*power;
+    } else if finish< -4.5 {
+        let circuit=conductor(pos*vec2(6.4,8.),footprint*vec2(6.4,8.),vec2(0.022));
+        lit=mix(paint,vec3(0.022,0.019,0.027),circuit)*light+glint*0.19;
     } else if finish< -3.5 {
         let hot = 1.-smoothstep(0.13,1.27,pos.y);
         let cycle = 0.73+0.27*sin(t*1.87-pos.y*4.);
@@ -65,12 +92,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let color=select(window,vec3(0.39,0.82,1.),seed>0.89);
         lit=glint*0.33+paint*light+color*mask*power*(0.8+seed);
     } else if finish< -1.5 && finish> -2.5 {
-        // Thin-film photovoltaic cells and the copper grid between wafers.
-        let q=pos*vec2(6.,9.);
-        let cell=fract(q);
-        let grid=step(0.952,max(cell.x,cell.y));
-        let colour=mix(vec3(0.009,0.033,0.11),vec3(0.092,0.044,0.18),random(floor(q)));
-        lit=mix(colour,vec3(0.62,0.42,0.24),grid)*light+glint+colour*0.28;
+        let cell=cells(pos,footprint,grazing);
+        lit=cell*(0.38+light*vec3(0.52,0.76,1.29))+glint*0.4;
     }
     let scan=0.52+0.23*sin(15.*in.world_position.y-t*3.);
     return vec4(mix(lit,tint.rgb*(scan+grazing+key),tint.a),1.);

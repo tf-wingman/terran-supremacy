@@ -113,47 +113,14 @@ impl Yard {
     }
 
     fn wafers(&mut self) {
-        // Hinge at the attachment, with a separate yoke for each bank of cells.
-        self.mount(Vec3::ZERO, Quat::from_rotation_z(FRAC_PI_2), |y| {
-            y.drum(Vec3::ZERO, 0.097, 0.395, STEEL);
-            y.drum(Vec3::ZERO, 0.079, 0.41, WARM);
+        self.drum(Vec3::Y * 0.055, 0.128, 0.15, GRAPHITE);
+        self.drum(Vec3::Y * 0.118, 0.106, 0.063, BRASS);
+        self.mount(Vec3::Y * 0.153, Quat::from_rotation_z(FRAC_PI_2), |y| {
+            y.drum(Vec3::ZERO, 0.063, 0.375, SILVER);
         });
-        for side in [-1., 1.] {
-            let pivot = Vec3::new(side * 0.187, 0.304, 0.);
-            self.beam(Vec3::X * (side * 0.14), pivot, 0.089, 0.1, BRASS);
-            self.mount(pivot, Quat::from_rotation_z(-side * 0.43), |y| {
-                y.panel(Vec3::ZERO, Vec3::new(0.096, 0.092, 1.35), STEEL);
-                for k in [-1., 1.] {
-                    y.panel(Vec3::Z * (0.67 * k), Vec3::new(0.109, 0.102, 0.074), BRASS);
-                    y.panel(
-                        Vec3::new(0., 0.579, k * 0.644),
-                        Vec3::new(0.062, 1.18, 0.042),
-                        SILVER,
-                    );
-                }
-                for col in -1..=1 {
-                    for row in 0..2 {
-                        let center = Vec3::new(0., 0.335 + row as f32 * 0.552, col as f32 * 0.427);
-                        y.panel(center, Vec3::new(0.035, 0.543, 0.415), BRASS);
-                        // Draw in the plane of a wafer to keep its film grid local.
-                        y.mount(center, Quat::from_rotation_z(FRAC_PI_2), |y| {
-                            y.panel(Vec3::ZERO, Vec3::new(0.51, 0.047, 0.386), PHOTOVOLTAIC);
-                        });
-                    }
-                }
-                y.panel(
-                    Vec3::new(0., 0.613, 0.),
-                    Vec3::new(0.078, 0.033, 1.265),
-                    CERAMIC,
-                );
-                y.panel(
-                    Vec3::new(0., 1.191, 0.),
-                    Vec3::new(0.062, 0.052, 1.334),
-                    BRASS,
-                );
-                y.panel(Vec3::new(0., 1.202, 0.61), Vec3::splat(0.058), ICE);
-            });
-        }
+        self.mount(Vec3::Y * 0.167, Quat::IDENTITY, |y| {
+            y.solar_wing(1.397, 1.178)
+        });
     }
 
     fn radiator_banks(&mut self) {
