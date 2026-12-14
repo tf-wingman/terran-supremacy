@@ -6,7 +6,58 @@ service does. Transit bridges between stations show software dependencies.
 The same Bevy game runs on desktop and web. Both clients share a city
 through a local Rust server and PostgreSQL.
 
-## Play
+## Build an application
+
+On Linux, open a dedicated empty directory in the workbench. Each service
+has an owner in the source tree. Use a controller to select an action and
+dictate the details. Review source changes before deploying to Docker.
+
+```bash
+export TERRAN_WHISPER_MODEL="$HOME/models/ggml-small.en.bin"
+scripts/workbench "$HOME/projects/new-app"
+```
+
+Use the location of a local English whisper.cpp model. The IDE also opens
+without a model for reviewing an existing project. The launcher needs Rust,
+ALSA development files, libclang, the browser build tools listed in
+[`notes.md`](notes.md), Docker with Compose and Buildx, curl and OpenSSL.
+Build the two web clients after updates with `scripts/web`. Use `--server`
+as the last launcher argument to run just the service. Open
+http://127.0.0.1:7417/ in a local browser. The first build publishes the
+application at http://127.0.0.1:7817/ by default.
+
+The current worker launcher targets Linux installations with Bubblewrap at
+`/usr/bin/bwrap`, Codex at `/usr/bin/codex` and an existing Codex login.
+Use `codex login` outside the game. Model selection comes from that session.
+The trusted CLI connects to Codex. The model can use scoped project file
+tools. It receives the approved requirements, service graph and requested
+task. Avoid putting secrets into notes, code or logs.
+
+1. Press **Square** to dock Web and API. Add Postgres, Redis and Worker
+   as needed. Connect services to define their dependencies.
+2. Press **Triangle** for the workbench. Select the project or a service with
+   **L1 / R1**. In **Brief**, press **Cross** to record, stop and finally
+   accept a transcript. **Square** retakes a draft. **Circle** cancels.
+3. Move right to **Codex**. Plan a contract, implement a scope, audit the
+   files or repair failures. All actions need a separate confirmation.
+4. **Triangle** twice from flight jumps to **Runs**. Choose a job, read
+   **Input** and **Changes**, then accept or decline the proposed files.
+5. Use **Docker** to run isolated tests, build, inspect logs and stop.
+   Discard removes managed sources, patches and deployment volumes. Keep
+   anything unrelated outside the managed directory.
+
+The launcher creates a private state directory beneath `XDG_STATE_HOME`
+(default `~/.local/state`) and a matching PostgreSQL 18 Docker volume.
+The metadata service uses a random loopback port. Reuse the same directory,
+state location and Docker daemon to reopen a project. Keep the server open
+while jobs run. Set `TERRAN_PORT` and `TERRAN_APP_PORT` for a second project.
+The IDE compares the managed files with its last snapshot before applying
+changes, and stops if an external editor has changed them.
+
+Read the [Evil Cat product notes](docs/evil-cat/01-product.md) and the
+[controller walkthrough](docs/evil-cat/07-controller.md) for a complete trial.
+
+## Play the original diagram sandbox
 
 Connect a DualShock 4 or compatible controller. With PostgreSQL configured as
 described in `notes.md`, start the desktop game from the repository root.
@@ -23,7 +74,7 @@ http://127.0.0.1:7410/ in a browser. Press a controller button with the tab in f
 The launcher selects hardware WebGPU when available and falls back to WebGL 2.
 Both clients can use the same station at once.
 
-## First flight
+### First flight
 
 Port Meridian manages berth reservations. Five stations make up the starter
 city. The **User App** and **Admin App** both use **Harbor Core**, the Rust
