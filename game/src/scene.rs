@@ -446,7 +446,7 @@ fn animate(
                 pose.rotation = *base
                     * match equipment {
                         Equipment::Dish => Quat::from_rotation_y(0.78 * (t * 0.7 + phase).sin()),
-                        Equipment::Solar => Quat::from_rotation_x(0.20 * (t * 0.28 + phase).sin()),
+                        Equipment::Solar => Quat::from_rotation_x(0.13 * (t * 0.28 + phase).sin()),
                         Equipment::Radiator => continue,
                     };
             }

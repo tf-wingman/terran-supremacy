@@ -47,6 +47,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             power*=0.035+1.4*pow(max(0.,sin(t*3.5+floor(pos.x))),18.);
         }
         lit=paint*power;
+    } else if finish< -3.5 {
+        let hot = 1.-smoothstep(0.13,1.27,pos.y);
+        let cycle = 0.73+0.27*sin(t*1.87-pos.y*4.);
+        lit = paint*(0.18+hot*cycle*3.4)+glint*0.22;
     } else if finish< -2.5 {
         let phase=fract(pos.y*0.18-t*0.68);
         let pulse=pow(phase,10.);

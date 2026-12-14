@@ -21,6 +21,7 @@ const SILVER: Paint = [0.26, 0.25, 0.24, 0.];
 const STEEL: Paint = [0.11, 0.16, 0.24, 0.];
 const GRAPHITE: Paint = [0.029, 0.047, 0.083, 0.];
 const GLASS: Paint = [0.014, 0.065, 0.12, -1.];
+const PHOTOVOLTAIC: Paint = [0., 0., 0., -2.];
 const BRASS: Paint = [1.0, 0.63, 0.058, 0.];
 const ICE: Paint = [0.055, 0.91, 0.95, 3.4];
 const WARM: Paint = [1., 0.62, 0.084, 4.];
