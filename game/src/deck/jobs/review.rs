@@ -273,6 +273,7 @@ mod tests {
     fn report(status: Status) -> Details {
         Details {
             checks: vec![],
+            card: None,
             run: station::work::Run {
                 trial: None,
                 elapsed: 65,
@@ -361,6 +362,27 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn review_separates_the_assessment_from_test_results() {
+        let mut r = Reader::default();
+        let mut draft = report(Status::Succeeded);
+        draft.run.job.task = Task::Review;
+        draft.card = station::work::briefing::Card::from_reply(
+            r#"{"card":{"advice":"Revise","coverage":"Weakened","teams":["Web"],"findings":[{"topic":"Privacy","moment":"Undo","assessment":"Concern"}]},"handoff":"PRIVATE"}"#,
+        );
+        r.open(draft);
+        let text = r.lines.join(" ");
+        for visible in [
+            "Agent assessment",
+            "Private content",
+            "On undo or redo",
+            "weakened",
+            "Web",
+        ] {
+            assert!(text.contains(visible), "{visible}");
+        }
+        assert!(!text.contains("PRIVATE") && !text.contains("Passed"));
     }
     #[test]
     fn impact_is_required_and_confirmed_separately() {

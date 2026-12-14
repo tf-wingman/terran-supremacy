@@ -170,7 +170,7 @@ impl Store {
 
     pub async fn report(&self, key: &str) -> Result<Report> {
         let (Json(row), header) = sqlx::query_as::<_, (Json<StoredRun>, String)>(&format!(
-            "SELECT {SUMMARY}, left(message, 640) {RECORDS} AND id::text=$2"
+            "SELECT {SUMMARY}, left(message, 24000) {RECORDS} AND id::text=$2"
         ))
         .bind(&self.id)
         .bind(key)
@@ -178,7 +178,16 @@ impl Store {
         .await?;
         let run = row.public();
         let checks = super::checks::checks(run.job.task, run.status, &header);
-        Ok(Report { run, checks })
+        let card = if run.job.task.agent()
+            && matches!(
+                run.status,
+                Status::Succeeded | Status::Proposed | Status::Applied | Status::Rejected
+            ) {
+            station::work::briefing::Card::from_reply(&header)
+        } else {
+            None
+        };
+        Ok(Report { run, checks, card })
     }
 
     /// Research is attached explicitly. Never turn a speculative finding into
@@ -420,7 +429,7 @@ mod tests {
             .finish(
                 &id,
                 Status::Proposed,
-                "Check this",
+                r#"{"card":{"advice":"TestFirst","coverage":"Expanded","findings":[],"teams":["Web"]},"handoff":"Check this"}"#,
                 &Tree::default().changes(&tree),
             )
             .await?;
@@ -428,6 +437,10 @@ mod tests {
         let report = store.report(&id).await?;
         let public = serde_json::to_string(&report)?;
         assert!(report.run.impact.shared);
+        assert_eq!(
+            report.card.unwrap().coverage,
+            station::work::briefing::Coverage::Expanded
+        );
         for private in [
             "demo.txt",
             "example",

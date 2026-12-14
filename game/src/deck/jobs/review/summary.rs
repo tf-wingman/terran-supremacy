@@ -61,6 +61,34 @@ pub(super) fn render(
     let proposal = run.status == Status::Proposed;
     if !impact {
         section("Outcome", outcome(run));
+        if let Some(card) = &r.card {
+            section("Agent assessment", card.advice.label());
+            if !card.findings.is_empty() {
+                let findings = card
+                    .findings
+                    .iter()
+                    .map(|f| {
+                        format!(
+                            "{}    /    {}    /    {}",
+                            f.assessment.label(),
+                            f.topic.label(),
+                            f.moment.label()
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                section("Product behavior", &findings.join("\n"));
+            }
+            section("Agent view of test coverage", card.coverage.label());
+            if !card.teams.is_empty() {
+                let teams = card
+                    .teams
+                    .iter()
+                    .copied()
+                    .map(Role::name)
+                    .collect::<Vec<_>>();
+                section("Teams to involve", &teams.join("    /    "));
+            }
+        }
         if !r.checks.is_empty() {
             let evidence = r
                 .checks

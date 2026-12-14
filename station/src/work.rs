@@ -323,6 +323,8 @@ pub struct Report {
     pub run: Run,
     #[serde(default)]
     pub checks: Vec<Check>,
+    #[serde(default)]
+    pub card: Option<briefing::Card>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
