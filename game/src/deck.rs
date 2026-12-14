@@ -219,7 +219,7 @@ impl Deck {
         match self.page {
             Page::Inspect => {
                 if s.project.is_some() {
-                    push("Workbench", "Voice", Open(Page::Desk));
+                    push("Workbench", "Design", Open(Page::Desk));
                 } else {
                     push("Agent actions", "", Open(Page::Wheel));
                 }
@@ -353,7 +353,7 @@ impl Deck {
             Page::Settings => {
                 push("Background", s.sky.name(), Open(Page::Skies));
                 if s.project.is_some() {
-                    push("Workbench", "Voice", Open(Page::Desk));
+                    push("Workbench", "Design", Open(Page::Desk));
                 } else {
                     push("Agent runtime", self.runtime.name(), Open(Page::Runtime));
                     push("Recent reports", "", Open(Page::Archive));
@@ -363,7 +363,15 @@ impl Deck {
                     if f.labels { "On" } else { "Off" },
                     Labels,
                 );
-                push("Flight manual", "", Open(Page::Help));
+                push(
+                    if s.project.is_some() {
+                        "Workbench guide"
+                    } else {
+                        "Flight manual"
+                    },
+                    "",
+                    Open(Page::Help),
+                );
                 push("Station overview", "", Home);
                 push("Cinematic view", "", Hide);
                 if !cfg!(target_arch = "wasm32") {
@@ -1058,6 +1066,21 @@ mod tests {
         let rows = d.rows(&city, &Flight::default());
         assert!(matches!(rows[0].2, Choice::Dock(Role::Web)));
         assert!(!rows.iter().any(|r| matches!(r.2, Choice::Dock(Role::Api))));
+    }
+    #[test]
+    fn show_the_matching_manual_for_a_project_or_sandbox() {
+        let mut d = Deck::default();
+        for (s, label) in [
+            (Station::workspace(), "Workbench guide"),
+            (Station::default(), "Flight manual"),
+        ] {
+            d.open(Page::Settings, &s);
+            assert!(
+                d.rows(&s, &Flight::default())
+                    .iter()
+                    .any(|r| r.0 == label && matches!(r.2, Choice::Open(Page::Help)))
+            );
+        }
     }
     #[test]
     fn radial_selection_requires_intent() {

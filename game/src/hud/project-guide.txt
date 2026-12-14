@@ -1,0 +1,46 @@
+Start with the product
+
+From orbit, press Triangle for the workbench. Design holds the requirements. Move left to Spec to read the complete project beside the diagram. Move right from Design to give a task to Codex. Triangle in the workbench jumps to Runs.
+
+Map the software
+
+In orbit, press Square and dock a service. Web, API, Postgres, Redis and Worker have distinct roles. The game connects matching services as they arrive. Use Construction to move a service or change a route. A connection has a direction.
+
+In Design, use L1 and R1 to change scope. From the whole project, open a service with Cross. Install a module to give a responsibility its own place on that station. Open a link to describe an interaction once for both ends. Circle returns to the parent.
+
+Give the project a rule
+
+Highlight a service, module or link and press Square. Speak one short requirement. Press Cross to end recording. Read the transcript and press Cross again to save it. Square records a new take. Circle cancels.
+
+Example for a connection
+“Send only my selected text after I confirm. Ask again if I change projects.”
+
+To correct a word, move left or right on the transcript. Down and up extend or shrink the selection. Cross records its replacement. Triangle spells a name with radio words. Square deletes the selected words. You can edit a saved rule by opening it and choosing Edit.
+
+Read and build
+
+In Spec, up and down move by rule. L1 and R1 change sections. L3 jumps to the next service. Hold R2 on a module to see its bay. The right stick orbits the diagram.
+
+Press R3 on a rule to prepare implementation. Square adds a direction for this job only. The rule stays in the spec. Review the team and press Cross to start. Circle cancels.
+
+Coordinate teams
+
+In Codex, plan contracts first for a new project. Build a foundation for each service with several modules. L3 on an eligible assignment lets you split it among service or module teams. Review how many agents will run before confirming.
+
+In Runs, Square moves to the next proposal. Cross opens its outcome. L3 requests an independent review. Triangle prepares a check. L1 and R1 change the check. A focused check covers only its selected part.
+
+Try it yourself
+
+R3 on a proposal prepares a temporary browser trial. Confirm and wait for the address in Runs. Open it in a browser. Each trial starts with fresh server data and replaces the previous trial. Use test accounts.
+
+To report a problem, open that trial in Runs. Triangle prepares a follow-up. Square adds your observation. Describe what you did, what happened and what you expected. The team receives the technical details privately.
+
+Decide and release
+
+Move right to Impact on a proposal. Cross previews approval and a second Cross accepts it into the working version. Square prepares a decline. Accepting a proposal leaves the live app alone.
+
+In Docker, run full tests on the current version. Use Build and start to deploy. For a reviewed data upgrade, use Upgrade and start. End browser trial removes the temporary copy. Discard build deletes the app and its data while keeping the design.
+
+Flight
+
+The left stick moves, the right stick turns and the triggers adjust height. L1 and R1 focus services. Circle returns to orbit. R3 hides the display. Options opens backgrounds and view settings. Use Toggle fullscreen on desktop or F11 in Chromium.

@@ -880,7 +880,7 @@ impl Glass {
             self.legend(&[("D-PAD", "Navigate"), ("X", "Confirm"), ("O", "Back")]);
         }
     }
-    fn reader(&self, d: &mut Deck) {
+    fn reader(&self, d: &mut Deck, project: bool) {
         let w = self.w.min(840.) - 80.;
         let x = (self.w - w) / 2.;
         let y = 91.;
@@ -888,7 +888,14 @@ impl Glass {
         self.pane(x, y, w, h);
         let summary;
         let (label, text) = if d.page == Page::Help {
-            ("FLIGHT MANUAL".into(), HELP)
+            if project {
+                (
+                    "WORKBENCH GUIDE".into(),
+                    include_str!("hud/project-guide.txt"),
+                )
+            } else {
+                ("FLIGHT MANUAL".into(), HELP)
+            }
         } else if let Some((_, r)) = &d.reading {
             summary = r.summary();
             (
@@ -927,7 +934,7 @@ impl Glass {
                 ("O", "Back"),
             ]);
         } else {
-            self.legend(&[("LS", "Scroll"), ("O", "Back")])
+            self.legend(&[("D-PAD", "Page"), ("LS", "Scroll"), ("O", "Back")])
         }
     }
 }
@@ -1050,7 +1057,7 @@ fn draw(
             ui.desk(&deck.desk, city);
         }
         Page::Wheel => ui.wheel(&deck, city, f),
-        Page::Read | Page::Help => ui.reader(&mut deck),
+        Page::Read | Page::Help => ui.reader(&mut deck, city.project.is_some()),
         Page::Place => {
             if let Some(g) = data.preview.placement {
                 let msg = if g.valid {
