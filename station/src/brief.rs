@@ -322,13 +322,13 @@ mod tests {
                 runtime: Runtime::Local,
             };
             let b = s.brief(r).unwrap();
-            assert_eq!(b.context["structures"].as_array().unwrap().len(), 3);
+            assert_eq!(b.context["structures"].as_array().unwrap().len(), 2);
             assert!(b.prompt().contains("Harbor Core"));
-            assert!(!b.prompt().contains("Dock Control"));
+            assert!(!b.prompt().contains("Admin App"));
             assert!(!b.prompt().contains("position"));
-            assert!(b.outline.contains("Arrivals depends on Harbor Core"));
+            assert!(b.outline.contains("User App depends on Harbor Core"));
             r.subject = None;
-            assert!(s.brief(r).unwrap().prompt().contains("Dock Control"));
+            assert!(s.brief(r).unwrap().prompt().contains("Admin App"));
             r.revision += 1;
             assert!(s.brief(r).is_err());
         }

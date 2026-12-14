@@ -126,7 +126,9 @@ pub struct Deck {
     last_stick: bool,
 }
 
-const NAMES: [&str; 12] = [
+const NAMES: [&str; 14] = [
+    "User App",
+    "Admin App",
     "Command",
     "Workspace",
     "Identity",
@@ -159,14 +161,14 @@ impl Deck {
             Page::Flight => "Flight",
             Page::Inspect => "Inspect",
             Page::Build => "Construction",
-            Page::Catalog => "New structure",
+            Page::Catalog => "New service",
             Page::Variant(k) => k.name(),
             Page::Place => "Placement",
             Page::Destination => "Choose destination",
             Page::Relation(_) => "Relationship",
             Page::Unlink => "Remove route",
-            Page::Remove => "Remove structure?",
-            Page::Rename => "Call sign",
+            Page::Remove => "Remove service?",
+            Page::Rename => "Service name",
             Page::Note => "Add requirement",
             Page::Settings => "Station settings",
             Page::Skies => "Celestial backdrop",
@@ -197,7 +199,7 @@ impl Deck {
                 push("Agent actions", "", Open(Page::Wheel));
                 if let Some(n) = selected {
                     push("Add requirement", "", Open(Page::Note));
-                    push("Change call sign", "", Open(Page::Rename));
+                    push("Rename service", "", Open(Page::Rename));
                     for route in s.touching(n.id) {
                         let out = route.from == n.id;
                         let other = if out { route.to } else { route.from };
@@ -218,26 +220,33 @@ impl Deck {
                 push("Recent reports", "", Open(Page::Archive));
             }
             Page::Build => {
-                push("Add structure", "", Open(Page::Catalog));
+                push("Add service", "", Open(Page::Catalog));
                 if let Some(n) = selected {
-                    push("Move structure", "", Move);
+                    push("Move service", "", Move);
                     if s.structures.len() > 1 {
                         push("Draw route", "", Open(Page::Destination))
                     }
                     if s.touching(n.id).next().is_some() {
                         push("Remove route", "", Open(Page::Unlink))
                     }
-                    push("Remove structure", "", Open(Page::Remove));
+                    push("Remove service", "", Open(Page::Remove));
                 }
             }
             Page::Catalog => {
-                for (kind, label) in Kind::ALL.into_iter().zip([
-                    "Solar wing",
-                    "Power core",
-                    "Storage vault",
-                    "Docking pod",
-                ]) {
-                    push(kind.name(), label, Open(Page::Variant(kind)))
+                for (kind, label) in
+                    Kind::ALL
+                        .into_iter()
+                        .zip(["Solar wing", "Service ring", "Data vault"])
+                {
+                    push(
+                        if kind == Kind::Database {
+                            "Data"
+                        } else {
+                            kind.name()
+                        },
+                        label,
+                        Open(Page::Variant(kind)),
+                    )
                 }
             }
             Page::Variant(k) => {
@@ -271,7 +280,7 @@ impl Deck {
                 }
             }
             Page::Remove => {
-                push("Keep structure", "", Open(Page::Flight));
+                push("Keep service", "", Open(Page::Flight));
                 push("Remove from city", "", Demolish);
             }
             Page::Rename => {
@@ -289,7 +298,7 @@ impl Deck {
                 push("Agent runtime", self.runtime.name(), Open(Page::Runtime));
                 push("Recent reports", "", Open(Page::Archive));
                 push(
-                    "Structure labels",
+                    "Service labels",
                     if f.labels { "On" } else { "Off" },
                     Labels,
                 );

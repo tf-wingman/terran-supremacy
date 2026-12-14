@@ -61,7 +61,7 @@ impl Material for Hull {
 
 #[derive(Resource)]
 struct Fleet {
-    models: [Handle<Mesh>; 4],
+    models: [Handle<Mesh>; 3],
     shuttle: Handle<Mesh>,
     spans: [Handle<Mesh>; 4],
     habitat: Handle<Mesh>,

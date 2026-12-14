@@ -40,36 +40,22 @@ pub enum Kind {
     Frontend,
     Backend,
     Database,
-    Module,
 }
 
 impl Kind {
-    pub const ALL: [Self; 4] = [Self::Frontend, Self::Backend, Self::Database, Self::Module];
+    pub const ALL: [Self; 3] = [Self::Frontend, Self::Backend, Self::Database];
     pub fn name(self) -> &'static str {
         match self {
             Self::Frontend => "Frontend",
             Self::Backend => "Backend",
             Self::Database => "Database",
-            Self::Module => "Module",
         }
     }
     pub fn choices(self) -> &'static [&'static str] {
         match self {
             Self::Frontend => &["TypeScript", "Slint", "Electron"],
             Self::Backend => &["Rust", "Python", "TypeScript", "Go"],
-            Self::Database => &["PostgreSQL", "SQLite"],
-            Self::Module => &[
-                "Authentication",
-                "Scheduling",
-                "Notifications",
-                "Search",
-                "Analytics",
-                "Storage",
-                "Payments",
-                "Messaging",
-                "Monitoring",
-                "AI",
-            ],
+            Self::Database => &["PostgreSQL", "Redis", "SQLite"],
         }
     }
     /// Half extents include the swept volume of the centrifuge and collectors.
@@ -78,7 +64,6 @@ impl Kind {
             Self::Backend => [4., 2.5, 3.75],
             Self::Frontend => [5.65, 1.5, 3.25],
             Self::Database => [2.6, 1.7, 1.65],
-            Self::Module => [2.6, 2.35, 1.75],
         }
     }
     pub fn radius(self) -> f32 {
@@ -86,8 +71,19 @@ impl Kind {
             Self::Backend => 2.55,
             Self::Frontend => 2.48,
             Self::Database => 2.40,
-            Self::Module => 2.28,
         }
+    }
+}
+
+// A legacy standalone module already has an identity and routes. Keep it as
+// a dedicated service on load. New construction commands accept only Kind.
+fn saved_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Kind, D::Error> {
+    use serde::de::IntoDeserializer;
+    let name = String::deserialize(d)?;
+    if name == "Module" {
+        Ok(Kind::Backend)
+    } else {
+        Kind::deserialize(name.into_deserializer())
     }
 }
 
@@ -95,6 +91,7 @@ impl Kind {
 pub struct Structure {
     pub id: Id,
     pub name: String,
+    #[serde(deserialize_with = "saved_kind")]
     pub kind: Kind,
     pub specialization: String,
     pub position: Point,
@@ -197,87 +194,78 @@ impl Default for Station {
             links: vec![],
             next_id: 1,
         };
-        for (name, kind, tech, pos, note) in [
+        use Equipment::*;
+        for (name, kind, tech, pos, note, modules) in [
             (
                 "Harbor Core",
                 Backend,
                 "Rust",
                 [0., 0., 0.],
                 "Coordinate ships and docking reservations. Prevent overlapping bookings.",
+                &[
+                    ("API", Dish),
+                    ("Reservations", Solar),
+                    ("Scheduling", Radiator),
+                    ("Authentication", Dish),
+                    ("Notifications", Solar),
+                    ("Monitoring", Radiator),
+                ][..],
             ),
             (
-                "Arrivals",
+                "User App",
                 Frontend,
                 "TypeScript",
-                [-11.5, 0., 0.],
-                "Display arrivals and delays to the harbor master.",
+                [-3., -1.75, 12.5],
+                "Let crews reserve a berth and track arrivals.",
+                &[
+                    ("Arrivals", Dish),
+                    ("Booking", Solar),
+                    ("Profile", Radiator),
+                ],
             ),
             (
-                "Berth Registry",
+                "Postgres",
                 Database,
                 "PostgreSQL",
-                [9., 0., 0.],
-                "Store berths and their reservation history.",
+                [12.5, -1.5, -2.5],
+                "Store berths, ships and reservation history.",
+                &[
+                    ("Berths", Radiator),
+                    ("Ships", Solar),
+                    ("Reservations", Dish),
+                    ("Backups", Radiator),
+                ],
             ),
             (
-                "Dock Control",
-                Module,
-                "Scheduling",
-                [0., 0., -8.],
-                "Assign an available berth to each ship.",
+                "Admin App",
+                Frontend,
+                "TypeScript",
+                [-14., 1.25, -1.75],
+                "Let the harbor master manage assignments and delays.",
+                &[("Dashboard", Solar), ("Permissions", Dish)],
             ),
             (
-                "Relay",
-                Module,
-                "Notifications",
-                [9., 0., -8.],
-                "Notify crews when a berth becomes available.",
-            ),
-            (
-                "Crew Access",
-                Module,
-                "Authentication",
-                [-11.5, 6.5, 0.],
-                "Only the harbor master can override a docking assignment.",
-            ),
-            (
-                "Telemetry",
-                Module,
-                "Monitoring",
-                [0., -6.5, 0.],
-                "Flag delays and stalled bookings for the operations team.",
-            ),
-            (
-                "Vessel Index",
+                "Redis",
                 Database,
-                "SQLite",
-                [0., 0., 8.],
-                "Look up vessel size and clearance before confirming a berth.",
-            ),
-            (
-                "Dispatch",
-                Module,
-                "Messaging",
-                [9., -6.5, -8.],
-                "Queue notifications while a ship is out of range.",
+                "Redis",
+                [2., 1.5, -13.],
+                "Cache berth availability. Confirm reservations against Postgres.",
+                &[("Availability", Radiator), ("Invalidation", Dish)],
             ),
         ] {
             s.edit(Edit::Add(kind, tech.into(), pos)).unwrap();
             let node = s.structures.last_mut().unwrap();
             node.name = name.into();
             node.notes.push(note.into());
+            for &(label, equipment) in modules {
+                node.add_module(Module {
+                    name: label.into(),
+                    equipment,
+                })
+                .unwrap();
+            }
         }
-        for (from, to, relation) in [
-            (2, 1, Uses),
-            (1, 3, Writes),
-            (1, 4, Uses),
-            (4, 5, Publishes),
-            (5, 3, Reads),
-            (2, 6, Uses),
-            (1, 7, Publishes),
-            (1, 8, Reads),
-            (5, 9, Publishes),
-        ] {
+        for (from, to, relation) in [(2, 1, Uses), (4, 1, Uses), (1, 3, Writes), (1, 5, Reads)] {
             s.edit(Edit::Connect(Link { from, to, relation })).unwrap();
         }
         s
@@ -388,12 +376,7 @@ impl Station {
                 self.placement(kind, None, position)?;
                 let id = self.next_id;
                 self.next_id += 1;
-                let base = if kind == Kind::Module {
-                    &specialization
-                } else {
-                    kind.name()
-                };
-                let name = format!("{base} {id:02}");
+                let name = format!("{} {id:02}", kind.name());
                 self.structures.push(Structure {
                     id,
                     kind,
@@ -486,7 +469,18 @@ mod tests {
         }
     }
     #[test]
-    fn every_module_can_branch_in_six_directions() {
+    fn legacy_pods_keep_their_identity_but_cannot_be_placed() {
+        let pod = serde_json::json!({"id":8,"name":"Telemetry","kind":"Module",
+            "specialization":"Monitoring","position":[0.,-6.5,0.],"notes":["Latency"]});
+        let old: Structure = serde_json::from_value(pod).unwrap();
+        assert_eq!((old.id, old.kind), (8, Kind::Backend));
+        assert_eq!(old.notes, ["Latency"]);
+        assert!(
+            serde_json::from_str::<Edit>(r#"{"Add":["Module","Monitoring",[0,0,0]]}"#).is_err()
+        );
+    }
+    #[test]
+    fn every_service_can_branch_in_six_directions() {
         let mut s = Station::default();
         s.structures.truncate(1);
         s.links.clear();
@@ -526,8 +520,8 @@ mod tests {
             let attach = |anchor, position| Command {
                 revision: 0,
                 edit: Edit::Attach(
-                    Kind::Module,
-                    "Search".into(),
+                    Kind::Backend,
+                    "Go".into(),
                     position,
                     Attachment {
                         anchor,

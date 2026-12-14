@@ -514,35 +514,6 @@ impl Yard {
             self.radiators(Vec3::new(x, -1.1, 0.), 10, 1.25)
         }
     }
-    fn relay(&mut self) {
-        self.service_module();
-        self.radiators(Vec3::new(-1.25, 1.05, 0.), 12, 1.);
-        self.mount(
-            Vec3::new(0.99, 1.04, 0.),
-            Quat::from_rotation_z(0.32) * Quat::from_rotation_x(0.54),
-            |y| {
-                y.drum(Vec3::Y * 0.28, 0.13, 0.6, GRAPHITE);
-                y.lathe(
-                    Vec3::Y * 0.59,
-                    &[
-                        (0.005, 0., CERAMIC),
-                        (0.43, 0.08, SILVER),
-                        (0.79, 0.29, CERAMIC),
-                        (0.83, 0.33, BRASS),
-                        (0.84, 0.27, STEEL),
-                        (0.38, -0.03, GRAPHITE),
-                        (0.005, -0.07, STEEL),
-                    ],
-                    32,
-                );
-                for j in 0..3 {
-                    let a = j as f32 * TAU / 3.;
-                    y.beam(polar(0.7, 0.82, a), Vec3::Y * 1.29, 0.025, 0.025, SILVER);
-                }
-                y.drum(Vec3::Y * 1.27, 0.063, 0.13, RED);
-            },
-        )
-    }
 }
 pub fn structure(kind: Kind) -> Mesh {
     let mut y = Yard::default();
@@ -550,7 +521,6 @@ pub fn structure(kind: Kind) -> Mesh {
         Kind::Frontend => y.array(),
         Kind::Backend => y.core(),
         Kind::Database => y.archive(),
-        Kind::Module => y.relay(),
     };
     y.finish()
 }

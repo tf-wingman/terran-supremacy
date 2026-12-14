@@ -156,7 +156,7 @@ pub async fn run() -> anyhow::Result<()> {
     };
     let db = PgPool::connect_with(options).await?;
     sqlx::migrate!().run(&db).await?;
-    let slug = env::var("TERRAN_STATION").unwrap_or_else(|_| "meridian".into());
+    let slug = env::var("TERRAN_STATION").unwrap_or_else(|_| "services".into());
     anyhow::ensure!(station::valid_text(&slug, 64), "Invalid station key");
     sqlx::query(
         "INSERT INTO orbit.station(slug,snapshot) VALUES($1,$2) ON CONFLICT(slug) DO NOTHING",

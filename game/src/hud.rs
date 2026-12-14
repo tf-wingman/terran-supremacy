@@ -45,7 +45,7 @@ fn name_tag(node: &Structure) -> Cow<'_, str> {
             let (prefix, role) = match (node.kind, tech) {
                 (Kind::Database, "PostgreSQL") => ("Database", "Postgres"),
                 (Kind::Database, "SQLite") => ("Database", "SQLite"),
-                (Kind::Module, "Messaging") => ("Messaging", "Queue"),
+                (Kind::Database, "Redis") => ("Database", "Redis"),
                 _ => return Cow::Borrowed(name),
             };
             if name == format!("{prefix} {:02}", node.id) {
@@ -230,7 +230,7 @@ impl Glass {
             62.,
             A::LEFT_CENTER,
             &format!(
-                "{}   /   {:02} NODES   {:02} ROUTES",
+                "{}   /   {:02} SERVICES   {:02} ROUTES",
                 city.name.to_uppercase(),
                 city.structures.len(),
                 city.links.len()
@@ -913,17 +913,7 @@ mod tests {
         let mut s = Station::default();
         assert_eq!(
             s.structures.iter().map(name_tag).collect::<Vec<_>>(),
-            [
-                "Backend",
-                "Frontend",
-                "Postgres",
-                "API",
-                "Notifications",
-                "Auth",
-                "Monitoring",
-                "SQLite",
-                "Queue"
-            ]
+            ["Backend", "User App", "Postgres", "Admin App", "Redis"]
         );
         assert_eq!(s.structures[0].name, "Harbor Core");
         s.structures[0].name = "Orders".into();
