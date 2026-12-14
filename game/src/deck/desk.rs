@@ -59,6 +59,7 @@ pub struct Desk {
     revision: i64,
     held: bool,
     from_project: bool,
+    design_row: Option<usize>,
 }
 
 impl Desk {
@@ -92,6 +93,7 @@ impl Desk {
     pub fn enter(&mut self, scope: Option<Id>, s: &Station) {
         self.cancel();
         self.from_project = false;
+        self.design_row = None;
         self.panel.tab = jobs::Tab::Brief;
         self.panel.route = None;
         self.panel.module = None;
@@ -235,6 +237,42 @@ impl Desk {
             .position(|f| *f == field)
             .unwrap_or_default();
         true
+    }
+
+    /// One shortcut uses the same editable confirmation and permissions as
+    /// the full Codex menu. An individual rule can be the focus of this run.
+    fn implement(&mut self, field: Field, s: &Station, view: &mut Flight) {
+        use station::work::Task;
+        self.open_part(field, s, view);
+        let focus = if let Field::Note(i) = field {
+            self.notes(s).get(i).cloned()
+        } else {
+            None
+        };
+        self.design_row = Some(self.row);
+        self.panel.tab = jobs::Tab::Codex;
+        self.panel.error = None;
+        self.row = self
+            .panel
+            .tasks()
+            .iter()
+            .position(|&t| t == Task::Implement)
+            .unwrap();
+        self.panel.select(self.row, s.revision, self.scope);
+        if let Some(request) = &mut self.panel.pending {
+            request.instruction = focus;
+        } else {
+            self.design_row = None;
+        }
+    }
+
+    fn cancel_assignment(&mut self, s: &Station) {
+        self.panel.pending = None;
+        self.panel.error = None;
+        if let Some(row) = self.design_row.take() {
+            self.panel.tab = jobs::Tab::Brief;
+            self.row = row.min(self.fields(s).len() - 1);
+        }
     }
     pub fn equipment(&self, s: &Station) -> Equipment {
         let index = self
@@ -452,6 +490,9 @@ impl Desk {
 impl Controls<'_, '_> {
     pub(super) fn work(&mut self, d: &mut Deck, s: &Station, p: &Pad, dt: f32) {
         let desk = &mut d.desk;
+        if desk.panel.pending.is_none() {
+            desk.design_row = None;
+        }
         let mic = &mut self.mic;
         let sync = &mut self.sync;
         if s.project.is_none() || desk.scope.is_some_and(|id| s.role(id).is_none()) {
@@ -516,7 +557,8 @@ impl Controls<'_, '_> {
                 mic.cancel();
                 return;
             }
-            if desk.panel.pending.take().is_some() {
+            if desk.panel.pending.is_some() {
+                desk.cancel_assignment(s);
                 return;
             }
             if desk.remove.is_some() {
@@ -610,7 +652,10 @@ impl Controls<'_, '_> {
         }
         let fields = desk.fields(s);
         desk.move_row(p, fields.len());
-        if p.square {
+        if p.detail {
+            desk.implement(fields[desk.row], s, &mut self.view);
+        } else if p.square {
+            desk.open_part(fields[desk.row], s, &mut self.view);
             desk.row = 0;
             desk.record(Field::Requirement, mic);
         } else if p.cross {
@@ -634,6 +679,50 @@ impl Controls<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_design_shortcut_prepares_the_highlighted_scope_or_rule_without_dispatching() {
+        use station::work::{Model, Task};
+        let mut s = Station::workspace();
+        for edit in [
+            Edit::Dock(Role::Web),
+            Edit::Dock(Role::Api),
+            Edit::Requirement(Some(1), "Save drafts".into()),
+        ] {
+            s.apply(station::Command {
+                revision: s.revision,
+                edit,
+            })
+            .unwrap();
+        }
+        let mut view = Flight::default();
+        let mut d = Desk::default();
+        d.enter(None, &s);
+        d.panel.board.models.push(Model {
+            id: "demo".into(),
+            efforts: vec!["medium".into()],
+        });
+        d.panel.model = "demo".into();
+        d.panel.effort = "medium".into();
+        d.implement(Field::Service(1), &s, &mut view);
+        let prepared = d.panel.pending.as_ref().unwrap();
+        assert_eq!(prepared.job.subject, Some(1));
+        assert_eq!(prepared.job.task, Task::Implement);
+        d.cancel_assignment(&s);
+        assert_eq!(d.panel.tab, jobs::Tab::Brief);
+        d.row = d.fields(&s).len() - 1;
+        d.implement(Field::Note(0), &s, &mut view);
+        assert_eq!(
+            d.panel.pending.as_ref().unwrap().instruction.as_deref(),
+            Some("Save drafts")
+        );
+        d.cancel_assignment(&s);
+        assert_eq!(d.fields(&s)[d.row], Field::Note(0));
+        d.implement(Field::Route(s.links[0]), &s, &mut view);
+        let pending = d.panel.pending.as_ref().unwrap();
+        assert_eq!(pending.job.route, Some(s.links[0]));
+        assert!(pending.instruction.is_none() && !d.panel.busy);
+    }
+
     #[test]
     fn moving_through_the_outline_restores_each_level_and_its_camera_target() {
         let mut s = Station::workspace();

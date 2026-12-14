@@ -298,7 +298,9 @@ impl Glass {
                         "Record"
                     },
                 ),
-                ("S", "Quick note"),
+                ("S", "Add rule"),
+                ("R3", "Implement"),
+                ("T", "Runs"),
                 ("O", "Back"),
             ];
             if !d.modules(s).is_empty() {
