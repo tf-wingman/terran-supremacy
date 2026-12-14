@@ -8,9 +8,10 @@ through a local Rust server and PostgreSQL.
 
 ## Build an application
 
-On Linux, open a dedicated empty directory in the workbench. Each service
-has an owner in the source tree. Use a controller to select an action and
-dictate the details. Review source changes before deploying to Docker.
+On Linux, open a dedicated empty directory. Draw the system with your
+controller and speak the requirements. The diagram is also a readable
+specification. Assign work to Codex from any rule and try the result in a
+browser. The game keeps files, diffs and raw agent output off screen.
 
 ```bash
 export TERRAN_WHISPER_MODEL="$HOME/models/ggml-small.en.bin"
@@ -33,35 +34,34 @@ The trusted CLI connects to Codex. The model can use scoped project file
 tools. It receives the approved requirements, service graph and requested
 task. Avoid putting secrets into notes, code or logs.
 
-1. Press **Square** to dock Web and API. Add Postgres, Redis and Worker
-   as needed. Connect services to define their dependencies.
-2. Press **Triangle** for the workbench. Select the project or a service with
-   **L1 / R1**. In **Brief**, press **Cross** to record, stop and finally
-   accept a transcript. **Square** retakes a draft. Left and right select
-   words. Down extends a selection. **Cross** records a replacement.
-   **Circle** cancels. Use **L3** to pick a code module within a service.
-3. Move right to **Codex**. Plan a contract, implement a scope, audit the
-   files or repair failures. Choose **Build shared code** to prepare shared
-   interfaces before assigning individual modules. At confirmation, press
-   **Square** to add a spoken instruction just for this run. For a tricky
-   name, select the misheard words and use **Triangle** to spell the name
-   with the radio alphabet.
-4. **Triangle** twice from flight jumps to **Runs**. Choose a job, read
-   **Input** and **Changes**, then accept or decline the proposed files.
-   **Triangle** on a completed research, audit or Docker summary attaches
-   it to an implementation or repair. Check the scope, choose a service
-   with **L1 / R1** or use **L3** to split the assignment among agents.
-5. Use **Docker** to run isolated tests, build, inspect logs and stop.
-   Compare **Full tests** and **Last deployment** against the approved
-   files. These rows show the latest events in recent run history. A
-   successful start records the version that passed startup checks.
-   Use **Inspect logs** to investigate a later failure.
-   Discard removes managed sources, patches and deployment volumes. Keep
-   anything unrelated outside the managed directory.
-6. In **Files**, inspect the approved source for a project, service or
-   module. **Cross** opens a file. The sticks scroll. **L1 / R1** change
-   files. A warning appears if another user applies changes while you read.
-   Press **Cross** to reload the latest version.
+1. Press **Square** to dock Web and API. Add Postgres, Redis and Worker as
+   needed. A station is a service, a bay holds a module and a directed link
+   describes an interaction between services.
+2. **Triangle** opens **Design**. Pick an owner with **L1 / R1** or open a
+   service, module or link with **Cross**. **Square** starts a spoken rule.
+   Press **Cross** to stop and again to save. Select misheard words with
+   the D-pad. **Cross** records a replacement and **Triangle** spells a name.
+3. Go left to **Spec**. Read the entire design in order. Use **L1 / R1**
+   for sections and **L3** for services. The camera follows along. Press
+   **R3** on a rule to prepare implementation. **Square** adds a direction
+   just for this run. Check the assignment and confirm with **Cross**.
+4. Go right from Design to **Codex** for planning, research, implementation,
+   audits and repairs. Use **Build foundation** before splitting the work
+   on a service. **L3** at an eligible confirmation opens team selection.
+   Up to five agents can work on independent assignments.
+5. Press **Triangle** to see **Runs**. **Square** cycles through pending
+   decisions. Open a proposal with **Cross**. Ask for an independent review
+   with **L3**, check a copy with **Triangle**, or use **R3** for a temporary
+   browser trial. Each trial replaces the previous trial and its data.
+   The default trial address is http://127.0.0.2:7818/ on Linux.
+6. Open the trial result and press **Triangle** to send a report to the
+   team. Use **Square** to describe what you saw. **Cross** on a report
+   returns to its proposal. Read **Outcome** and **Impact**. Confirm an
+   approval separately. Approval updates the working version.
+7. In **Docker**, compare **Full tests** and **Last deployment** with the
+   working version. **Run tests** uses disposable storage. **Build and
+   start** publishes the local preview. **Discard build** removes managed
+   files, pending work and deployment data. Keep unrelated work elsewhere.
 
 The launcher creates a private state directory beneath `XDG_STATE_HOME`
 (default `~/.local/state`) and a matching PostgreSQL 18 Docker volume.
