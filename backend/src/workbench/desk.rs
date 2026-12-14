@@ -62,9 +62,8 @@ impl Desk {
         let tree = self.store.tree().await?;
         Ok(Board {
             source: tree.fingerprint(),
-            workspace: self.store.root.display().to_string(),
             address: self.stack.address(),
-            files: tree.paths().cloned().collect(),
+            available: super::docker::available(&tree),
             runs: self.store.history().await?,
             models,
         })

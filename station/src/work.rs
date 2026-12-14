@@ -244,9 +244,10 @@ impl Run {
 pub struct Board {
     #[serde(default)]
     pub source: String,
-    pub workspace: String,
     pub address: String,
-    pub files: Vec<String>,
+    /// Optional actions supported by this approved version.
+    #[serde(default)]
+    pub available: Vec<Task>,
     pub runs: Vec<Run>,
     pub models: Vec<Model>,
 }

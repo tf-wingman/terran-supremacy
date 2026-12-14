@@ -132,22 +132,12 @@ impl Panel {
             Tab::Codex => vec![Contract, Implement, Review, Repair, Shared, Research],
             Tab::Docker => {
                 let mut actions = vec![Build, Test, Logs, Stop, Images];
-                for (file, task) in [
-                    ("backend/db/upgrade.psql", Upgrade),
-                    ("frontend/checks/Dockerfile", Browser),
-                    ("backend/unit.py", TestApi),
-                    ("worker/check.py", TestWorker),
-                    ("backend/check.py", TestPublic),
+                for task in [
+                    Upgrade, Browser, TestApi, TestWorker, TestPublic, TestSchema,
                 ] {
-                    if self.board.files.iter().any(|p| p == file) {
+                    if self.board.available.contains(&task) {
                         actions.push(task);
                     }
-                }
-                if self.board.files.iter().any(|p| {
-                    p.strip_prefix("backend/db/")
-                        .is_some_and(|f| f.ends_with(".sql") && !f.contains('/'))
-                }) {
-                    actions.push(TestSchema);
                 }
                 actions.push(Discard);
                 actions
@@ -377,20 +367,12 @@ mod tests {
             tab: Tab::Docker,
             ..Default::default()
         };
-        panel.board.files = [
-            "frontend/checks/Dockerfile",
-            "backend/unit.py",
-            "worker/check.py",
-            "backend/check.py",
-            "backend/db/tests/fixture.sql",
-        ]
-        .map(String::from)
-        .into();
+        panel.board.available = vec![TestWorker, TestApi, Browser, TestPublic, Discard, Build];
         assert_eq!(
             panel.tasks()[5..],
             [Browser, TestApi, TestWorker, TestPublic, Discard]
         );
-        panel.board.files.push("backend/db/product.sql".into());
+        panel.board.available.push(TestSchema);
         assert_eq!(panel.tasks()[9..], [TestSchema, Discard]);
         panel.select(7, 4, Some(1));
         let job = panel.pending.unwrap().job;
@@ -402,17 +384,14 @@ mod tests {
         let mut d = desk::Desk::default();
         d.panel.tab = Tab::Docker;
         assert!(!d.panel.tasks().contains(&Task::Browser));
-        d.panel
-            .board
-            .files
-            .push("frontend/checks/Dockerfile".into());
+        d.panel.board.available.push(Task::Browser);
         for row in [5, 6] {
             d.panel.select(row, 3, Some(1));
             let job = d.panel.pending.take().unwrap().job;
             assert_eq!(job.task, Task::Browser);
             assert!(job.subject.is_none());
             assert_eq!(d.panel.tasks().last(), Some(&Task::Discard));
-            d.panel.board.files.push("backend/db/upgrade.psql".into());
+            d.panel.board.available.push(Task::Upgrade);
         }
     }
     #[test]
@@ -422,7 +401,7 @@ mod tests {
         let s = Station::workspace();
         let mut jobs = Jobs::default();
         assert!(!d.panel.tasks().contains(&Task::Upgrade));
-        d.panel.board.files.push("backend/db/upgrade.psql".into());
+        d.panel.board.available.push(Task::Upgrade);
         let row = d
             .panel
             .tasks()

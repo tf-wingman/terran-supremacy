@@ -25,6 +25,29 @@ const UPGRADE: &str = concat!(
 );
 const BROWSER_IMAGE: &str = "frontend/checks/Dockerfile";
 
+/// Only send action choices to the game. Keep the workspace layout private.
+pub(super) fn available(tree: &Tree) -> Vec<Task> {
+    let mut tasks = Vec::new();
+    for (file, task) in [
+        ("backend/db/upgrade.psql", Task::Upgrade),
+        (BROWSER_IMAGE, Task::Browser),
+        ("backend/unit.py", Task::TestApi),
+        ("worker/check.py", Task::TestWorker),
+        ("backend/check.py", Task::TestPublic),
+    ] {
+        if tree.read(file).is_some() {
+            tasks.push(task);
+        }
+    }
+    if tree.paths().any(|p| {
+        p.strip_prefix("backend/db/")
+            .is_some_and(|f| f.ends_with(".sql") && !f.contains('/'))
+    }) {
+        tasks.push(Task::TestSchema);
+    }
+    tasks
+}
+
 fn add_upgrade_files(spec: &mut serde_json::Value) -> Result<()> {
     let path = &mut spec["services"]["postgres"]["build"]["dockerfile_inline"];
     let definition = path.as_str().context("Dock Postgres first")?;
@@ -581,6 +604,20 @@ impl Stack {
 mod tests {
     use super::*;
 
+    #[test]
+    fn expose_only_actions_available_on_the_approved_tree() -> Result<()> {
+        let mut tree = Tree::default();
+        tree.set("backend/db/tests/example.sql", Some(String::new()))?;
+        assert!(available(&tree).is_empty());
+        tree.set("backend/db/schema.sql", Some(String::new()))?;
+        tree.set(BROWSER_IMAGE, Some(String::new()))?;
+        tree.set("backend/unit.py", Some(String::new()))?;
+        assert_eq!(
+            available(&tree),
+            [Task::Browser, Task::TestApi, Task::TestSchema]
+        );
+        Ok(())
+    }
     #[test]
     fn browser_checks_are_opt_in_and_never_part_of_a_deployment() -> Result<()> {
         let mut tree = Tree::default();
