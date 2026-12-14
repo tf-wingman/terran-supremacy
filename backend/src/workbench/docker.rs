@@ -13,6 +13,7 @@ use tokio::{
 };
 
 const TAIL: usize = 16_384;
+const CHECK_SCHEMA: &str = include_str!("check-schema.sh");
 
 // Never echo commands, log output or arbitrary image names into the activity HUD.
 fn build_step(line: &str) -> Option<String> {
@@ -77,7 +78,12 @@ struct Compose<'a> {
 
 impl Compose<'_> {
     async fn call(&self, args: &[&str]) -> Result<String> {
-        let _ = self.progress.send(format!("Docker  /  {}", args.join(" ")));
+        let label = if args.last() == Some(&CHECK_SCHEMA) {
+            "Check schema, migrations and SQL tests".to_string()
+        } else {
+            args.join(" ")
+        };
+        let _ = self.progress.send(format!("Docker  /  {label}"));
         let mut cmd = Command::new("docker");
         cmd.env_clear();
         for name in [
@@ -152,13 +158,34 @@ impl Compose<'_> {
         self.call(&["ps", "--all"]).await
     }
 
-    async fn test(&self) -> Result<String> {
+    async fn check_schema(&self) -> Result<String> {
+        self.call(&[
+            "up",
+            "--build",
+            "--wait",
+            "--wait-timeout",
+            "90",
+            "postgres",
+        ])
+        .await?;
+        self.call(&["exec", "-T", "postgres", "sh", "-c", CHECK_SCHEMA])
+            .await
+    }
+
+    async fn test(&self, postgres: bool) -> Result<String> {
         self.call(&["down", "--volumes", "--remove-orphans"])
             .await?;
         let result = async {
+            let sql = if postgres {
+                self.check_schema().await?
+            } else {
+                String::new()
+            };
             self.start().await?;
-            self.call(&["exec", "-T", "api", "python", "/app/backend/check.py"])
-                .await
+            let http = self
+                .call(&["exec", "-T", "api", "python", "/app/backend/check.py"])
+                .await?;
+            Ok::<_, anyhow::Error>(format!("{sql}\n{http}"))
         }
         .await;
         let cleanup = self
@@ -245,7 +272,11 @@ impl Stack {
                 self.verify_web().await?;
                 Ok(format!("Running at {}\n{ps}", self.address()))
             }
-            Task::Test => docker.test().await,
+            Task::Test => {
+                docker
+                    .test(spec["services"].get("postgres").is_some())
+                    .await
+            }
             Task::Logs => docker.call(&["logs", "--tail", "70"]).await,
             Task::Stop => {
                 docker.call(&["down", "--remove-orphans"]).await?;
@@ -287,6 +318,58 @@ mod tests {
             "Docker  /  web  /  4 of 7  /  Running build step"
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "Builds a disposable PostgreSQL 18 fixture on the configured Docker daemon."]
+    async fn migration_checks_run_twice_and_catch_drift() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        for dir in ["migrations", "tests"] {
+            std::fs::create_dir_all(root.join("backend/db").join(dir))?;
+        }
+        let ddl = "CREATE TABLE example (id uuid PRIMARY KEY DEFAULT uuidv7());\n";
+        for file in ["fixture.sql", "migrations/0001.sql"] {
+            std::fs::write(root.join("backend/db").join(file), ddl)?;
+        }
+        std::fs::write(
+            root.join("backend/db/tests/insert.sql"),
+            "INSERT INTO example DEFAULT VALUES;\n",
+        )?;
+        let stack = Stack {
+            name: format!("terran_schema_fixture_{}", std::process::id()),
+            key: "local-fixture".into(),
+            port: 7400,
+        };
+        let mut city = Station::workspace();
+        for role in station::project::Role::ALL {
+            city.apply(station::Command {
+                revision: city.revision,
+                edit: station::Edit::Dock(role),
+            })
+            .unwrap();
+        }
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let docker = Compose {
+            stack: &stack,
+            dir: root,
+            spec: serde_json::to_vec(&stack.spec(&city, true)?)?,
+            name: stack.name.clone(),
+            progress: &tx,
+        };
+        let clean = ["down", "--volumes", "--remove-orphans", "--rmi", "local"];
+        let report = docker.check_schema().await;
+        docker.call(&clean).await?;
+        let report = report?;
+        assert_eq!(report.matches("tests/insert.sql").count(), 2);
+        std::fs::write(
+            root.join("backend/db/migrations/0002.sql"),
+            "ALTER TABLE example ADD COLUMN drift integer;\n",
+        )?;
+        let failed = docker.check_schema().await;
+        docker.call(&clean).await?;
+        assert!(failed.unwrap_err().to_string().contains("drift integer"));
+        Ok(())
     }
 
     #[tokio::test]

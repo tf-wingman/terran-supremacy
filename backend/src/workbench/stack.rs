@@ -52,8 +52,13 @@ impl Stack {
             }
             match role {
                 Postgres => {
-                    entry["build"] = json!({"context":".","dockerfile_inline":
-                        "FROM postgres:18-alpine\nCOPY backend/db/*.sql /docker-entrypoint-initdb.d/\n"});
+                    let mut definition = String::from(
+                        "FROM postgres:18-alpine\nCOPY backend/db/*.sql /docker-entrypoint-initdb.d/\n",
+                    );
+                    if testing {
+                        definition.push_str("COPY backend/db/ /terran-db/\n");
+                    }
+                    entry["build"] = json!({"context":".","dockerfile_inline":definition});
                     entry["environment"] = json!({"POSTGRES_DB":"app","POSTGRES_USER":"app","POSTGRES_PASSWORD":self.key});
                     entry["volumes"] = json!(["db:/var/lib/postgresql"]);
                     spec["volumes"]["db"] = json!({});
@@ -140,6 +145,8 @@ mod tests {
             1
         );
         let test = stack.spec(&city, true).unwrap().to_string();
+        assert!(test.contains("/terran-db/"));
+        assert!(!services["postgres"].to_string().contains("/terran-db/"));
         assert!(!test.contains("ports"));
         assert!(!test.contains("docker.sock"));
         assert!(services["worker"]["environment"]["REDIS_URL"].is_string());
