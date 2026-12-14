@@ -326,6 +326,9 @@ impl Glass {
             ];
             if p.tab == Tab::Codex && !d.modules(s).is_empty() {
                 legend.insert(1, ("L3", "Module"));
+                if p.module.is_none() {
+                    legend.insert(4, ("S", "Assign modules"));
+                }
             }
             self.legend(&legend);
         }

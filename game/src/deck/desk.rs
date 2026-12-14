@@ -62,6 +62,7 @@ impl Desk {
         self.panel.pending = None;
         self.panel.reader = None;
         self.panel.file = None;
+        self.panel.teams = None;
         self.row = 0;
         self.scope = scope.filter(|&id| s.role(id).is_some());
         self.revision = s.revision;
@@ -315,6 +316,10 @@ impl Controls<'_, '_> {
                 return;
             }
         }
+        if desk.panel.teams.is_some() {
+            self.jobs.select_teams(desk, s, p);
+            return;
+        }
         if desk.panel.file.is_some() {
             self.jobs.browse(desk, s, p, dt);
             return;
@@ -414,6 +419,14 @@ impl Controls<'_, '_> {
             return;
         }
         self.view.orbit(p.right, dt);
+        if p.square && desk.panel.tab == jobs::Tab::Codex && desk.panel.module.is_none() {
+            desk.panel.error = None;
+            desk.panel.teams = jobs::teams::Teams::open(desk, s);
+            if desk.panel.teams.is_none() {
+                sync.show("Choose a code service with modules and an available model");
+            }
+            return;
+        }
         if desk.panel.tab == jobs::Tab::Files {
             self.jobs.browse(desk, s, p, dt);
             return;

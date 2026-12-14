@@ -7,6 +7,10 @@ use crate::{
 
 impl Glass {
     pub(super) fn desk(&self, d: &Desk, s: &Station) {
+        if let Some(teams) = &d.panel.teams {
+            self.teams(d, s, teams);
+            return;
+        }
         if let Some(file) = &d.panel.file {
             self.source(file, &d.panel.board.source);
             return;

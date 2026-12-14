@@ -3,6 +3,7 @@
 use super::*;
 pub mod review;
 pub mod source;
+pub mod teams;
 use station::work::{Board, Job, Launch, Model, Status, Task};
 
 type Reply<T> = Receiver<Result<T, String>>;
@@ -30,7 +31,7 @@ pub struct Jobs {
     review: review::Review,
     focus: Option<String>,
     board: Option<Reply<Board>>,
-    launched: Option<Reply<String>>,
+    launched: Option<teams::Dispatch>,
     refresh: f32,
 }
 
@@ -67,6 +68,7 @@ impl Tab {
 
 #[derive(Default)]
 pub struct Panel {
+    pub teams: Option<teams::Teams>,
     pub file: Option<source::File>,
     pub module: Option<String>,
     pub reader: Option<review::Reader>,
@@ -204,23 +206,13 @@ impl Jobs {
             self.refresh = 0.;
             self.board = None;
         }
-        if let Some(Ok(result)) = self.launched.as_ref().map(Receiver::try_recv) {
-            self.launched = None;
-            panel.busy = false;
+        if self.launched.as_mut().is_some_and(teams::Dispatch::poll) {
+            self.launched
+                .take()
+                .unwrap()
+                .finish(panel, &mut self.focus, &mut d.row, sync);
             self.refresh = 0.;
             self.board = None;
-            match result {
-                Ok(id) => {
-                    panel.tab = Tab::Runs;
-                    self.focus = Some(id);
-                    d.row = 0;
-                    sync.show("Job started");
-                }
-                Err(e) => {
-                    sync.show(e.clone());
-                    panel.error = Some(e);
-                }
-            }
         }
         if let Some(Ok(result)) = self.board.as_ref().map(Receiver::try_recv) {
             self.board = None;
@@ -280,12 +272,8 @@ impl Jobs {
             } else {
                 p.cross
             } {
-                self.launched = Some(send(
-                    link::post("/api/work", serde_json::to_vec(request).unwrap()),
-                    |d| String::from_utf8(d.to_vec()).map_err(|_| "Invalid job id".into()),
-                ));
-                panel.pending = None;
-                panel.busy = true;
+                let request = request.clone();
+                self.launch(panel, vec![request]);
             }
             return;
         }
