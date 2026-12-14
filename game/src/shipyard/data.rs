@@ -67,6 +67,9 @@ pub(super) fn archive(y: &mut Yard, count: usize) {
             });
         });
     }
+    for rail in inspection_rails(count) {
+        rail.build(y);
+    }
     y.mount(Vec3::Y * half, Quat::IDENTITY, Yard::power_header);
     y.mount(-Vec3::Y * half, Quat::IDENTITY, Yard::coolant_plant);
     for i in 0..count {
@@ -88,6 +91,55 @@ pub(super) fn archive(y: &mut Yard, count: usize) {
                 0.065,
                 SILVER,
             );
+        }
+    }
+}
+
+/// One guideway per occupied side. Each runs only between its own decks.
+#[derive(Clone, Copy)]
+pub struct InspectionRail {
+    top: Vec3,
+    stops: usize,
+}
+
+pub fn inspection_rails(count: usize) -> impl Iterator<Item = InspectionRail> {
+    (0..count.min(2)).map(move |first| {
+        let rack = vault_socket(count, first).translation;
+        InspectionRail {
+            top: Vec3::new(0.666 * rack.x.signum(), rack.y + 0.16, 1.066),
+            stops: (count - first).div_ceil(2),
+        }
+    })
+}
+
+impl InspectionRail {
+    fn stop(self, index: usize) -> Vec3 {
+        self.top - Vec3::Y * (index as f32 * 2. * DECK_PITCH)
+    }
+
+    fn build(self, yard: &mut Yard) {
+        let end = self.stop(self.stops - 1);
+        let side = self.top.x.signum();
+        let center = (self.top + end) * 0.5;
+        let length = self.top.y - end.y + 0.818;
+        yard.panel(center, Vec3::new(0.115, length, 0.063), GRAPHITE);
+        for sign in [-1., 1.] {
+            yard.panel(
+                center + Vec3::new(0.065 * sign, 0., 0.028),
+                Vec3::new(0.037, length, 0.046),
+                if side == sign { SILVER } else { BRASS },
+            );
+            let cap = center + Vec3::Y * sign * length * 0.5;
+            yard.panel(cap, Vec3::new(0.189, 0.078, 0.139), STEEL);
+            yard.panel(cap + Vec3::Z * 0.076, Vec3::new(0.067, 0.032, 0.019), WARM);
+        }
+        for i in 0..self.stops {
+            let p = self.stop(i);
+            // Bolt directly to the two silver rails on the rack face.
+            for sign in [-1., 1.] {
+                let bracket = Vec3::new(p.x, p.y - 0.16 + sign * 0.358, RACK_Z + 0.499);
+                yard.beam(p + Vec3::Y * (sign * 0.314), bracket, 0.051, 0.059, STEEL);
+            }
         }
     }
 }
@@ -234,6 +286,25 @@ impl Yard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_storage_rack_has_one_stop_on_its_own_side() {
+        for n in 0..=station::MAX_MODULES {
+            let mut covered = vec![];
+            for rail in inspection_rails(n) {
+                for i in 0..rail.stops {
+                    let p = rail.stop(i);
+                    let index = 2 * i + usize::from(p.x < 0.);
+                    let rack = vault_socket(n, index).translation;
+                    assert!(rack.x * p.x > 0. && (rack.y + 0.16 - p.y).abs() < 0.001);
+                    assert!(p.z > RACK_Z + 0.62 && p.x.abs() > 0.5);
+                    covered.push(index);
+                }
+            }
+            covered.sort_unstable();
+            assert_eq!(covered, (0..n).collect::<Vec<_>>());
+        }
+    }
 
     #[test]
     fn panel_tips_clear_the_first_rack_and_stay_in_the_site() {
