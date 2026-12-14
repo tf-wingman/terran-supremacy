@@ -179,8 +179,8 @@ enum Built {
 #[derive(Component)]
 struct Blueprint;
 
-#[derive(Component)]
-pub struct Socket(pub usize);
+#[derive(Component, Clone, Copy)]
+pub struct Socket(pub usize, pub Option<Id>);
 
 impl Fleet {
     fn assemble(
@@ -190,6 +190,7 @@ impl Fleet {
         kind: Kind,
         modules: &[Module],
         paint: MeshMaterial3d<Hull>,
+        owner: Option<Id>,
     ) {
         let count = modules.len();
         let hull = self
@@ -220,7 +221,7 @@ impl Fleet {
                         };
                         self.install(&mut frame, &paint, pose, drive, None);
                     }
-                    self.equip(&mut frame, modules, &paint, kind);
+                    self.equip(&mut frame, modules, &paint, kind, owner);
                 });
             }
             Kind::Frontend | Kind::Database => {
@@ -254,7 +255,7 @@ impl Fleet {
                         }
                     }
                 }
-                self.equip(base, modules, &paint, kind);
+                self.equip(base, modules, &paint, kind, owner);
             }
         }
     }
@@ -265,6 +266,7 @@ impl Fleet {
         modules: &[Module],
         paint: &MeshMaterial3d<Hull>,
         kind: Kind,
+        owner: Option<Id>,
     ) {
         let socket = match kind {
             Kind::Backend => shipyard::ring_socket,
@@ -280,7 +282,7 @@ impl Fleet {
                 on_ring: kind == Kind::Backend,
                 phase: i as f32 * 2.36,
             };
-            self.install(frame, paint, pose, drive, Some(i));
+            self.install(frame, paint, pose, drive, Some(Socket(i, owner)));
         }
     }
 
@@ -290,14 +292,14 @@ impl Fleet {
         paint: &MeshMaterial3d<Hull>,
         pose: Transform,
         drive: Drive,
-        index: Option<usize>,
+        index: Option<Socket>,
     ) {
         let gear = drive.gear;
         frame.with_children(|frame| {
             if gear != Equipment::Radiator {
                 let mut mast = frame.spawn((Mesh3d(self.mast.clone()), paint.clone(), pose));
                 if let Some(i) = index {
-                    mast.insert(Socket(i));
+                    mast.insert(i);
                 }
             }
             let gear_pose = Transform::from_translation(drive.pivot(pose));
@@ -310,7 +312,7 @@ impl Fleet {
             if gear == Equipment::Radiator
                 && let Some(i) = index
             {
-                gear_entity.insert(Socket(i));
+                gear_entity.insert(i);
             }
         });
     }
@@ -463,6 +465,7 @@ fn build(
             node.kind,
             &node.modules,
             paint.clone(),
+            Some(node.id),
         );
     }
     for l in &s.links {
@@ -565,7 +568,14 @@ fn preview(
         let mut base =
             commands.spawn((Blueprint, Transform::from_translation(node.position.into())));
         let paint = MeshMaterial3d(fleet.paint.clone());
-        fleet.assemble(&mut meshes, &mut base, node.kind, &view.modules, paint);
+        fleet.assemble(
+            &mut meshes,
+            &mut base,
+            node.kind,
+            &view.modules,
+            paint,
+            None,
+        );
     }
     if let Some(ghost) = draft.placement {
         let color = if ghost.valid {
@@ -593,7 +603,7 @@ fn preview(
             .and_then(|id| city.0.get(id))
             .map_or(&[][..], |n| n.modules.as_slice());
         let paint = MeshMaterial3d(color.clone());
-        fleet.assemble(&mut meshes, &mut base, ghost.kind, modules, paint);
+        fleet.assemble(&mut meshes, &mut base, ghost.kind, modules, paint, None);
     }
 }
 

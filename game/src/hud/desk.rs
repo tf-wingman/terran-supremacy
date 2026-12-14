@@ -58,6 +58,24 @@ impl Glass {
                 offset -= len;
             }
         }
+        if let Some((owner, index)) = d.bay(city)
+            && let Some(m) = city.get(owner).and_then(|n| n.modules.get(index))
+            && let Some((_, t, _)) = data.sockets.iter().find(|(socket, _, visible)| {
+                socket.0 == index && socket.1 == Some(owner) && visible.get()
+            })
+            && let Ok(v) = camera.world_to_viewport(pose, t.transform_point(Vec3::Y * 0.75))
+        {
+            let p = v / self.k;
+            if p.x > 530. && p.x < self.w - 25. && p.y > 100. && p.y < self.h - 115. {
+                self.module_marker(
+                    p.x,
+                    p.y,
+                    index,
+                    m,
+                    t.translation().distance(pose.translation()),
+                );
+            }
+        }
         for node in city.structures.iter().filter(|n| diagram.contains(n.id)) {
             let Some(tip) = label_point(camera, pose, node) else {
                 continue;
@@ -305,6 +323,9 @@ impl Glass {
             ];
             if !d.modules(s).is_empty() {
                 legend.insert(1, ("L3", "Module"));
+            }
+            if d.bay(s).is_some() {
+                legend.insert(2, ("R2", "Inspect"));
             }
             self.legend(&legend);
         }

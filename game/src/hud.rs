@@ -1135,7 +1135,7 @@ fn draw(
         && let Some((_, pose, _)) = data
             .sockets
             .iter()
-            .find(|(socket, _, visible)| socket.0 == index && visible.get())
+            .find(|(socket, _, visible)| socket.0 == index && socket.1.is_none() && visible.get())
         && let Ok(v) = data
             .camera
             .0

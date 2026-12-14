@@ -1001,7 +1001,18 @@ fn control(
     let mut next = Preview::default();
     deck.update_preview(&mut next, &city.0);
     if deck.page == Page::Desk && deck.desk.panel.reader.is_none() {
-        next.diagram = Some(deck.desk.diagram(&city.0));
+        if pad.lift > 0.12
+            && let Some((owner, i)) = deck.desk.bay(&city.0)
+            && let Some(node) = city.0.get(owner)
+        {
+            next.workshop = Some(crate::scene::Workshop {
+                owner,
+                modules: node.modules.clone(),
+                selected: Some(i),
+            });
+        } else {
+            next.diagram = Some(deck.desk.diagram(&city.0));
+        }
     }
     if deck.page.is_workshop()
         && let Some(node) = controls.view.selected.and_then(|id| city.0.get(id))

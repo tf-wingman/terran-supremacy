@@ -90,6 +90,25 @@ impl Desk {
         self.scope.map_or(Diagram::Project, Diagram::Service)
     }
 
+    pub fn bay(&self, s: &Station) -> Option<(Id, usize)> {
+        if self.panel.reader.is_some() || self.panel.teams.is_some() {
+            return None;
+        }
+        let (id, name) = if let Some(job) = self.panel.focus(self.row) {
+            (job.subject?, job.module.as_deref()?)
+        } else if self.panel.tab == jobs::Tab::Brief
+            && let Some(Field::Installed(i)) = self.fields(s).get(self.row)
+        {
+            return Some((self.scope?, *i));
+        } else if matches!(self.panel.tab, jobs::Tab::Brief | jobs::Tab::Codex) {
+            (self.scope?, self.panel.module.as_deref()?)
+        } else {
+            return None;
+        };
+        let i = s.get(id)?.modules.iter().position(|m| m.name == name)?;
+        Some((id, i))
+    }
+
     pub fn enter(&mut self, scope: Option<Id>, s: &Station) {
         self.cancel();
         self.from_project = false;
@@ -751,8 +770,18 @@ mod tests {
         desk.open_part(Field::Service(1), &s, &mut view);
         assert_eq!(view.selected, Some(1));
         assert!(desk.fields(&s).contains(&Field::Installed(0)));
+        desk.row = desk
+            .fields(&s)
+            .iter()
+            .position(|f| *f == Field::Installed(0))
+            .unwrap();
+        assert_eq!(desk.bay(&s), Some((1, 0)));
         for field in [Field::Installed(0), Field::Route(s.links[0])] {
             desk.open_part(field, &s, &mut view);
+            assert_eq!(
+                desk.bay(&s),
+                matches!(field, Field::Installed(_)).then_some((1, 0))
+            );
             assert_eq!(desk.fields(&s), [Field::Requirement]);
             assert!(desk.parent(&s, &mut view));
             assert_eq!(desk.fields(&s)[desk.row], field);
