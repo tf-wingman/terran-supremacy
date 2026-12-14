@@ -72,6 +72,34 @@ pub struct Panel {
 }
 
 impl Panel {
+    fn run(&self, id: &str) -> Option<&station::work::Run> {
+        self.board.runs.iter().find(|r| r.id == id)
+    }
+
+    fn owner<'a>(&'a self, run: &'a station::work::Run) -> &'a Job {
+        run.trial
+            .as_ref()
+            .and_then(|trial| self.run(&trial.proposal))
+            .map_or(&run.job, |p| &p.job)
+    }
+
+    /// A review compares the whole application privately, while the
+    /// controller and camera should still point at the proposed feature.
+    pub fn focus(&self, row: usize) -> Option<&Job> {
+        if let Some(request) = &self.pending {
+            if matches!(request.job.task, Task::Test | Task::Review)
+                && let Some(parent) = request.report_from.as_deref().and_then(|id| self.run(id))
+            {
+                return Some(&parent.job);
+            }
+            return Some(&request.job);
+        }
+        if self.tab != Tab::Runs {
+            return None;
+        }
+        self.board.runs.get(row).map(|run| self.owner(run))
+    }
+
     pub fn model(&self) -> Option<&Model> {
         self.board.models.iter().find(|m| m.id == self.model)
     }
@@ -116,9 +144,13 @@ impl Panel {
         let mut active = 0;
         let mut waiting = 0;
         for run in &self.board.runs {
+            if !matches!(run.status, Status::Running | Status::Proposed) {
+                continue;
+            }
+            let owner = self.owner(run);
             if let Some(id) = service
-                && run.job.subject != service
-                && !run.job.route.is_some_and(|l| id == l.from || id == l.to)
+                && owner.subject != service
+                && !owner.route.is_some_and(|l| id == l.from || id == l.to)
             {
                 continue;
             }
@@ -362,6 +394,24 @@ mod tests {
         assert_eq!(p.counts_for(Some(1)), (1, 0));
         assert_eq!(p.counts_for(Some(2)), (1, 0));
         assert_eq!(p.counts_for(Some(3)), (0, 0));
+        p.board.runs[0].status = Status::Proposed;
+        let mut review = p.board.runs[0].clone();
+        review.job.task = Task::Review;
+        review.id = "review".into();
+        review.job.route = None;
+        review.job.subject = None;
+        review.status = Status::Running;
+        review.trial = Some(station::work::Trial {
+            proposal: "sample".into(),
+            base: "approved".into(),
+        });
+        p.board.runs.insert(0, review);
+        p.tab = Tab::Runs;
+        assert_eq!(p.focus(0).unwrap().route, Some(link));
+        assert_eq!(p.counts_for(Some(1)), (1, 1));
+        assert_eq!(p.counts_for(Some(2)), (1, 1));
+        p.tab = Tab::Codex;
+        assert!(p.focus(0).is_none());
         p.select(4, 5, Some(2));
         assert!(p.pending.is_none());
         p.select(0, 5, Some(2));

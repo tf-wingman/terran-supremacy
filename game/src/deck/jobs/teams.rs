@@ -129,6 +129,9 @@ impl Teams {
     pub fn blocked(&self, choice: &Choice, board: &Board) -> Option<&'static str> {
         board.runs.iter().find_map(|r| {
             let same = r.job.subject.is_none()
+                || r.job
+                    .route
+                    .is_some_and(|link| choice.subject == link.from || choice.subject == link.to)
                 || (r.job.subject == Some(choice.subject)
                     && (self.template.job.subject.is_none()
                         || r.job.module.as_deref().is_none_or(|m| m == choice.name)));

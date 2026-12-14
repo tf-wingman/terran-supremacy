@@ -350,10 +350,8 @@ impl Glass {
             } else {
                 task.name().into()
             };
-            let scope = if review_proposal
-                || !task.agent()
-                || task == Task::Contract
-                || d.scope.is_none()
+            let scope = if !review_proposal
+                && (!task.agent() || task == Task::Contract || d.scope.is_none())
             {
                 s.name.clone()
             } else {

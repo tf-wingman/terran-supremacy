@@ -103,7 +103,13 @@ impl Glass {
             .scope
             .and_then(|id| s.role(id))
             .map_or("PROJECT", |r| r.name());
-        let section = if let Some(route) = d.panel.route {
+        let section = if d.panel.tab == Tab::Runs {
+            "MISSION    /    ACTIVITY".into()
+        } else if d.panel.tab == Tab::Docker {
+            "PREVIEW    /    PROJECT".into()
+        } else if d.panel.pending.is_some() {
+            "ASSIGNMENT    /    CONFIRM".into()
+        } else if let Some(route) = d.panel.route {
             format!(
                 "CONNECTION    /    {}",
                 route.relation.name().to_uppercase()
@@ -122,8 +128,12 @@ impl Glass {
             29.,
             WHITE,
         );
-        self.ps(x + 381., y + 65., "L1");
-        self.ps(x + 419., y + 65., "R1");
+        if matches!(d.panel.tab, Tab::Brief | Tab::Codex)
+            && (d.panel.pending.is_none() || d.can_retarget(s))
+        {
+            self.ps(x + 381., y + 65., "L1");
+            self.ps(x + 419., y + 65., "R1");
+        }
         self.line([x + 21., y + 98.], [x + 443., y + 98.], 1., pale(72));
         let width = 432. / Tab::ALL.len() as f32;
         for (i, tab) in Tab::ALL.iter().enumerate() {

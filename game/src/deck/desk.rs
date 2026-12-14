@@ -59,6 +59,18 @@ pub struct Desk {
 impl Desk {
     pub fn diagram(&self, s: &Station) -> crate::scene::Diagram {
         use crate::scene::Diagram;
+        if let Some(job) = self.panel.focus(self.row) {
+            if let Some(link) = job.route.filter(|l| s.links.contains(l)) {
+                return Diagram::Route(link);
+            }
+            return job
+                .subject
+                .filter(|&id| s.get(id).is_some())
+                .map_or(Diagram::Project, Diagram::Service);
+        }
+        if self.panel.tab == jobs::Tab::Docker {
+            return Diagram::Project;
+        }
         if let Some(link) = self.panel.route {
             return Diagram::Route(link);
         }
@@ -103,6 +115,19 @@ impl Desk {
             .map_or("Whole project", |n| &n.name)
     }
     pub fn title(&self, s: &Station) -> String {
+        if let Some(job) = self.panel.focus(self.row) {
+            if let Some(link) = job.route.filter(|l| s.links.contains(l)) {
+                return s.route_name(link);
+            }
+            return job
+                .module
+                .clone()
+                .or_else(|| s.get(job.subject?).map(|n| n.name.clone()))
+                .unwrap_or_else(|| s.name.clone());
+        }
+        if self.panel.tab == jobs::Tab::Docker {
+            return s.name.clone();
+        }
         self.panel
             .route
             .map_or_else(|| self.scope_name(s).to_owned(), |link| s.route_name(link))
