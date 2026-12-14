@@ -118,6 +118,45 @@ impl Choice {
 }
 
 impl Deck {
+    // Stage changes on a copy. Leaving this page simply discards the preview.
+    pub(super) fn workshop(&self, n: &Structure) -> crate::scene::Workshop {
+        let mut modules = n.modules.clone();
+        let selected = match self.page {
+            Page::Modules => self.index.checked_sub(1),
+            Page::NewModule => {
+                let name = catalog(n)
+                    .iter()
+                    .filter(|m| !n.has_module(m))
+                    .nth(self.index);
+                name.map(|label| {
+                    modules.push(Module {
+                        name: (*label).into(),
+                        equipment: self.equipment(),
+                    });
+                    modules.len() - 1
+                })
+            }
+            Page::Refit(i) => {
+                if let (Some(m), Some(&gear)) = (modules.get_mut(i), Equipment::ALL.get(self.index))
+                {
+                    m.equipment = gear;
+                }
+                Some(i)
+            }
+            Page::RemoveModule(i) if self.index == 1 && i < modules.len() => {
+                modules.remove(i);
+                None
+            }
+            Page::RemoveModule(i) => Some(i),
+            _ => None,
+        };
+        crate::scene::Workshop {
+            owner: n.id,
+            selected: selected.filter(|i| *i < modules.len()),
+            modules,
+        }
+    }
+
     pub fn equipment(&self) -> Equipment {
         Equipment::ALL[self.fitting]
     }
@@ -176,6 +215,31 @@ impl Deck {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_matches_the_command_but_can_be_discarded() {
+        let city = Station::default();
+        let node = &city.structures[0];
+        let mut d = Deck {
+            page: Page::Modules,
+            ..default()
+        };
+        d.open(Page::NewModule, &city);
+        d.fitting = 2;
+        let preview = d.workshop(node);
+        let mut changed = city.clone();
+        changed
+            .apply(station::Command {
+                revision: 0,
+                edit: d.module_rows(node)[0].2.module_edit(node).unwrap(),
+            })
+            .unwrap();
+        assert_eq!(preview.modules, changed.get(node.id).unwrap().modules);
+        assert_eq!(preview.selected, Some(node.modules.len()));
+        d.back();
+        assert_eq!(d.workshop(node).modules, node.modules);
+        assert_eq!(city.revision, 0);
+    }
+
     #[test]
     fn every_service_can_install_refit_and_safely_remove_a_local_module() {
         let start = Station::default();

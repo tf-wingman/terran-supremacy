@@ -258,15 +258,45 @@ pub fn track(
     city: Res<City>,
     camera: Single<(&mut Transform, &Projection), With<Camera3d>>,
     window: Single<&Window>,
+    preview: Res<crate::scene::Preview>,
+    pad: Res<Pad>,
+    mut workshop_orbit: Local<Option<Vec2>>,
 ) {
     let (mut pose, projection) = camera.into_inner();
+    let fraction = 1. - (-time.delta_secs() * 6.9).exp();
+    if let Some(preview) = &preview.workshop
+        && let Some(node) = city.0.get(preview.owner)
+    {
+        // Keep the flight camera and target untouched while editing this service.
+        let angles = workshop_orbit.get_or_insert_with(|| {
+            Vec2::new(
+                if node.kind == Kind::Frontend {
+                    0.34
+                } else {
+                    0.57
+                },
+                viewing_pitch(node.kind),
+            )
+        });
+        *angles -= pad.right * Vec2::new(1.72, 1.18) * time.delta_secs().min(0.06);
+        angles.y = angles.y.clamp(-1.5, 1.5);
+        let q = Quat::from_rotation_y(angles.x) * Quat::from_rotation_x(-angles.y);
+        let aspect = (window.width() / window.height().max(1.)).max(0.1);
+        let offset = (0.51 / aspect).min(0.37);
+        let distance = framing(node.kind, preview.modules.len(), q, aspect, offset);
+        let right = offset * aspect * (0.77_f32 * 0.5).tan() * distance;
+        let eye = Vec3::from(node.position) + q * Vec3::new(-right, 0., distance);
+        pose.translation = pose.translation.lerp(eye, fraction);
+        pose.rotation = pose.rotation.slerp(q, fraction);
+        return;
+    }
+    *workshop_orbit = None;
     if rig.overview
         && let Projection::Perspective(lens) = projection
     {
         rig.fit(&city.0, window.width() / window.height().max(1.), lens.fov);
     }
     let target = rig.position();
-    let fraction = 1. - (-time.delta_secs() * 6.9).exp();
     pose.translation = pose.translation.lerp(target, fraction);
     pose.rotation = pose.rotation.slerp(rig.rotation(), fraction);
     let mut closest = 0.0f32;

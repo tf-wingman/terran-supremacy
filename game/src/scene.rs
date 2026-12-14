@@ -8,10 +8,18 @@ use station::{Equipment, Id, Kind, Link, Module, Relation, Sky, Station};
 #[derive(Resource, Default)]
 pub struct City(pub Station);
 
-#[derive(Resource, Default)]
+#[derive(Resource, Default, PartialEq)]
 pub struct Preview {
     pub sky: Option<Sky>,
     pub placement: Option<Ghost>,
+    pub workshop: Option<Workshop>,
+}
+
+#[derive(PartialEq)]
+pub struct Workshop {
+    pub owner: Id,
+    pub modules: Vec<Module>,
+    pub selected: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -156,7 +164,10 @@ impl Plugin for ScenePlugin {
                 MaterialPlugin::<Hull>::default(),
             ))
             .add_systems(Startup, setup)
-            .add_systems(Update, (build, preview).chain())
+            .add_systems(
+                Update,
+                (build, preview).chain().after(crate::deck::DeckInput),
+            )
             .add_systems(
                 PostUpdate,
                 animate
@@ -319,15 +330,24 @@ fn preview(
     }
     let moving = draft.placement.and_then(|g| g.moving);
     for (built, mut visible) in &mut built {
-        let affected = moving.is_some_and(|id| match built {
-            Built::Structure(n) => *n == id,
-            Built::Span(l) => l.from == id || l.to == id,
-        });
+        let affected = draft.workshop.is_some()
+            || moving.is_some_and(|id| match built {
+                Built::Structure(n) => *n == id,
+                Built::Span(l) => l.from == id || l.to == id,
+            });
         *visible = if affected {
             Visibility::Hidden
         } else {
             Visibility::Inherited
         };
+    }
+    if let Some(view) = &draft.workshop
+        && let Some(node) = city.0.get(view.owner)
+    {
+        let mut base =
+            commands.spawn((Blueprint, Transform::from_translation(node.position.into())));
+        let paint = MeshMaterial3d(fleet.paint.clone());
+        fleet.assemble(&mut meshes, &mut base, node.kind, &view.modules, paint);
     }
     if let Some(ghost) = draft.placement {
         let color = if ghost.valid {

@@ -652,7 +652,15 @@ impl Glass {
             self.legend(&[
                 ("D-PAD", "Module"),
                 ("L1 R1", "Equipment"),
+                ("RS", "Orbit"),
                 ("X", "Install"),
+                ("O", "Back"),
+            ]);
+        } else if d.page.is_workshop() {
+            self.legend(&[
+                ("D-PAD", "Navigate"),
+                ("RS", "Orbit"),
+                ("X", "Confirm"),
                 ("O", "Back"),
             ]);
         } else {

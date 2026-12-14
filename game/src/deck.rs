@@ -638,9 +638,8 @@ impl Deck {
                         .is_ok(),
                 }
             });
-        if preview.sky != sky || preview.placement != placement {
-            *preview = Preview { sky, placement };
-        }
+        preview.sky = sky;
+        preview.placement = placement;
     }
 }
 
@@ -668,7 +667,6 @@ impl Controls<'_, '_> {
                 }
                 if page == Page::Modules {
                     deck.module_revision = s.revision;
-                    rig.locked = true;
                 }
                 if page == Page::NewModule
                     && let Some(n) = current
@@ -922,17 +920,25 @@ fn control(
     controls.input(&mut deck, &pad, &city.0, time.delta_secs().min(0.06));
     let mut next = Preview::default();
     deck.update_preview(&mut next, &city.0);
-    if preview.sky != next.sky || preview.placement != next.placement {
+    if deck.page.is_workshop()
+        && let Some(node) = controls.view.selected.and_then(|id| city.0.get(id))
+    {
+        next.workshop = Some(deck.workshop(node));
+    }
+    if *preview != next {
         *preview = next
     }
 }
+
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DeckInput;
 
 pub struct DeckPlugin;
 impl Plugin for DeckPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Deck>()
             .insert_non_send_resource(Inbox::default())
-            .add_systems(Update, control);
+            .add_systems(Update, control.in_set(DeckInput));
     }
 }
 
