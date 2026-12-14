@@ -111,14 +111,22 @@ impl Panel {
         }
     }
     pub fn counts(&self) -> (usize, usize) {
-        let count = |status| {
-            self.board
-                .runs
-                .iter()
-                .filter(|r| r.status == status)
-                .count()
-        };
-        (count(Status::Running), count(Status::Proposed))
+        self.counts_for(None)
+    }
+    pub fn counts_for(&self, service: Option<Id>) -> (usize, usize) {
+        let mut active = 0;
+        let mut waiting = 0;
+        for run in &self.board.runs {
+            if service.is_some() && run.job.subject != service {
+                continue;
+            }
+            match run.status {
+                Status::Running => active += 1,
+                Status::Proposed => waiting += 1,
+                _ => {}
+            }
+        }
+        (active, waiting)
     }
     pub fn tasks(&self) -> &'static [Task] {
         use Task::*;

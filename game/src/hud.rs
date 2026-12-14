@@ -365,13 +365,33 @@ impl Glass {
             GREY,
         );
     }
-    fn marker(&self, x: f32, y: f32, title: &str, selected: bool, taken: &mut Vec<Rect>) {
+    fn marker(
+        &self,
+        x: f32,
+        y: f32,
+        title: &str,
+        selected: bool,
+        counts: (usize, usize),
+        taken: &mut Vec<Rect>,
+    ) {
         let c = if selected { AMBER } else { WHITE };
         let r = if selected { 8. } else { 5. };
-        let caption = shorten(title, 21);
-        let label = self
-            .p
-            .layout_no_wrap(caption, FontId::proportional(15. * self.k), c);
+        let mut caption = egui::text::LayoutJob::default();
+        caption.append(
+            &shorten(title, 21),
+            0.,
+            egui::TextFormat::simple(FontId::proportional(15. * self.k), c),
+        );
+        for (n, tag, color) in [(counts.0, "ACTIVE", MINT), (counts.1, "REVIEW", GOLD)] {
+            if n > 0 {
+                caption.append(
+                    &format!("   {n} {tag}"),
+                    0.,
+                    egui::TextFormat::simple(FontId::proportional(13. * self.k), color),
+                );
+            }
+        }
+        let label = self.p.layout_job(caption);
         let w = (label.size().x / self.k + 18.).max(62.);
         let mut slot = None;
         // Try small leader offsets before hiding a label. The selection goes first.
@@ -988,7 +1008,14 @@ fn draw(
                     {
                         continue;
                     }
-                    ui.marker(x, y, &name_tag(n), Some(n.id) == f.selected, &mut taken);
+                    ui.marker(
+                        x,
+                        y,
+                        &name_tag(n),
+                        Some(n.id) == f.selected,
+                        deck.desk.panel.counts_for(Some(n.id)),
+                        &mut taken,
+                    );
                 }
             }
             ui.instruments(city, f);

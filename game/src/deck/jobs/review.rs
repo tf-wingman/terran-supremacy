@@ -266,6 +266,24 @@ mod tests {
         }
     }
     #[test]
+    fn station_badges_include_their_modules_and_exclude_project_work() {
+        let mut panel = Panel::default();
+        let mut module = report(Status::Running).run;
+        module.job.subject = Some(2);
+        module.job.module = Some("Notes".into());
+        let mut service = report(Status::Proposed).run;
+        service.job.subject = Some(2);
+        panel.board.runs = vec![
+            module,
+            service,
+            report(Status::Running).run,
+            report(Status::Applied).run,
+        ];
+        assert_eq!(panel.counts(), (2, 1));
+        assert_eq!(panel.counts_for(Some(2)), (1, 1));
+        assert_eq!(panel.counts_for(Some(3)), (0, 0));
+    }
+    #[test]
     fn cross_requires_viewing_the_patch_and_separate_confirmation() {
         let mut r = Reader::default();
         r.open(report(Status::Proposed));
