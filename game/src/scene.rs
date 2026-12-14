@@ -1,4 +1,4 @@
-use crate::shipyard::{self, Lane};
+use crate::shipyard::{self, Dock, Lane, Route};
 use bevy::{
     asset::embedded_asset, core_pipeline::tonemapping::Tonemapping, prelude::*,
     render::render_resource::AsBindGroup, shader::ShaderRef,
@@ -71,6 +71,7 @@ impl Material for Hull {
 struct Fleet {
     models: std::collections::HashMap<(usize, usize), Handle<Mesh>>,
     shuttle: Handle<Mesh>,
+    joint: Handle<Mesh>,
     fittings: [Handle<Mesh>; 3],
     spans: [Handle<Mesh>; 4],
     rings: std::collections::HashMap<usize, Handle<Mesh>>,
@@ -84,7 +85,7 @@ enum Motion {
     SpaceDome,
     Habitat,
     Fitting(Equipment, Quat, f32),
-    Transit(Lane),
+    Transit(Route),
 }
 #[derive(Component)]
 enum Built {
@@ -255,6 +256,7 @@ fn setup(
     commands.insert_resource(Fleet {
         models: default(),
         shuttle: meshes.add(shipyard::shuttle()),
+        joint: meshes.add(shipyard::joint()),
         fittings: Equipment::ALL.map(|gear| meshes.add(shipyard::fitting(gear))),
         // Reuse a unit corridor for each route type while the sticks are moving.
         spans: Relation::ALL.map(|r| meshes.add(Lane(Vec3::ZERO, Vec3::Y * 8., r).mesh())),
@@ -298,15 +300,25 @@ fn build(
         let (Some(a), Some(b)) = (s.get(l.from), s.get(l.to)) else {
             continue;
         };
-        let lane = Lane(a.position.into(), b.position.into(), l.relation);
+        let route = Route::new(Dock::from(a), Dock::from(b));
+        for (start, end) in route.spans() {
+            commands.spawn((
+                Built::Span(*l),
+                Mesh3d(meshes.add(Lane(start, end, l.relation).mesh())),
+                paint.clone(),
+            ));
+        }
+        for p in route.joints() {
+            commands.spawn((
+                Built::Span(*l),
+                Mesh3d(fleet.joint.clone()),
+                paint.clone(),
+                Transform::from_translation(p),
+            ));
+        }
         commands.spawn((
             Built::Span(*l),
-            Mesh3d(meshes.add(lane.mesh())),
-            paint.clone(),
-        ));
-        commands.spawn((
-            Built::Span(*l),
-            Motion::Transit(lane),
+            Motion::Transit(route),
             Mesh3d(fleet.shuttle.clone()),
             paint.clone(),
         ));
@@ -362,27 +374,27 @@ fn preview(
         let mut show_route = |link: Link, id: Id| {
             let endpoint = |end| {
                 if end == id {
-                    Some(ghost.position)
+                    let count = city.0.get(end).map_or(0, |n| n.modules.len());
+                    Some(Dock::new(ghost.position, ghost.kind, count))
                 } else {
-                    city.0.get(end).map(|node| Vec3::from(node.position))
+                    city.0.get(end).map(Dock::from)
                 }
             };
             let (Some(from), Some(to)) = (endpoint(link.from), endpoint(link.to)) else {
                 return;
             };
-            let delta = to - from;
-            if delta.length_squared() < 0.01 {
-                return;
+            for (a, b) in Route::new(from, to).spans() {
+                let delta = b - a;
+                commands.spawn((
+                    Blueprint,
+                    bevy::light::NotShadowCaster,
+                    Mesh3d(fleet.spans[link.relation as usize].clone()),
+                    MeshMaterial3d(color.clone()),
+                    Transform::from_translation(a)
+                        .with_rotation(Quat::from_rotation_arc(Vec3::Y, delta.normalize()))
+                        .with_scale(Vec3::new(0.83, delta.length() / 8., 0.83)),
+                ));
             }
-            commands.spawn((
-                Blueprint,
-                bevy::light::NotShadowCaster,
-                Mesh3d(fleet.spans[link.relation as usize].clone()),
-                MeshMaterial3d(color.clone()),
-                Transform::from_translation(from)
-                    .with_rotation(Quat::from_rotation_arc(Vec3::Y, delta.normalize()))
-                    .with_scale(Vec3::new(0.83, delta.length() / 8., 0.83)),
-            ));
         };
         if let Some(id) = ghost.moving {
             for link in city.0.touching(id) {
@@ -433,11 +445,7 @@ fn animate(
                         Equipment::Radiator => continue,
                     };
             }
-            Motion::Transit(lane) => {
-                let u = (t * 1.9 / lane.0.distance(lane.1) + lane.0.x * 0.125).rem_euclid(1.);
-                pose.translation = lane.at(u);
-                pose.look_to(lane.at(u + 0.001) - lane.at(u), Vec3::Y);
-            }
+            Motion::Transit(route) => *pose = route.fly(t),
         }
     }
 }

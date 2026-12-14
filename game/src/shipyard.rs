@@ -1,12 +1,14 @@
 //! Procedural hard-surface models. Each rigid assembly is a single indexed mesh,
 //! shared by every instance of its class, including construction previews.
 mod fittings;
+mod routes;
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
 pub use fittings::fitting;
+pub use routes::{Dock, Route, joint};
 use station::{Kind, Relation};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -819,17 +821,6 @@ pub fn shuttle() -> Mesh {
 pub struct Lane(pub Vec3, pub Vec3, pub Relation);
 
 impl Lane {
-    pub fn at(self, t: f32) -> Vec3 {
-        let delta = self.1 - self.0;
-        let axis = delta.normalize();
-        let up = if axis.y.abs() < 0.95 {
-            Vec3::Y
-        } else {
-            Vec3::Z
-        };
-        self.0.lerp(self.1, t) + up.reject_from_normalized(axis).normalize() * (4.6 * t * (1. - t))
-    }
-
     pub fn mesh(self) -> Mesh {
         let mut y = Yard::default();
         let delta = self.1 - self.0;
@@ -961,9 +952,12 @@ mod tests {
     fn transit_lanes_reach_both_endpoints_even_when_vertical() {
         for end in [Vec3::X * 6., Vec3::Y * 10., Vec3::NEG_Z * 12.] {
             let lane = Lane(Vec3::ZERO, end, Relation::Uses);
-            assert_eq!(lane.at(0.), Vec3::ZERO);
-            assert_eq!(lane.at(1.), end);
-            assert!(lane.at(0.5).is_finite());
+            let route = Route::new(
+                Dock::new(Vec3::ZERO, Kind::Frontend, 0),
+                Dock::new(end, Kind::Database, 0),
+            );
+            assert_eq!(route.spans().next(), Some((Vec3::ZERO, end)));
+            assert!(route.fly(1.).translation.is_finite());
             assert!(lane.mesh().count_vertices() > 0);
         }
     }
