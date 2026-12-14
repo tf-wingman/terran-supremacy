@@ -30,3 +30,5 @@ The starting workspace contained zero files. At revision 20 the graph had five s
 - One service can contain most of the visible product. Splitting at the service boundary alone leaves one person responsible for seven editors, shared navigation, account flows and integration. Test smaller ownership areas within the Web station next.
 
 **Decision.** Discard this baseline through the IDE and retain its architecture and accepted notes. The missing workflows, local-file behavior and model architecture justify a new implementation. The next pass needs a reviewed contract, service-specific speech, distinct module responsibilities and browser checks covering the full product.
+
+**Reset check.** After the controller confirmation, the managed directory was empty. No containers, volumes, networks or locally built images for the first deployment remained. The graph and requirements survived. Old run records still described the experiment, with the patches cleared. The next trial therefore starts from the same user intent with no inherited source files.
