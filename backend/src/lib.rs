@@ -2,6 +2,7 @@
 mod reports;
 mod runtime;
 mod voice;
+pub mod worktree;
 use axum::{
     Json, Router,
     body::Body,
