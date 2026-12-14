@@ -99,7 +99,8 @@ fn sectors(count: usize) -> impl Iterator<Item = (usize, Option<usize>)> {
 
 pub fn power_ports(count: usize) -> impl Iterator<Item = Transform> {
     sectors(count)
-        .filter_map(move |(slot, fixed)| matches!(fixed, Some(2 | 6)).then(|| socket(count, slot)))
+        .filter(|(_, fixed)| matches!(fixed, Some(2 | 6)))
+        .map(move |(slot, _)| socket(count, slot))
 }
 
 pub fn habitat(count: usize) -> Mesh {
@@ -170,7 +171,7 @@ pub fn habitat(count: usize) -> Mesh {
                 y.drum(Vec3::Y * 0.264, 0.381, 0.063, BRASS);
                 y.mount(Vec3::Y * 0.417, Quat::IDENTITY, |y| y.hatch(0.223));
                 // Outboard capture target for the manipulator.
-                y.mount(Vec3::Z * 0.318, Quat::from_rotation_x(FRAC_PI_2), |y| {
+                y.mount(Vec3::Z * 0.32, Quat::from_rotation_x(FRAC_PI_2), |y| {
                     y.drum(Vec3::ZERO, 0.219, 0.161, GRAPHITE);
                     y.drum(Vec3::Y * 0.091, 0.173, 0.073, FOIL);
                     y.drum(Vec3::Y * 0.141, 0.107, 0.045, STEEL);

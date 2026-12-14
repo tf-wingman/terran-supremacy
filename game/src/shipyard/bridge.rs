@@ -77,7 +77,7 @@ pub fn joint() -> Mesh {
             (0.151, 0.349, BRASS),
             (0.179, 0.31, SILVER),
             (0.256, 0.246, FOIL),
-            (0.318, 0.154, GRAPHITE),
+            (0.316, 0.154, GRAPHITE),
             (0.343, 0.071, STEEL),
             (0.343, -0.073, GRAPHITE),
             (0.316, -0.154, FOIL),
