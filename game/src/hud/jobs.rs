@@ -361,6 +361,12 @@ impl Glass {
             if let Some(note) = p.pending.as_ref().and_then(|r| r.instruction.as_ref()) {
                 body = format!("This run only   /   {note}");
             }
+            if let Some(point) = p.pending.as_ref().and_then(|r| r.audit_point.as_ref()) {
+                body = format!(
+                    "Read-only    /    {}    /    Line {}\n{body}",
+                    point.path, point.line
+                );
+            }
             if let Some(id) = p.pending.as_ref().and_then(|r| r.report_from.as_ref()) {
                 let description = runs.iter().find(|r| r.id == *id).map_or_else(
                     || shorten(id, 13),

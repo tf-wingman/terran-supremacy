@@ -88,6 +88,7 @@ impl Glass {
         let y = 114.;
         self.pane(x, y, w, h);
         let fresh = f.source == current;
+        let focus = f.current_line().filter(|_| fresh && f.message.is_none());
         self.text(
             x + 25.,
             y + 31.,
@@ -104,12 +105,24 @@ impl Glass {
             x + 25.,
             y + 67.,
             A::LEFT_CENTER,
-            &shorten(&f.path, 87),
+            &shorten(&f.path, if focus.is_some() { 70 } else { 87 }),
             20.,
             WHITE,
         );
+        if let Some(line) = focus {
+            self.text(
+                x + w - 26.,
+                y + 67.,
+                A::RIGHT_CENTER,
+                &format!("LINE    /    {line}"),
+                16.,
+                AMBER,
+            );
+        }
         let visible = ((h - 113.) / 20.).floor() as usize;
-        let offset = (f.offset as usize).min(f.lines.len().saturating_sub(visible));
+        let offset = (f.offset as usize)
+            .saturating_sub(visible / 3)
+            .min(f.lines.len().saturating_sub(visible));
         let progress = format!(
             "{}   /   {}     {}",
             (offset + visible).min(f.lines.len()),
@@ -131,6 +144,16 @@ impl Glass {
             let font = FontId::monospace(15.5 * self.k);
             for (n, (number, line)) in f.lines.iter().skip(offset).take(visible).enumerate() {
                 let at = y + 104. + n as f32 * 20.;
+                if focus.is_some() && offset + n == f.offset as usize {
+                    self.box_at(
+                        x + 18.,
+                        at - 1.,
+                        w - 36.,
+                        20.,
+                        C::from_rgba_unmultiplied(255, 212, 101, 24),
+                    );
+                    self.box_at(x + 18., at - 1., 3., 20., AMBER);
+                }
                 if let Some(number) = number {
                     self.p.text(
                         self.at(x + 80., at),
@@ -155,13 +178,18 @@ impl Glass {
                 );
             }
         }
-        self.legend(&[
+        let mut buttons = vec![
             ("L1 R1", "File"),
-            ("D-PAD", "Page"),
+            ("UP DOWN", "Page"),
+            ("LEFT RIGHT", "Row"),
             ("LS", "Scroll"),
             ("RS", "Fast"),
             ("X", "Reload"),
             ("O", "Back"),
-        ]);
+        ];
+        if focus.is_some() {
+            buttons.insert(5, ("T", "Audit here"));
+        }
+        self.legend(&buttons);
     }
 }

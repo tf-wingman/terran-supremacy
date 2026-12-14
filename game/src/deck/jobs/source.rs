@@ -1,5 +1,6 @@
 //! Inspect applied sources. Use the same roles as worker write scopes.
 use super::*;
+use station::work::AuditPoint;
 
 pub struct File {
     pub path: String,
@@ -10,6 +11,15 @@ pub struct File {
 }
 
 impl File {
+    pub fn current_line(&self) -> Option<usize> {
+        // A long source line may span many rows, only the first is numbered.
+        self.lines
+            .get(..=self.offset as usize)?
+            .iter()
+            .rev()
+            .find_map(|r| r.0)
+    }
+
     fn load(&mut self, result: Result<String, String>) {
         self.message = match result {
             Err(e) => Some(e),
@@ -93,7 +103,30 @@ impl Jobs {
                 self.file = None;
                 view.load(result);
             }
-            if p.cycle != 0 || p.cross {
+            if p.triangle
+                && view.source == d.panel.board.source
+                && view.message.is_none()
+                && let Some(line) = view.current_line()
+            {
+                let point = AuditPoint {
+                    path: view.path.clone(),
+                    source: view.source.clone(),
+                    line,
+                };
+                d.panel.file = None;
+                d.panel.error = None;
+                d.panel.tab = Tab::Codex;
+                d.row = d
+                    .panel
+                    .tasks()
+                    .iter()
+                    .position(|t| *t == Task::Review)
+                    .unwrap();
+                d.panel.select(d.row, s.revision, d.scope);
+                if let Some(pending) = &mut d.panel.pending {
+                    pending.audit_point = Some(point);
+                }
+            } else if p.cycle != 0 || p.cross {
                 let Some(i) = indices
                     .iter()
                     .position(|&i| d.panel.board.files[i] == view.path)
@@ -104,9 +137,10 @@ impl Jobs {
                 d.row = (i as i32 + p.cycle).rem_euclid(indices.len() as i32) as usize;
                 self.show_file(&mut d.panel, indices[d.row]);
             } else {
-                view.offset =
-                    (view.offset + p.y as f32 * 12. - p.left.y * 38. * dt - p.right.y * 320. * dt)
-                        .clamp(0., view.lines.len().saturating_sub(1) as f32);
+                view.offset = (view.offset + p.x as f32 + p.y as f32 * 12.
+                    - p.left.y * 38. * dt
+                    - p.right.y * 320. * dt)
+                    .clamp(0., view.lines.len().saturating_sub(1) as f32);
             }
         } else {
             d.move_row(p, indices.len());
@@ -162,6 +196,64 @@ mod tests {
         assert_eq!(d.file_indices(&s), [2]);
         d.panel.module = Some("Unknown".into());
         assert!(d.file_indices(&s).is_empty());
+    }
+    #[test]
+    fn file_audit_uses_original_line_numbers_and_preserves_the_owner() {
+        let mut d = desk::Desk::default();
+        let mut s = Station::workspace();
+        s.apply(station::Command {
+            revision: 0,
+            edit: Edit::Dock(Role::Web),
+        })
+        .unwrap();
+        d.enter(Some(1), &s);
+        d.panel.tab = Tab::Files;
+        d.panel.update(Board {
+            source: "other".into(),
+            files: vec!["frontend/title.ts".into()],
+            models: vec![Model {
+                id: "test".into(),
+                efforts: vec!["medium".into()],
+            }],
+            ..Default::default()
+        });
+        d.panel.file = Some(File {
+            path: d.panel.board.files[0].clone(),
+            source: "approved".into(),
+            lines: numbered(&format!("short\n{}\nend", "z".repeat(110))),
+            offset: 1.,
+            message: None,
+        });
+        let mut jobs = Jobs::default();
+        let ask = Pad {
+            connected: true,
+            triangle: true,
+            ..Default::default()
+        };
+        jobs.browse(&mut d, &s, &ask, 0.);
+        assert!(d.panel.file.is_some() && d.panel.pending.is_none());
+        d.panel.board.source = "approved".into();
+        jobs.browse(
+            &mut d,
+            &s,
+            &Pad {
+                connected: true,
+                x: 1,
+                ..Default::default()
+            },
+            0.,
+        );
+        assert_eq!(d.panel.file.as_ref().unwrap().offset, 2.);
+        jobs.browse(&mut d, &s, &ask, 0.);
+        assert!(d.panel.file.is_none() && jobs.launched.is_none());
+        let r = d.panel.pending.unwrap();
+        assert_eq!(r.job.subject, Some(1));
+        assert_eq!(r.job.task, Task::Review);
+        assert!(r.validate().is_ok());
+        let point = r.audit_point.unwrap();
+        assert_eq!(point.line, 2);
+        assert_eq!(point.path, "frontend/title.ts");
+        assert_eq!(point.source, "approved");
     }
     #[test]
     fn wrap_without_renumbering_or_splitting_unicode() {

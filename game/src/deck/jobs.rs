@@ -305,6 +305,14 @@ impl Jobs {
             if job.revision != s.revision {
                 panel.pending = None;
                 panel.error = Some("Station changed. Review again.".into());
+            } else if request
+                .audit_point
+                .as_ref()
+                .is_some_and(|point| point.source != panel.board.source)
+            {
+                panel.pending = None;
+                panel.error =
+                    Some("Approved files changed. Select the line again in Files.".into());
             } else if if matches!(job.task, Task::Discard | Task::Upgrade) {
                 p.square
             } else {
