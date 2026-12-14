@@ -1,4 +1,5 @@
 //! Workbench storage and execution are opt-in for dedicated project roots.
+mod checks;
 pub mod desk;
 mod dispatch;
 mod docker;

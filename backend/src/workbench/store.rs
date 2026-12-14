@@ -11,10 +11,10 @@ pub struct Store {
     _lease: PoolConnection<Postgres>,
 }
 
-const SUMMARY: &str = "SELECT jsonb_build_object('id', id, 'scope',scope, 'job',request,
+const SUMMARY: &str = "jsonb_build_object('id', id, 'scope',scope, 'job',request,
     'elapsed', greatest(0, floor(extract(epoch from coalesce(finished_at,now()) - created_at)))::bigint,
-    'status',status, 'files',paths, 'activity',activity, 'source',request->>'source')
-    FROM engineering.run WHERE workspace_id=$1::text::uuid";
+    'status',status, 'files',paths, 'activity',activity, 'source',request->>'source')";
+const RECORDS: &str = "FROM engineering.run WHERE workspace_id=$1::text::uuid";
 
 // Old records may have arbitrary output, paths or shell commands in their
 // activity field. Only pass facts from a closed vocabulary to the game.
@@ -160,7 +160,7 @@ impl Store {
 
     pub async fn history(&self) -> Result<Vec<Run>> {
         let rows = sqlx::query_scalar::<_, Json<StoredRun>>(&format!(
-            "{SUMMARY} ORDER BY id DESC LIMIT 80"
+            "SELECT {SUMMARY} {RECORDS} ORDER BY id DESC LIMIT 80"
         ))
         .bind(&self.id)
         .fetch_all(&self.db)
@@ -169,14 +169,16 @@ impl Store {
     }
 
     pub async fn report(&self, key: &str) -> Result<Report> {
-        let run = sqlx::query_scalar::<_, Json<StoredRun>>(&format!("{SUMMARY} AND id::text=$2"))
-            .bind(&self.id)
-            .bind(key)
-            .fetch_one(&self.db)
-            .await?
-            .0
-            .public();
-        Ok(Report { run })
+        let (Json(row), header) = sqlx::query_as::<_, (Json<StoredRun>, String)>(&format!(
+            "SELECT {SUMMARY}, left(message, 640) {RECORDS} AND id::text=$2"
+        ))
+        .bind(&self.id)
+        .bind(key)
+        .fetch_one(&self.db)
+        .await?;
+        let run = row.public();
+        let checks = super::checks::checks(run.job.task, run.status, &header);
+        Ok(Report { run, checks })
     }
 
     /// Research is attached explicitly. Never turn a speculative finding into

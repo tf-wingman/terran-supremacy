@@ -230,6 +230,7 @@ mod tests {
     use super::*;
     fn report(status: Status) -> Details {
         Details {
+            checks: vec![],
             run: station::work::Run {
                 elapsed: 65,
                 source: None,

@@ -57,6 +57,29 @@ pub(super) fn render(r: &Details, impact: bool) -> (Vec<String>, Vec<usize>) {
     let proposal = run.status == Status::Proposed;
     if !impact {
         section("Outcome", outcome(run));
+        if !r.checks.is_empty() {
+            let evidence = r
+                .checks
+                .iter()
+                .map(|check| {
+                    let state = if check.passed { "Passed" } else { "Failed" };
+                    let count = check
+                        .count
+                        .map_or_else(String::new, |n| format!("    /    {n}"));
+                    format!("{state}    /    {}{count}", check.phase.label())
+                })
+                .collect::<Vec<_>>();
+            section("Verified stages", &evidence.join("\n"));
+            if let Some(role) = r.checks.iter().find(|c| !c.passed).and_then(|c| c.owner()) {
+                section(
+                    "Suggested team",
+                    &format!(
+                        "{}    /    Use L1 or R1 on the next screen to choose the team.",
+                        role.name()
+                    ),
+                );
+            }
+        }
         let step = match run.status {
             Status::Proposed => "Move right to review impact before accepting or declining.",
             Status::Failed if run.job.task.agent() => {

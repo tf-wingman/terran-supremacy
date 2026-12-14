@@ -363,10 +363,13 @@ impl Compose<'_> {
             let postgres = spec["services"].get("postgres").is_some();
             if task == Task::TestSchema {
                 ensure!(postgres, "Dock Postgres before checking the schema");
-                return self.check_schema().await;
+                return self.check_schema().await.context("Database checks failed");
             }
             let mut report = if postgres && task == Task::Test {
-                let schema = self.check_schema().await?;
+                let schema = self
+                    .check_schema()
+                    .await
+                    .context("Database checks failed")?;
                 passed.push("SQL".into());
                 schema
             } else {

@@ -305,6 +305,27 @@ pub struct Board {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
     pub run: Run,
+    #[serde(default)]
+    pub checks: Vec<Check>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Check {
+    pub phase: Phase,
+    pub passed: bool,
+    pub count: Option<u32>,
+}
+
+impl Check {
+    pub fn owner(&self) -> Option<Role> {
+        match self.phase {
+            Phase::CheckData => Some(Role::Postgres),
+            Phase::CheckApi => Some(Role::Api),
+            Phase::CheckWorker => Some(Role::Worker),
+            Phase::Browser => Some(Role::Web),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
