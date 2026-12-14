@@ -57,6 +57,7 @@ impl Tab {
 
 #[derive(Default)]
 pub struct Panel {
+    pub module: Option<String>,
     pub reader: Option<review::Reader>,
     pub tab: Tab,
     pub board: Board,
@@ -131,7 +132,11 @@ impl Panel {
             }
             self.pending = Some(Job {
                 revision,
-                module: None,
+                module: if task.agent() && task != Task::Contract {
+                    self.module.clone()
+                } else {
+                    None
+                },
                 task,
                 subject: if task.agent() && task != Task::Contract {
                     scope
@@ -291,16 +296,19 @@ mod tests {
             ..default()
         };
         panel.update(board.clone());
+        panel.module = Some("Calendar".into());
         panel.select(1, 5, Some(2));
         let job = panel.pending.take().unwrap();
         assert_eq!(job.task, Task::Implement);
         assert_eq!(job.subject, Some(2));
+        assert_eq!(job.module.as_deref(), Some("Calendar"));
         assert_eq!(job.effort, "medium");
         panel.select(4, 5, Some(2));
         panel.update(board);
         panel.select(0, 5, Some(2));
         let job = panel.pending.take().unwrap();
         assert_eq!(job.subject, None);
+        assert!(job.module.is_none());
         assert_eq!(job.model, "two");
         assert_eq!(job.effort, "high");
         panel.tab = Tab::Docker;

@@ -51,6 +51,7 @@ impl Desk {
     pub fn enter(&mut self, scope: Option<Id>, s: &Station) {
         self.cancel();
         self.panel.tab = jobs::Tab::Brief;
+        self.panel.module = None;
         self.panel.error = None;
         self.panel.pending = None;
         self.panel.reader = None;
@@ -67,11 +68,17 @@ impl Desk {
         self.remove = None;
     }
     pub fn scope_name<'a>(&self, s: &'a Station) -> &'a str {
+        if let Some(m) = self.selected_module(s) {
+            return &m.name;
+        }
         self.scope
             .and_then(|id| s.get(id))
             .map_or("Whole project", |n| &n.name)
     }
     pub fn notes<'a>(&self, s: &'a Station) -> &'a [String] {
+        if let Some(m) = self.selected_module(s) {
+            return &m.requirements;
+        }
         match self.scope {
             Some(id) => s.get(id).map(|n| n.notes.as_slice()),
             None => s.project.as_ref().map(|p| p.requirements.as_slice()),
@@ -79,9 +86,12 @@ impl Desk {
         .unwrap_or_default()
     }
     pub fn fields(&self, s: &Station) -> Vec<Field> {
-        let mut fields = vec![Field::Requirement, Field::Name];
-        if self.scope.is_some() {
-            fields.push(Field::Module);
+        let mut fields = vec![Field::Requirement];
+        if self.panel.module.is_none() {
+            fields.push(Field::Name);
+            if self.scope.is_some() {
+                fields.push(Field::Module);
+            }
         }
         fields.extend((0..self.notes(s).len()).rev().map(Field::Note));
         fields
@@ -100,7 +110,10 @@ impl Desk {
                 Some(id) => Edit::Rename(id, text),
                 None => Edit::ProjectName(text),
             },
-            Field::Requirement => Edit::Requirement(self.scope, text),
+            Field::Requirement => match self.panel.module.as_ref() {
+                Some(name) => Edit::ModuleNote(self.scope?, name.clone(), text),
+                None => Edit::Requirement(self.scope, text),
+            },
             Field::Module => Edit::AddModule(
                 self.scope?,
                 Module {
@@ -146,7 +159,35 @@ impl Desk {
         self.phase = mic.phase;
         self.seconds = mic.elapsed;
     }
+    fn selected_module<'a>(&self, s: &'a Station) -> Option<&'a Module> {
+        let label = self.panel.module.as_ref()?;
+        s.get(self.scope?)?
+            .modules
+            .iter()
+            .find(|m| m.name == *label)
+    }
+    pub fn modules<'a>(&self, s: &'a Station) -> Vec<&'a str> {
+        let Some(n) = self.scope.and_then(|id| s.get(id)) else {
+            return vec![];
+        };
+        n.modules
+            .iter()
+            .filter(|m| s.module_directory(n.id, &m.name).is_some())
+            .map(|m| m.name.as_str())
+            .collect()
+    }
+    fn next_module(&mut self, s: &Station) {
+        let modules = self.modules(s);
+        let next = modules
+            .iter()
+            .position(|m| Some(*m) == self.panel.module.as_deref())
+            .map_or(0, |i| i + 1);
+        self.panel.module = modules.get(next).map(|m| m.to_string());
+        self.panel.error = None;
+        self.row = 0;
+    }
     fn cycle(&mut self, s: &Station, f: &mut Flight, step: i32) {
+        self.panel.module = None;
         let ids: Vec<_> = std::iter::once(None)
             .chain(s.structures.iter().map(|n| Some(n.id)))
             .collect();
@@ -186,6 +227,16 @@ impl Controls<'_, '_> {
         if desk.revision != s.revision {
             desk.revision = s.revision;
             desk.row = 0;
+            if let Some(name) = desk.panel.module.as_deref()
+                && !desk.modules(s).contains(&name)
+            {
+                desk.panel.module = None;
+                desk.panel.pending = None;
+                desk.cancel();
+                mic.cancel();
+                sync.show("Module changed. Check the selected scope.");
+                return;
+            }
             if desk.remove.is_some() || desk.voice.is_some() {
                 desk.cancel();
                 mic.cancel();
@@ -217,7 +268,11 @@ impl Controls<'_, '_> {
             return;
         }
         if let Some(index) = desk.remove {
-            if p.square && sync.submit(s, Edit::Forget(desk.scope, index)) {
+            let edit = match (&desk.panel.module, desk.scope) {
+                (Some(name), Some(id)) => Edit::ForgetModuleNote(id, name.clone(), index),
+                _ => Edit::Forget(desk.scope, index),
+            };
+            if p.square && sync.submit(s, edit) {
                 desk.cancel();
             }
             return;
@@ -230,6 +285,14 @@ impl Controls<'_, '_> {
             desk.panel.tab = jobs::Tab::Runs;
             desk.row = 0;
             desk.panel.error = None;
+            return;
+        }
+        if p.center && matches!(desk.panel.tab, jobs::Tab::Brief | jobs::Tab::Codex) {
+            if desk.modules(s).is_empty() {
+                sync.show("Choose a code service with named modules");
+            } else {
+                desk.next_module(s);
+            }
             return;
         }
         if p.x != 0 {
@@ -270,6 +333,39 @@ impl Controls<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cycling_modules_targets_both_voice_and_code_without_leaking_to_the_next_service() {
+        let mut s = Station::workspace();
+        for edit in [
+            Edit::Dock(Role::Web),
+            Edit::Dock(Role::Api),
+            Edit::AddModule(
+                1,
+                Module {
+                    name: "Schedule".into(),
+                    requirements: vec![],
+                    equipment: Equipment::Dish,
+                },
+            ),
+        ] {
+            s.apply(station::Command {
+                revision: s.revision,
+                edit,
+            })
+            .unwrap();
+        }
+        let mut d = Desk::default();
+        d.enter(Some(1), &s);
+        d.next_module(&s);
+        assert_eq!(d.scope_name(&s), "Schedule");
+        assert_eq!(d.fields(&s), [Field::Requirement]);
+        d.voice = Some(Field::Requirement);
+        d.draft = Some("Show today".into());
+        assert!(matches!(d.edit(&s),Some(Edit::ModuleNote(1,m,_)) if m=="Schedule"));
+        d.cycle(&s, &mut Flight::default(), 1);
+        assert_eq!(d.scope, Some(2));
+        assert!(d.panel.module.is_none());
+    }
     #[test]
     fn only_a_reviewed_draft_becomes_a_scoped_edit() {
         let mut s = Station::workspace();

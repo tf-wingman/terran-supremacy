@@ -20,14 +20,12 @@ impl Glass {
             .scope
             .and_then(|id| s.role(id))
             .map_or("PROJECT", |r| r.directory());
-        self.text(
-            x + 23.,
-            y + 26.,
-            A::LEFT_CENTER,
-            &format!("WORKBENCH    /    {}", role.to_uppercase()),
-            13.,
-            AMBER,
-        );
+        let section = if d.panel.module.is_some() {
+            format!("{}    /    MODULE", role.to_uppercase())
+        } else {
+            format!("WORKBENCH    /    {}", role.to_uppercase())
+        };
+        self.text(x + 23., y + 26., A::LEFT_CENTER, &section, 13., AMBER);
         self.text(
             x + 22.,
             y + 65.,
@@ -144,7 +142,7 @@ impl Glass {
         if d.remove.is_some() {
             self.legend(&[("S", "Remove requirement"), ("O", "Keep")]);
         } else {
-            self.legend(&[
+            let mut legend = vec![
                 ("L1 R1", "Scope"),
                 ("D-PAD", "Select"),
                 (
@@ -157,7 +155,11 @@ impl Glass {
                 ),
                 ("S", "Quick note"),
                 ("O", "Back"),
-            ]);
+            ];
+            if !d.modules(s).is_empty() {
+                legend.insert(1, ("L3", "Module"));
+            }
+            self.legend(&legend);
         }
     }
 

@@ -108,6 +108,8 @@ impl Glass {
                         "PURGE"
                     } else if !task.agent() || task == &Task::Contract || d.scope.is_none() {
                         "PROJECT"
+                    } else if p.module.is_some() {
+                        "MODULE"
                     } else {
                         "SERVICE"
                     },
@@ -208,10 +210,19 @@ impl Glass {
             } else {
                 p.board.address.clone()
             };
+            let mut body = hint(task).to_string();
+            if task.agent()
+                && task != Task::Contract
+                && let Some(id) = d.scope
+                && let Some(label) = &p.module
+                && let Some(dir) = s.module_directory(id, label)
+            {
+                body = format!("{dir}/\n{body}");
+            }
             (
                 label,
                 format!("{}    /    {}", shorten(scope, 24), dest),
-                hint(task).to_owned(),
+                body,
             )
         } else {
             ("Codex settings".to_owned(),format!("{} AVAILABLE MODELS",p.board.models.len()),"Press Cross to cycle through supported options. The choice applies to the next job.".to_owned())
@@ -248,12 +259,16 @@ impl Glass {
         } else if p.tab == Tab::Runs {
             self.legend(&[("D-PAD", "Tabs and rows"), ("X", "Inspect"), ("O", "Back")]);
         } else {
-            self.legend(&[
+            let mut legend = vec![
                 ("L1 R1", "Scope"),
                 ("D-PAD", "Tabs and rows"),
                 ("X", "Choose"),
                 ("O", "Back"),
-            ]);
+            ];
+            if p.tab == Tab::Codex && !d.modules(s).is_empty() {
+                legend.insert(1, ("L3", "Module"));
+            }
+            self.legend(&legend);
         }
     }
 }
