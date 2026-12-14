@@ -1,6 +1,7 @@
 //! Procedural hard-surface models. Each rigid assembly is a single indexed mesh,
 //! shared by every instance of its class, including construction previews.
 mod backend;
+mod bridge;
 mod data;
 mod fittings;
 mod frontend;
@@ -11,10 +12,11 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
+pub use bridge::{Lane, joint};
 pub use data::vault_socket;
 pub use fittings::fitting;
 pub use frontend::wing_socket;
-pub use routes::{Dock, Route, joint};
+pub use routes::{Dock, Route};
 use station::{Kind, Relation};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -176,43 +178,6 @@ impl Yard {
     fn panel(&mut self, p: Vec3, size: Vec3, c: Paint) {
         self.block(p, size, 0., c)
     }
-    fn rib(&mut self, p: Vec3, r: f32, h: f32, c: Paint) {
-        self.lathe(
-            p,
-            &[
-                (0.01, h * 0.5, c),
-                (r * 0.87, h * 0.5, c),
-                (r, h * 0.23, c),
-                (r, -h * 0.23, c),
-                (r * 0.87, -h * 0.5, c),
-                (0.01, -h * 0.5, c),
-            ],
-            16,
-        );
-    }
-    fn lock(&mut self, p: Vec3, r: f32) {
-        for (h, radius, depth, c) in [
-            (0., 1., 0.36, STEEL),
-            (0.22, 0.94, 0.11, CERAMIC),
-            (0.31, 0.83, 0.13, GRAPHITE),
-            (0.38, 0.82, 0.035, BRASS),
-            (0.42, 0.77, 0.07, SILVER),
-            (0.46, 0.60, 0.037, GRAPHITE),
-            (0.49, 0.46, 0.04, GLASS),
-            (0.52, 0.23, 0.04, STEEL),
-        ] {
-            self.drum(p + Vec3::Y * (h * r), radius * r, depth * r, c);
-        }
-        for i in 0..8 {
-            let a = i as f32 * PI / 4.;
-            self.block(
-                p + polar(0.75 * r, 0.47 * r, a),
-                Vec3::new(0.18, 0.08, 0.21) * r,
-                a,
-                if i % 2 == 0 { WARM } else { STEEL },
-            );
-        }
-    }
     /// Shared adapter for a module roof, with landing guides and a turntable.
     fn plinth(&mut self) {
         self.panel(Vec3::Y * 0.455, Vec3::new(1.21, 0.069, 0.87), GRAPHITE);
@@ -281,67 +246,6 @@ pub fn shuttle() -> Mesh {
         );
     }
     y.finish()
-}
-
-/// The pressure corridor follows the declared dependency, including vertical spans.
-/// Its local Y coordinate measures distance from the source for the running lights.
-#[derive(Clone, Copy)]
-pub struct Lane(pub Vec3, pub Vec3, pub Relation);
-
-impl Lane {
-    pub fn mesh(self) -> Mesh {
-        let mut y = Yard::default();
-        let delta = self.1 - self.0;
-        let len = delta.length();
-        let mut strip = match self.2 {
-            Relation::Uses => ICE,
-            Relation::Reads => [0.1, 0.4, 1., 0.],
-            Relation::Writes => WARM,
-            Relation::Publishes => [0.83, 0.21, 1., 0.],
-        };
-        strip[3] = -3.;
-        {
-            let mid = Vec3::Y * len * 0.5;
-            y.drum(mid, 0.365, len, GRAPHITE);
-            let count = (len / 1.36).round().clamp(1., 32.) as i32;
-            let step = len / count as f32;
-            for i in 1..count {
-                let p = Vec3::Y * (i as f32 * step);
-                y.rib(p, 0.565, 0.34, STEEL);
-                y.drum(p, 0.57, 0.105, if i % 3 == 0 { BRASS } else { CERAMIC });
-                y.drum(p + Vec3::Y * 0.23, 0.407, 0.049, WARM);
-            }
-            for j in 0..4 {
-                y.mount(
-                    Vec3::ZERO,
-                    Quat::from_rotation_y(j as f32 * FRAC_PI_2),
-                    |y| {
-                        y.panel(mid + Vec3::Z * 0.56, Vec3::new(0.24, len, 0.13), STEEL);
-                        y.panel(mid + Vec3::Z * 0.636, Vec3::new(0.135, len, 0.055), strip);
-                        y.panel(
-                            mid + Vec3::new(0.43, 0., 0.43),
-                            Vec3::new(0.092, len, 0.092),
-                            SILVER,
-                        );
-                        for i in 0..count {
-                            let p = Vec3::Y * (i as f32 * step);
-                            let a = p + Vec3::Z * 0.535;
-                            let b = p + Vec3::new(0.43, step * 0.5, 0.43);
-                            let c = a + Vec3::Y * step;
-                            y.beam(a, b, 0.066, 0.071, CERAMIC);
-                            y.beam(b, c, 0.066, 0.071, BRASS);
-                            y.beam(b, p + Vec3::X * 0.535, 0.061, 0.061, SILVER);
-                            y.beam(b, p + Vec3::X * 0.535 + Vec3::Y * step, 0.061, 0.061, STEEL);
-                        }
-                    },
-                )
-            }
-        }
-        y.finish()
-            .scaled_by(Vec3::new(0.49, 1., 0.49))
-            .rotated_by(Quat::from_rotation_arc(Vec3::Y, delta / len))
-            .translated_by(self.0)
-    }
 }
 
 #[cfg(test)]

@@ -130,15 +130,6 @@ impl Route {
     }
 }
 
-pub fn joint() -> Mesh {
-    let mut y = Yard::default();
-    y.rib(Vec3::ZERO, 0.49, 0.84, STEEL);
-    y.drum(Vec3::Y * 0.28, 0.49, 0.09, BRASS);
-    y.drum(-Vec3::Y * 0.26, 0.48, 0.049, WARM);
-    y.lock(Vec3::Y * 0.36, 0.33);
-    y.finish()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

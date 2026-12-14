@@ -396,7 +396,7 @@ fn preview(
                     Mesh3d(fleet.spans[link.relation as usize].clone()),
                     MeshMaterial3d(color.clone()),
                     Transform::from_translation(a)
-                        .with_rotation(Quat::from_rotation_arc(Vec3::Y, delta.normalize()))
+                        .with_rotation(Lane::orientation(delta))
                         .with_scale(Vec3::new(0.83, delta.length() / 8., 0.83)),
                 ));
             }
