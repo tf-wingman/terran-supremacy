@@ -458,6 +458,7 @@ impl Station {
             "project": self.name, "requirements": project.requirements,
             "revision": self.revision, "services": services,
             "dependencies": self.links, "selectedService": job.subject,
+            "routeRequirements": project.routes,
             "selectedModule":job.module,
         }))
     }

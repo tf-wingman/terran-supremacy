@@ -63,11 +63,61 @@ impl Role {
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     pub requirements: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<RouteSpec>,
     #[serde(default)]
     pub services: BTreeMap<Role, Id>,
 }
 
+/// A behavior shared by the two ends of a directed connection. Store by
+/// identity so a rename or a move keeps the brief attached to its route.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RouteSpec {
+    pub link: Link,
+    pub requirements: Vec<String>,
+}
+
 impl Station {
+    pub fn route_notes(&self, link: Link) -> &[String] {
+        self.project
+            .as_ref()
+            .and_then(|p| p.routes.iter().find(|r| r.link == link))
+            .map_or(&[], |r| r.requirements.as_slice())
+    }
+
+    pub(super) fn record_route(&mut self, link: Link, text: String) -> Result<(), &'static str> {
+        if !self.links.contains(&link) {
+            return Err("Route no longer exists");
+        }
+        if !crate::valid_text(&text, 500) {
+            return Err("Notes must be 1 to 500 characters");
+        }
+        let routes = &mut self.project.as_mut().ok_or("No project open")?.routes;
+        if let Some(route) = routes.iter_mut().find(|r| r.link == link) {
+            if route.requirements.len() >= 64 {
+                return Err("Note limit reached");
+            }
+            route.requirements.push(text.trim().into());
+        } else {
+            routes.push(RouteSpec {
+                link,
+                requirements: vec![text.trim().into()],
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn forget_route(&mut self, link: Link, index: usize) -> Result<(), &'static str> {
+        let routes = &mut self.project.as_mut().ok_or("No project open")?.routes;
+        let route = routes
+            .iter_mut()
+            .find(|r| r.link == link && index < r.requirements.len())
+            .ok_or("Requirement no longer exists")?;
+        route.requirements.remove(index);
+        routes.retain(|r| !r.requirements.is_empty());
+        Ok(())
+    }
+
     pub fn role(&self, id: Id) -> Option<Role> {
         self.project
             .as_ref()?
@@ -139,6 +189,44 @@ impl Station {
 mod tests {
     use super::*;
     use crate::{Command, Edit, Kind};
+
+    #[test]
+    fn directed_requirements_follow_a_route_until_it_is_removed() {
+        let mut city = Station::workspace();
+        city.edit(Edit::Dock(Role::Web)).unwrap();
+        city.edit(Edit::Dock(Role::Api)).unwrap();
+        let legacy = serde_json::to_string(&city).unwrap();
+        assert!(!legacy.contains("\"routes\""));
+        let mut city: Station = serde_json::from_str(&legacy).unwrap();
+        let link = city.links[0];
+        let reverse = Link {
+            from: link.to,
+            to: link.from,
+            ..link
+        };
+        let before = city.clone();
+        assert!(city.edit(Edit::RouteNote(reverse, "Retry".into())).is_err());
+        assert!(city.edit(Edit::RouteNote(link, " ".into())).is_err());
+        assert!(city.edit(Edit::RouteNote(link, "x".repeat(501))).is_err());
+        assert_eq!(before, city);
+        city.edit(Edit::RouteNote(link, "  Show progress ".into()))
+            .unwrap();
+        city.edit(Edit::Connect(reverse)).unwrap();
+        city.edit(Edit::RouteNote(reverse, "Notify once".into()))
+            .unwrap();
+        city.edit(Edit::Rename(link.to, "Gateway".into())).unwrap();
+        assert_eq!(city.route_notes(link), ["Show progress"]);
+        assert!(city.edit(Edit::ForgetRouteNote(link, 1)).is_err());
+        city.edit(Edit::ForgetRouteNote(link, 0)).unwrap();
+        assert!(city.route_notes(link).is_empty());
+        city.edit(Edit::RouteNote(link, "New note".into())).unwrap();
+        city.edit(Edit::Disconnect(link)).unwrap();
+        city.edit(Edit::Connect(link)).unwrap();
+        assert!(city.route_notes(link).is_empty());
+        assert_eq!(city.route_notes(reverse), ["Notify once"]);
+        city.edit(Edit::Remove(link.from)).unwrap();
+        assert!(city.project.unwrap().routes.is_empty());
+    }
 
     #[test]
     fn docker_roles_keep_their_identity_and_routes_in_any_build_order() {

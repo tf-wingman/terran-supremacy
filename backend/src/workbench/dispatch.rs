@@ -19,6 +19,7 @@ pub fn prompt(
     ensure!(!project.services.is_empty(), "Dock a project service first");
     ensure!(
         !project.requirements.is_empty()
+            || !project.routes.is_empty()
             || city.structures.iter().any(
                 |s| !s.notes.is_empty() || s.modules.iter().any(|m| !m.requirements.is_empty())
             ),
@@ -72,6 +73,41 @@ pub fn prompt(
 mod tests {
     use super::*;
     use station::{Command, Edit};
+    #[test]
+    fn both_teams_receive_the_same_directional_brief_without_duplicating_notes() {
+        let mut s = Station::workspace();
+        for role in [Role::Web, Role::Api] {
+            s.apply(Command {
+                revision: s.revision,
+                edit: Edit::Dock(role),
+            })
+            .unwrap();
+        }
+        let link = s.links[0];
+        s.apply(Command {
+            revision: s.revision,
+            edit: Edit::RouteNote(link, "Only share selected words".into()),
+        })
+        .unwrap();
+        for id in [link.from, link.to] {
+            let job = Job {
+                revision: s.revision,
+                task: Task::Implement,
+                subject: Some(id),
+                module: None,
+                model: "local".into(),
+                effort: "medium".into(),
+            };
+            let text = prompt(&s, &job, "", None).unwrap();
+            assert!(text.contains("routeRequirements"));
+            assert_eq!(text.matches("Only share selected words").count(), 1);
+            assert_eq!(
+                s.design(&job).unwrap()["routeRequirements"][0]["link"],
+                serde_json::json!(link)
+            );
+        }
+    }
+
     #[test]
     fn only_repair_and_review_receive_diagnostics() {
         let mut s = Station::workspace();

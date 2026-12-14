@@ -163,6 +163,8 @@ pub enum Edit {
     Forget(Option<Id>, usize),
     ModuleNote(Id, String, String),
     ForgetModuleNote(Id, String, usize),
+    RouteNote(Link, String),
+    ForgetRouteNote(Link, usize),
     Add(Kind, String, Point),
     Attach(Kind, String, Point, Attachment),
     Move(Id, Point),
@@ -417,6 +419,8 @@ impl Station {
                 self.name = name.trim().into();
             }
             Edit::Note(id, note) => return self.edit(Edit::Requirement(Some(id), note)),
+            Edit::RouteNote(link, note) => return self.record_route(link, note),
+            Edit::ForgetRouteNote(link, index) => return self.forget_route(link, index),
             Edit::Requirement(id, note) => {
                 if !valid_text(&note, 500) {
                     return Err("Notes must be 1 to 500 characters");
@@ -473,6 +477,9 @@ impl Station {
                 self.require(id)?;
                 if let Some(project) = &mut self.project {
                     project.services.retain(|_, node| *node != id);
+                    project
+                        .routes
+                        .retain(|r| r.link.from != id && r.link.to != id);
                 }
                 self.structures.retain(|s| s.id != id);
                 self.links.retain(|l| l.from != id && l.to != id);
@@ -500,6 +507,9 @@ impl Station {
                     return Err("Route no longer exists");
                 }
                 self.links.retain(|l| *l != link);
+                if let Some(project) = &mut self.project {
+                    project.routes.retain(|r| r.link != link);
+                }
             }
         }
         Ok(())
