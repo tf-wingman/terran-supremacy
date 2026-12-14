@@ -69,7 +69,7 @@ impl Specification {
         use std::fmt::Write;
         let spec = Self::read(city);
         let mut out = format!(
-            "{}\nDesign revision {:03}    /    {} sections    /    {} rules\n",
+            "{}\nDesign revision {:03}    /    Sections {}    /    Rules {}\n",
             city.name,
             city.revision,
             spec.sections.len(),
