@@ -2,6 +2,7 @@
 //! never consume a button press or undo the operator's current selection.
 use super::*;
 pub mod review;
+pub mod source;
 use station::work::{Board, Job, Launch, Model, Status, Task};
 
 type Reply<T> = Receiver<Result<T, String>>;
@@ -25,6 +26,7 @@ fn send<T: Send + 'static>(
 
 #[derive(Default)]
 pub struct Jobs {
+    file: Option<Reply<String>>,
     review: review::Review,
     focus: Option<String>,
     board: Option<Reply<Board>>,
@@ -39,15 +41,23 @@ pub enum Tab {
     Codex,
     Runs,
     Docker,
+    Files,
 }
 impl Tab {
-    pub const ALL: [Self; 4] = [Self::Brief, Self::Codex, Self::Runs, Self::Docker];
+    pub const ALL: [Self; 5] = [
+        Self::Brief,
+        Self::Codex,
+        Self::Runs,
+        Self::Docker,
+        Self::Files,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Brief => "Brief",
             Self::Codex => "Codex",
             Self::Runs => "Runs",
             Self::Docker => "Docker",
+            Self::Files => "Files",
         }
     }
     pub fn step(self, step: i32) -> Self {
@@ -57,6 +67,7 @@ impl Tab {
 
 #[derive(Default)]
 pub struct Panel {
+    pub file: Option<source::File>,
     pub module: Option<String>,
     pub reader: Option<review::Reader>,
     pub tab: Tab,
@@ -218,6 +229,12 @@ impl Jobs {
                             .iter()
                             .position(|r| r.id == selected)
                             .unwrap_or(0);
+                    }
+                    if panel.tab == Tab::Files
+                        && panel.board.source != board.source
+                        && panel.file.is_none()
+                    {
+                        d.row = 0;
                     }
                     panel.update(board);
                     self.review.update(panel);

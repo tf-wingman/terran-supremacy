@@ -61,6 +61,7 @@ impl Desk {
         self.panel.error = None;
         self.panel.pending = None;
         self.panel.reader = None;
+        self.panel.file = None;
         self.row = 0;
         self.scope = scope.filter(|&id| s.role(id).is_some());
         self.revision = s.revision;
@@ -300,6 +301,7 @@ impl Controls<'_, '_> {
             {
                 desk.panel.module = None;
                 desk.panel.pending = None;
+                desk.panel.file = None;
                 desk.cancel();
                 mic.cancel();
                 sync.show("Module changed. Check the selected scope.");
@@ -312,6 +314,10 @@ impl Controls<'_, '_> {
                 sync.show("Station changed. Select the field again.");
                 return;
             }
+        }
+        if desk.panel.file.is_some() {
+            self.jobs.browse(desk, s, p, dt);
+            return;
         }
         if desk.panel.reader.is_some() {
             self.jobs.read(&mut desk.panel, p, dt);
@@ -384,7 +390,12 @@ impl Controls<'_, '_> {
             desk.panel.error = None;
             return;
         }
-        if p.center && matches!(desk.panel.tab, jobs::Tab::Brief | jobs::Tab::Codex) {
+        if p.center
+            && matches!(
+                desk.panel.tab,
+                jobs::Tab::Brief | jobs::Tab::Codex | jobs::Tab::Files
+            )
+        {
             if desk.modules(s).is_empty() {
                 sync.show("Choose a code service with named modules");
             } else {
@@ -403,6 +414,10 @@ impl Controls<'_, '_> {
             return;
         }
         self.view.orbit(p.right, dt);
+        if desk.panel.tab == jobs::Tab::Files {
+            self.jobs.browse(desk, s, p, dt);
+            return;
+        }
         if desk.panel.tab != jobs::Tab::Brief {
             self.jobs.action(desk, s, p);
             return;

@@ -7,6 +7,10 @@ use crate::{
 
 impl Glass {
     pub(super) fn desk(&self, d: &Desk, s: &Station) {
+        if let Some(file) = &d.panel.file {
+            self.source(file, &d.panel.board.source);
+            return;
+        }
         if let Some(reader) = &d.panel.reader {
             self.review(reader, s.revision, &d.panel.board.source);
             return;
@@ -37,11 +41,12 @@ impl Glass {
         self.ps(x + 381., y + 65., "L1");
         self.ps(x + 419., y + 65., "R1");
         self.line([x + 21., y + 98.], [x + 443., y + 98.], 1., pale(72));
+        let width = 432. / Tab::ALL.len() as f32;
         for (i, tab) in Tab::ALL.iter().enumerate() {
-            let left = x + 16. + i as f32 * 108.;
+            let left = x + 16. + i as f32 * width;
             let selected = d.panel.tab == *tab;
             self.text(
-                left + 54.,
+                left + width / 2.,
                 y + 122.,
                 A::CENTER_CENTER,
                 tab.name(),
@@ -49,11 +54,18 @@ impl Glass {
                 if selected { AMBER } else { GREY },
             );
             if selected {
-                self.line([left + 8., y + 141.], [left + 100., y + 141.], 2., GOLD);
+                self.line(
+                    [left + 8., y + 141.],
+                    [left + width - 8., y + 141.],
+                    2.,
+                    GOLD,
+                );
             }
         }
         if d.panel.tab == Tab::Brief {
             self.brief(d, s, x, y + 153., h - 171.);
+        } else if d.panel.tab == Tab::Files {
+            self.files(d, s, x, y + 153., h - 171.);
         } else {
             self.jobs(d, s, x, y + 153., h - 171.);
         }
