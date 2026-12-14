@@ -136,7 +136,9 @@ impl Drive {
                 self.base * Quat::from_rotation_y((-light.z).atan2(light.x))
             }
             Equipment::Dish => {
-                self.base * Quat::from_rotation_y(0.78 * (t * 0.7 + self.phase).sin())
+                let azimuth = 0.74 * (t * 0.29 + self.phase).sin();
+                let altitude = 0.56 + 0.18 * (t * 0.23 + self.phase).cos();
+                self.base * Quat::from_rotation_y(azimuth) * Quat::from_rotation_x(altitude)
             }
         }
     }
@@ -206,7 +208,7 @@ impl Fleet {
                 phase: i as f32 * 2.36,
             };
             frame.with_children(|frame| {
-                let gear_pose = if gear == Equipment::Solar {
+                let gear_pose = if gear != Equipment::Radiator {
                     frame.spawn((Socket(i), Mesh3d(self.mast.clone()), paint.clone(), pose));
                     Transform::from_translation(pose.transform_point(Vec3::Y * shipyard::PIVOT))
                 } else {
@@ -218,7 +220,7 @@ impl Fleet {
                     paint.clone(),
                     gear_pose,
                 ));
-                if gear != Equipment::Solar {
+                if gear == Equipment::Radiator {
                     gear_entity.insert(Socket(i));
                 }
             });

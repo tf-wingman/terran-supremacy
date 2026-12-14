@@ -54,100 +54,104 @@ pub fn fitting(kind: Equipment) -> Mesh {
 
 impl Yard {
     fn reflector(&mut self) {
-        self.lathe(
-            Vec3::ZERO,
-            &[
-                (0.001, 0.142, GRAPHITE),
-                (0.219, 0.142, BRASS),
-                (0.254, 0.108, STEEL),
-                (0.254, 0.076, BLUE),
-                (0.254, 0.052, GRAPHITE),
-                (0.29, -0.025, GRAPHITE),
-                (0.01, -0.025, STEEL),
-            ],
-            16,
-        );
-        for k in [-1., 1.] {
-            let hinge = Vec3::new(k * 0.274, 0.588, -0.129);
+        // Paraboloid of revolution. The phase center of the feed horn sits
+        // at the focus, suspended from three reinforced rim segments.
+        const FOCUS: f32 = 0.553;
+        const R: f32 = 0.732;
+        const VERTEX: f32 = 0.113;
+        let depth = |r: f32| VERTEX + r * r / (4. * FOCUS);
+        let at = |r: f32, angle: f32| polar(r, depth(r), angle);
+        self.mount(Vec3::ZERO, Quat::from_rotation_z(FRAC_PI_2), |y| {
+            y.drum(Vec3::ZERO, 0.062, 0.322, STEEL);
+            y.drum(Vec3::ZERO, 0.046, 0.359, BRASS);
+        });
+        self.drum(Vec3::Y * 0.068, 0.121, 0.099, GRAPHITE);
+        self.drum(Vec3::Y * 0.104, 0.136, 0.032, BRASS);
+        self.drum(Vec3::Y * 0.122, 0.077, 0.026, STEEL);
+        for k in 0..12 {
+            let a = k as f32 * TAU / 12.;
+            let sheet = if k % 2 == 0 {
+                [0.57, 0.566, 0.526, 0.]
+            } else {
+                [0.496, 0.505, 0.501, 0.]
+            };
+            let step = TAU / 12.;
+            for i in 0..5 {
+                let r = 0.101 + (R - 0.101) * i as f32 / 5.;
+                let next = 0.101 + (R - 0.101) * (i + 1) as f32 / 5.;
+                // Independent face sheets on each rib with a dark composite back.
+                for j in 0..4 {
+                    let u = a + step * j as f32 / 4.;
+                    let v = u + step / 4.;
+                    let [p, q, s, t] = [at(r, u), at(next, u), at(next, v), at(r, v)];
+                    self.quad(p, q, s, t, sheet);
+                    let d = Vec3::Y * 0.014;
+                    self.quad(p - d, t - d, s - d, q - d, STEEL);
+                }
+                self.beam(at(r, a), at(next, a), 0.007, 0.007, SILVER);
+            }
             self.beam(
-                Vec3::new(0.158 * k, 0.112, 0.084),
-                hinge,
-                0.092,
-                0.081,
+                polar(0.093, 0.035, a),
+                at(0.457, a) - Vec3::Y * 0.091,
+                0.021,
+                0.018,
                 BRASS,
             );
             self.beam(
-                Vec3::new(0.158 * k, 0.112, -0.121),
-                hinge,
-                0.063,
-                0.065,
+                at(0.457, a) - Vec3::Y * 0.091,
+                at(R, a) - Vec3::Y * 0.014,
+                0.019,
+                0.019,
+                BRASS,
+            );
+            self.beam(
+                at(0.457, a) - Vec3::Y * 0.091,
+                at(0.457, a),
+                0.018,
+                0.016,
                 SILVER,
             );
-            self.mount(hinge, Quat::from_rotation_z(FRAC_PI_2), |y| {
-                y.drum(Vec3::ZERO, 0.097, 0.153, GRAPHITE);
-                y.drum(Vec3::ZERO, 0.054, 0.161, CERAMIC);
-            });
+            self.beam(
+                at(0.457, a) - Vec3::Y * 0.091,
+                at(0.457, a + step) - Vec3::Y * 0.091,
+                0.012,
+                0.016,
+                STEEL,
+            );
+            if k % 4 == 0 {
+                self.beam(
+                    at(R, a),
+                    polar(0.039, VERTEX + FOCUS + 0.047, a),
+                    0.014,
+                    0.014,
+                    GRAPHITE,
+                );
+                self.panel(at(R, a), Vec3::splat(0.043), BRASS);
+            }
         }
-        self.mount(
-            Vec3::new(0., 0.671, -0.075),
-            Quat::from_rotation_x(0.826),
-            |y| {
-                // The feed hangs at the focus of sixteen individually backed petals.
-                let focus = 0.529;
-                let dish = |r: f32| r * r / (4. * focus);
-                for j in 0..16 {
-                    let a = j as f32 * TAU / 16.;
-                    let silver = [0.72, 0.735, 0.73, 0.];
-                    let profile = [
-                        (0.1, dish(0.1), GRAPHITE),
-                        (0.246, dish(0.246), silver),
-                        (0.435, dish(0.435), silver),
-                        (0.615, dish(0.615), if j % 4 == 0 { BRASS } else { CERAMIC }),
-                        (0.746, dish(0.746), GRAPHITE),
-                        (0.804, dish(0.804), BRASS),
-                        (0.804, dish(0.804) - 0.036, STEEL),
-                        (0.61, dish(0.61) - 0.04, STEEL),
-                        (0.429, dish(0.429) - 0.053, GRAPHITE),
-                        (0.245, dish(0.245) - 0.062, STEEL),
-                        (0.1, -0.07, STEEL),
-                    ];
-                    y.sweep(&profile, 3, None, |t, r, h| polar(r, h, a + t * TAU / 16.));
-                    y.beam(
-                        polar(0.243, dish(0.243), a),
-                        polar(0.505, dish(0.505), a),
-                        0.011,
-                        0.011,
-                        STEEL,
-                    );
-                    y.beam(
-                        polar(0.505, dish(0.505), a),
-                        polar(0.804, dish(0.804), a),
-                        0.011,
-                        0.011,
-                        GRAPHITE,
-                    );
-                    y.beam(
-                        polar(0.115, -0.12, a),
-                        polar(0.801, dish(0.801) - 0.038, a),
-                        0.036,
-                        0.032,
-                        if j % 2 == 0 { BRASS } else { SILVER },
-                    );
-                    if j % 4 == 0 {
-                        y.beam(
-                            polar(0.661, dish(0.661), a),
-                            Vec3::Y * focus,
-                            0.022,
-                            0.019,
-                            GRAPHITE,
-                        );
-                    }
-                }
-                y.drum(Vec3::Y * (-0.05), 0.133, 0.155, STEEL);
-                y.drum(Vec3::Y * 0.026, 0.097, 0.044, ICE);
-                y.drum(Vec3::Y * focus, 0.083, 0.167, BRASS);
-                y.drum(Vec3::Y * (focus + 0.091), 0.052, 0.043, ICE);
-            },
+        let h = depth(R);
+        self.lathe(
+            Vec3::Y * h,
+            &[
+                (R - 0.012, 0.008, BRASS),
+                (R + 0.008, 0.008, STEEL),
+                (R + 0.008, -0.028, SILVER),
+                (R - 0.012, -0.028, GRAPHITE),
+            ],
+            48,
+        );
+        self.lathe(
+            Vec3::Y * (VERTEX + FOCUS),
+            &[
+                (0.001, 0.083, STEEL),
+                (0.042, 0.083, BRASS),
+                (0.036, 0.042, GRAPHITE),
+                (0.034, 0.032, BRASS),
+                (0.064, -0.022, SILVER),
+                (0.051, -0.022, GRAPHITE),
+                (0.001, 0.019, GRAPHITE),
+            ],
+            16,
         );
     }
 
@@ -229,13 +233,16 @@ mod tests {
             for step in -8..=8 {
                 let angle = step as f32 / 8.;
                 let q = match gear {
-                    Equipment::Dish => Quat::from_rotation_y(0.78 * angle),
+                    Equipment::Dish => {
+                        Quat::from_rotation_y(0.74 * angle)
+                            * Quat::from_rotation_x(0.56 + 0.18 * angle)
+                    }
                     Equipment::Solar => Quat::from_rotation_x(-0.87 + 0.13 * angle),
                     Equipment::Radiator => Quat::from_rotation_y(PI * angle),
                 };
                 for &v in vertices {
                     let p = q * Vec3::from(v)
-                        + if gear == Equipment::Solar {
+                        + if gear != Equipment::Radiator {
                             Vec3::Y * PIVOT
                         } else {
                             Vec3::ZERO
