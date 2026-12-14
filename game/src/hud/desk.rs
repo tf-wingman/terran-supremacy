@@ -136,7 +136,7 @@ impl Glass {
             .map_or("PROJECT", |r| r.name());
         let section = if reading {
             format!(
-                "SPEC R{:03}    /    {} SECTIONS    /    {} RULES",
+                "R{:03} / {} SECTIONS / {} RULES",
                 s.revision,
                 d.spec.sections.len(),
                 d.spec.rule_count
@@ -160,7 +160,7 @@ impl Glass {
         self.text(x + 23., y + 26., A::LEFT_CENTER, &section, 13., AMBER);
         if reading {
             self.text(
-                x + w - 24.,
+                x + w - 32.,
                 y + 26.,
                 A::RIGHT_CENTER,
                 &format!("{}/spec.txt", crate::link::base()),
