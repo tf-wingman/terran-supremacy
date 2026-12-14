@@ -100,3 +100,17 @@ The first full run including the browser image stopped after 374 seconds. **Test
 - After signing back into the first account, the available balance was still 15.500. The old six-second movie downloaded with exactly the same bytes. Both its video and audio streams decoded completely.
 
 The operator kept this build. It supports the seven editing workflows and cross-tool media use. The remaining differences include a restricted illustration vocabulary, synthetic voices and a raw document comparison that requires reading serialized data. The next iteration can target those gaps without erasing the projects used to test upgrades.
+
+### Adding a second speech model
+
+The operator asked **Research options** for a way to keep narration offline. The report preferred Piper. It could inspect the code but could neither download a candidate nor measure it. The operator chose to test Kokoro with three English speakers, leaving saved voices and the old default intact. A short recording set the choice and the price of 0.500 test credits.
+
+The API owner extended the registry and documented its model and speaker contract. After review the operator selected the original research again, added the decision with Square and split the implementation between Web and Worker. Both received the same decision and research. Their separate proposals arrived in 124 and 182 seconds.
+
+The first image build stopped at an intentional checksum check. The operator compared both SHA-256 values against independent downloads of the public release, attached the Docker failure to a repair and used L1 to narrow the pending job to Worker. The assignment retained the accepted voice instruction and both digests. The reviewed repair changed two checksum constants and one handoff document. This verifies which bytes the image contains. It does not establish who produced them.
+
+The full run on 324 approved files took 592 seconds, including image builds. It passed the SQL and restored baseline checks, 62 API tests, 68 Worker tests, the public Night Train workflow and 13 Firefox checks. The Worker suite rendered the same short sentence with Heart, Bella and Michael in 11.99, 12.40 and 15.80 seconds from cold processes. A 400-character passage took 60.20 seconds. The Linux memory controller recorded a peak of 1,247,936,512 bytes for the disposable Worker container under a 2 GiB limit. The desktop showed the previous deployment until **Build and start** completed on the same approved files in 39 seconds.
+
+In a disposable Chromium session the original voice preset was still available. The operator restored the same 67-character prompt, rendered it three times and downloaded three distinct 48 kHz mono PCM files. An independent decoder measured 4.325, 4.575 and 4.975 seconds. The wallet moved from 15.500 to 14.000 test credits with no outstanding hold. Playing the exports into Terran's virtual microphone recovered “platform eight” as “Platform 8” in all three new takes. The older preset gave “Glad for mate.” This is a comparison on a single line with one recognizer.
+
+Two details still needed work. All three gallery rows said `natural-1.wav` and omitted the speaker. Restoring the second row did recover Bella. In Slides, the new comparison clearly separated the local and project titles and notes. Canceling and reloading preserved the original deck. A title change appeared under “Slide order” even though each deck had one slide.
