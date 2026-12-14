@@ -62,8 +62,9 @@ while jobs run. Set `TERRAN_PORT` and `TERRAN_APP_PORT` for a second project.
 The IDE compares the managed files with its last snapshot before applying
 changes, and stops if an external editor has changed them.
 
-Read the [Evil Cat product notes](docs/evil-cat/01-product.md) and the
-[controller walkthrough](docs/evil-cat/07-controller.md) for a complete trial.
+Read the [Evil Cat product notes](docs/evil-cat/01-product.md),
+[controller walkthrough](docs/evil-cat/07-controller.md) and
+[experiment results](docs/evil-cat/08-trials.md) for a worked example.
 
 ## Play the original diagram sandbox
 
@@ -187,11 +188,17 @@ The game includes five animated backdrops. Choose a black hole, white hole,
 neutron star, Earth or the Sun. Construction saves on confirmation. The recent reports
 menu shows the last 24 reports.
 
-The longer-term design includes free-form speech, spoken responses, model
-selection, persistent agent conversations, code implementation and managed
-project databases. The terminal client is deferred. The current build uses
-preset notes and call signs and produces design documents. Placing a Postgres
-station records an architectural choice. It leaves project databases untouched.
+The diagram sandbox uses preset notes and call signs and produces design
+documents. Its Postgres station records an architectural choice.
+
+The workbench adds microphone dictation, model selection, code review and
+Docker execution. Select a completed audit or check in Runs and press
+Triangle to prepare a repair. At confirmation, Square adds a voice
+instruction. Press L3 to assign the report to several services or modules.
+Each agent reads an approved snapshot. Review and apply its proposal before
+the next agent can build on it. Only Docker actions start the application
+and its project database. Spoken responses, persistent conversational
+threads and a terminal client remain future work.
 
 See `DIRECTIVES/SPECS/STACKS.MD` for the target stack and
 `game/src/assets/CREDITS.md` for asset licenses. The original design
