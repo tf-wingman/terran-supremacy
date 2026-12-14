@@ -2,7 +2,7 @@
 //! never consume a button press or undo the operator's current selection.
 use super::*;
 pub mod review;
-use station::work::{Board, Job, Model, Status, Task};
+use station::work::{Board, Job, Launch, Model, Status, Task};
 
 type Reply<T> = Receiver<Result<T, String>>;
 fn send<T: Send + 'static>(
@@ -63,7 +63,7 @@ pub struct Panel {
     pub board: Board,
     pub model: String,
     pub effort: String,
-    pub pending: Option<Job>,
+    pub pending: Option<Launch>,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -134,28 +134,31 @@ impl Panel {
                 self.error = Some("Codex unavailable. Check the local worker sign-in.".into());
                 return;
             }
-            self.pending = Some(Job {
-                revision,
-                module: if task.agent() && task != Task::Contract {
-                    self.module.clone()
-                } else {
-                    None
-                },
-                task,
-                subject: if task.agent() && task != Task::Contract {
-                    scope
-                } else {
-                    None
-                },
-                model: if task.agent() {
-                    self.model.clone()
-                } else {
-                    String::new()
-                },
-                effort: if task.agent() {
-                    self.effort.clone()
-                } else {
-                    String::new()
+            self.pending = Some(Launch {
+                instruction: None,
+                job: Job {
+                    revision,
+                    module: if task.agent() && task != Task::Contract {
+                        self.module.clone()
+                    } else {
+                        None
+                    },
+                    task,
+                    subject: if task.agent() && task != Task::Contract {
+                        scope
+                    } else {
+                        None
+                    },
+                    model: if task.agent() {
+                        self.model.clone()
+                    } else {
+                        String::new()
+                    },
+                    effort: if task.agent() {
+                        self.effort.clone()
+                    } else {
+                        String::new()
+                    },
                 },
             });
         } else if self.tab == Tab::Codex {
@@ -242,7 +245,8 @@ impl Jobs {
         if panel.busy {
             return;
         }
-        if let Some(job) = &panel.pending {
+        if let Some(request) = &panel.pending {
+            let job = &request.job;
             if job.revision != s.revision {
                 panel.pending = None;
                 panel.error = Some("Station changed. Review again.".into());
@@ -252,7 +256,7 @@ impl Jobs {
                 p.cross
             } {
                 self.launched = Some(send(
-                    link::post("/api/work", serde_json::to_vec(job).unwrap()),
+                    link::post("/api/work", serde_json::to_vec(request).unwrap()),
                     |d| String::from_utf8(d.to_vec()).map_err(|_| "Invalid job id".into()),
                 ));
                 panel.pending = None;
@@ -302,7 +306,7 @@ mod tests {
         panel.update(board.clone());
         panel.module = Some("Calendar".into());
         panel.select(1, 5, Some(2));
-        let job = panel.pending.take().unwrap();
+        let job = panel.pending.take().unwrap().job;
         assert_eq!(job.task, Task::Implement);
         assert_eq!(job.subject, Some(2));
         assert_eq!(job.module.as_deref(), Some("Calendar"));
@@ -310,14 +314,14 @@ mod tests {
         panel.select(panel.tasks().len(), 5, Some(2));
         panel.update(board);
         panel.select(0, 5, Some(2));
-        let job = panel.pending.take().unwrap();
+        let job = panel.pending.take().unwrap().job;
         assert_eq!(job.subject, None);
         assert!(job.module.is_none());
         assert_eq!(job.model, "two");
         assert_eq!(job.effort, "high");
         panel.tab = Tab::Docker;
         panel.select(4, 8, Some(2));
-        let job = panel.pending.take().unwrap();
+        let job = panel.pending.take().unwrap().job;
         assert_eq!(job.subject, None);
         assert!(job.model.is_empty());
         assert_eq!(job.task, Task::Discard);

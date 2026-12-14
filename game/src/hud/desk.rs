@@ -99,6 +99,7 @@ impl Glass {
             return;
         }
         let (tag,body)=match field{
+            Field::Instruction=>return,
             Field::Note(i)=>(if d.remove.is_some(){"REMOVE THIS REQUIREMENT?".into()}else{format!("REQUIREMENT   {:02} / {:02}",i+1,notes.len())},notes[i].clone()),
             Field::Name=>("CURRENT NAME".into(),d.scope.and_then(|id|s.get(id)).map_or_else(||s.name.clone(),|n|n.name.clone())),
             Field::Module=>(d.equipment(s).name().to_uppercase(),"Say the name of one responsibility. The service grows by one module when you accept.".into()),
@@ -163,7 +164,7 @@ impl Glass {
         }
     }
 
-    fn recording(&self, d: &Desk, field: Field) {
+    pub(super) fn recording(&self, d: &Desk, field: Field) {
         let w = 610.;
         let x = self.w - w - 36.;
         let review = d.draft.is_some();

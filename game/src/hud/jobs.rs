@@ -157,6 +157,10 @@ impl Glass {
             );
         }
 
+        if let Some(field) = d.voice {
+            self.recording(d, field);
+            return;
+        }
         let mut warning = false;
         let (headline, caption, body) = if let Some(e) = &p.error {
             warning = true;
@@ -212,7 +216,7 @@ impl Glass {
         } else if let Some(task) = p
             .pending
             .as_ref()
-            .map(|job| job.task)
+            .map(|request| request.job.task)
             .or_else(|| tasks.get(d.row).copied())
         {
             warning = task == Task::Discard;
@@ -240,6 +244,9 @@ impl Glass {
             {
                 body = format!("{dir}/\n{body}");
             }
+            if let Some(note) = p.pending.as_ref().and_then(|r| r.instruction.as_ref()) {
+                body = format!("This run only   /   {note}");
+            }
             (
                 label,
                 format!("{}    /    {}", shorten(scope, 24), dest),
@@ -250,8 +257,20 @@ impl Glass {
         };
         let w = 604.;
         let x = self.w - w - 36.;
-        let y = self.h - 306.;
-        self.pane(x, y, w, 228.);
+        let lines = self
+            .p
+            .layout(
+                body.clone(),
+                FontId::proportional(18. * self.k),
+                WHITE,
+                (w - 50.) * self.k,
+            )
+            .size()
+            .y
+            / self.k;
+        let height = (lines + 130.).max(228.);
+        let y = self.h - height - 78.;
+        self.pane(x, y, w, height);
         self.text(
             x + 25.,
             y + 30.,
@@ -262,15 +281,30 @@ impl Glass {
         );
         self.text(x + 25., y + 75., A::LEFT_CENTER, &headline, 29., WHITE);
         self.paragraph(
-            self.rect(x + 25., y + 106., w - 50., 114.),
+            self.rect(x + 25., y + 106., w - 50., height - 114.),
             &body,
             18.,
             WHITE,
             0.,
         );
-        if let Some(job) = &p.pending {
+        if let Some(request) = &p.pending {
+            if request.job.task.agent() {
+                self.legend(&[
+                    ("X", "Run"),
+                    (
+                        "S",
+                        if request.instruction.is_some() {
+                            "Replace instruction"
+                        } else {
+                            "Add voice instruction"
+                        },
+                    ),
+                    ("O", "Cancel"),
+                ]);
+                return;
+            }
             self.legend(&[
-                if job.task == Task::Discard {
+                if request.job.task == Task::Discard {
                     ("S", "Delete files and volumes")
                 } else {
                     ("X", "Confirm")

@@ -4,6 +4,7 @@ use crate::voice::{Microphone, Phase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
+    Instruction,
     Requirement,
     Name,
     Module,
@@ -13,6 +14,7 @@ pub enum Field {
 impl Field {
     pub fn label(self, service: bool) -> &'static str {
         match self {
+            Self::Instruction => "This run only",
             Self::Requirement => "Add requirement",
             Self::Name if service => "Rename service",
             Self::Name => "Name project",
@@ -122,7 +124,7 @@ impl Desk {
                     equipment: self.equipment(s),
                 },
             ),
-            Field::Note(_) => return None,
+            Field::Instruction | Field::Note(_) => return None,
         })
     }
     fn record(&mut self, field: Field, mic: &mut Microphone) {
@@ -131,6 +133,18 @@ impl Desk {
         self.error = mic.open().err();
         self.phase = mic.phase;
     }
+    fn attach_instruction(&mut self) -> bool {
+        if self.voice == Some(Field::Instruction)
+            && let Some(request) = &mut self.panel.pending
+            && request.job.task.agent()
+            && let Some(note) = self.draft.take()
+        {
+            request.instruction = Some(note);
+            self.cancel();
+            return true;
+        }
+        false
+    }
     fn speak(&mut self, p: &Pad, s: &Station, dt: f32, mic: &mut Microphone, sync: &mut SyncState) {
         let Some(field) = self.voice else {
             return;
@@ -138,6 +152,9 @@ impl Desk {
         if p.square {
             self.record(field, mic);
         } else if p.cross {
+            if self.attach_instruction() {
+                return;
+            }
             if let Some(edit) = self.edit(s) {
                 if sync.submit(s, edit) {
                     self.cancel();
@@ -238,6 +255,7 @@ impl Controls<'_, '_> {
                 return;
             }
             if desk.remove.is_some() || desk.voice.is_some() {
+                desk.panel.pending = None;
                 desk.cancel();
                 mic.cancel();
                 sync.show("Station changed. Select the field again.");
@@ -249,10 +267,18 @@ impl Controls<'_, '_> {
             return;
         }
         if !p.connected || p.circle || p.options {
+            if desk.voice.is_some() {
+                if !p.connected {
+                    desk.panel.pending = None;
+                }
+                desk.cancel();
+                mic.cancel();
+                return;
+            }
             if desk.panel.pending.take().is_some() {
                 return;
             }
-            if desk.voice.is_some() || desk.remove.is_some() {
+            if desk.remove.is_some() {
                 desk.cancel();
                 mic.cancel();
             } else if p.circle || p.options {
@@ -278,6 +304,16 @@ impl Controls<'_, '_> {
             return;
         }
         if desk.panel.pending.is_some() || desk.panel.busy {
+            if p.square
+                && desk
+                    .panel
+                    .pending
+                    .as_ref()
+                    .is_some_and(|r| r.job.task.agent() && r.job.revision == s.revision)
+            {
+                desk.record(Field::Instruction, mic);
+                return;
+            }
             self.jobs.action(desk, s, p);
             return;
         }
@@ -365,6 +401,35 @@ mod tests {
         d.cycle(&s, &mut Flight::default(), 1);
         assert_eq!(d.scope, Some(2));
         assert!(d.panel.module.is_none());
+    }
+    #[test]
+    fn accepting_a_run_instruction_keeps_the_confirmation_open_without_changing_the_brief() {
+        use station::work::{Job, Launch, Task};
+        let s = Station::workspace();
+        let mut d = Desk::default();
+        d.panel.pending = Some(Launch {
+            job: Job {
+                revision: s.revision,
+                subject: None,
+                module: None,
+                task: Task::Review,
+                model: "test".into(),
+                effort: "medium".into(),
+            },
+            instruction: None,
+        });
+        d.voice = Some(Field::Instruction);
+        assert!(!d.attach_instruction());
+        d.draft = Some("Check the zoom controls".into());
+        assert!(d.edit(&s).is_none());
+        assert!(d.attach_instruction());
+        assert_eq!(
+            d.panel.pending.as_ref().unwrap().instruction.as_deref(),
+            Some("Check the zoom controls")
+        );
+        assert!(d.voice.is_none() && d.draft.is_none());
+        d.enter(None, &s);
+        assert!(d.panel.pending.is_none() && d.notes(&s).is_empty());
     }
     #[test]
     fn only_a_reviewed_draft_becomes_a_scoped_edit() {
