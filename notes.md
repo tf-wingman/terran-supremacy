@@ -129,10 +129,18 @@ Each station in `game/src/shipyard/` has permanent utilities and room to grow.
   workshop turns the whole station to show the selected sector in isolation.
 - A database extends its vertical spine by 1.28 units for each rack. Racks
   alternate sides, with coolant manifolds on the spine and radiators behind it.
+  Each occupied side has an inspection arm. It folds before moving along
+  the rail to the next rack.
 
 The route builder supplies the same docking points to previews and saved
 bridges. Signal lights travel toward the dependency. The capsules travel
 both ways on rails outside the pressure tube, pausing at each end.
+
+Moving a station can also change the path of a bridge between its neighbors.
+`routes/clearance.rs` tests each span against the other services and tries
+four detours around any obstruction. It keeps the shortest clear candidate.
+A bend adds no software relationship. A crowded site can prevent all four
+detours, in which case the span stays straight. Bridges can cross each other.
 
 ### Physical references and limits
 
@@ -183,3 +191,7 @@ Check the same city in both clients with **Local outline** selected.
    Expand a frontend and a data station. Verify that the former gets a new
    lab bay and the latter gains a deck. Add a service above another station
    and verify the vertical route from the other client.
+5. Move a third station across a long bridge in the placement preview.
+   Check that the path bends around it and returns when you cancel.
+6. On desktop, open Options and press Up twice, then Cross. Verify that
+   the view fills the display and repeat to restore the previous window.
