@@ -1,7 +1,7 @@
 use crate::worktree::{Change, Tree};
 use anyhow::{Context, Result, ensure};
 use sqlx::{PgPool, Postgres, pool::PoolConnection, types::Json};
-use station::work::{Job, Phase, Report, Run, Status};
+use station::work::{Job, Phase, Report, Run, Status, Trial};
 use std::path::{Path, PathBuf};
 
 pub struct Store {
@@ -13,7 +13,7 @@ pub struct Store {
 
 const SUMMARY: &str = "jsonb_build_object('id', id, 'scope',scope, 'job',request,
     'elapsed', greatest(0, floor(extract(epoch from coalesce(finished_at,now()) - created_at)))::bigint,
-    'status',status, 'files',paths, 'activity',activity, 'source',request->>'source')";
+    'status',status, 'trial',request->'trial', 'files',paths, 'activity',activity, 'source',request->>'source')";
 const RECORDS: &str = "FROM engineering.run WHERE workspace_id=$1::text::uuid";
 
 // Old records may have arbitrary output, paths or shell commands in their
@@ -208,7 +208,7 @@ impl Store {
             "SELECT concat(request->>'task',' / R',revision,' / ',status,' / source ',coalesce(request->>'source','unknown'),' / run ',id),right(message,CASE WHEN $2::text IS NULL THEN 6500 ELSE 16384 END) FROM engineering.run
             WHERE workspace_id=$1::text::uuid AND request->>'task' IN
               ('Build','Images','Test','TestSchema','TestApi','TestWorker','TestPublic','Browser','Review','Logs','Upgrade')
-            AND ($2::text IS NULL OR id::text=$2)
+            AND (($2::text IS NULL AND NOT (request ? 'trial')) OR id::text=$2)
             AND finished_at IS NOT NULL AND created_at > COALESCE(
                 (SELECT max(created_at) FROM engineering.run WHERE workspace_id=$1::text::uuid AND request->>'task'='Discard' AND status='Succeeded'), '-infinity')
             ORDER BY id DESC LIMIT 3"
@@ -224,15 +224,35 @@ impl Store {
             .join("\n\n"))
     }
 
+    /// Materialize a pending proposal only in memory. This uses exactly the
+    /// conflict detection and bounds used by publish, without touching disk.
+    pub async fn candidate(&self, key: &str, approved: &Tree) -> Result<(String, Tree)> {
+        let (scope, Json(changes)) = sqlx::query_as::<_, (String, Json<Vec<Change>>)>(
+            "SELECT scope,patch FROM engineering.run
+             WHERE workspace_id=$1::text::uuid AND id::text=$2 AND status='Proposed'",
+        )
+        .bind(&self.id)
+        .bind(key)
+        .fetch_optional(&self.db)
+        .await?
+        .context("Choose a pending proposal")?;
+        ensure!(!changes.is_empty(), "This proposal is no longer available");
+        Ok((scope, approved.merge(&changes)?))
+    }
+
     pub async fn begin(
         &self,
         job: &Job,
         scope: &str,
         prompt: &str,
         source: &str,
+        trial: Option<Trial>,
     ) -> Result<String> {
         let mut request = serde_json::to_value(job)?;
         request["source"] = source.into();
+        if let Some(trial) = trial {
+            request["trial"] = serde_json::to_value(trial)?;
+        }
         Ok(sqlx::query_scalar(
             "INSERT INTO engineering.run(workspace_id,revision,request,scope,status,activity,prompt)
              VALUES($1::text::uuid,$2,$3,$4,'Running','Starting',$5) RETURNING id::text"
@@ -387,7 +407,9 @@ mod tests {
             effort: "medium".into(),
         };
         let source = Tree::default().fingerprint();
-        let id = store.begin(&job, "Project", "Test note", &source).await?;
+        let id = store
+            .begin(&job, "Project", "Test note", &source, None)
+            .await?;
         sqlx::query("UPDATE engineering.run SET created_at=created_at-interval '65 seconds' WHERE id::text=$1")
             .bind(&id).execute(&store.db).await?;
         assert!(store.history().await?[0].elapsed >= 65);
@@ -417,21 +439,52 @@ mod tests {
         ] {
             assert!(!public.contains(private), "{private}");
         }
+        let (owner, candidate) = store.candidate(&id, &store.tree().await?).await?;
+        assert_eq!(owner, "Project");
+        assert_eq!(candidate, tree);
+        assert!(store.candidate(&id, &candidate).await.is_err());
+        assert_eq!(store.tree().await?, Tree::default());
         assert!(!root.join("demo.txt").exists());
+        let trial = Trial {
+            proposal: id.clone(),
+            base: Tree::default().fingerprint(),
+        };
+        let test = Job {
+            task: Task::Test,
+            ..job.clone()
+        };
+        let test_id = store
+            .begin(&test, &owner, "", &candidate.fingerprint(), Some(trial))
+            .await?;
+        let run = store.report(&test_id).await?.run;
+        assert_eq!(run.source, Some(candidate.fingerprint()));
+        assert_eq!(run.trial.unwrap().proposal, id);
+        store
+            .finish(
+                &test_id,
+                Status::Succeeded,
+                "Checks passed on a fresh Docker stack\nSQL",
+                &[],
+            )
+            .await?;
         store.publish(Some(&id)).await?;
+        assert!(store.candidate(&id, &Tree::default()).await.is_err());
         assert!(store.publish(Some(&id)).await.is_err());
         assert_eq!(std::fs::read_to_string(root.join("demo.txt"))?, "example");
         store.publish(None).await?;
         assert_eq!(store.report(&id).await?.run.status, Status::Applied);
         assert_eq!(store.tree().await?, Tree::default());
         assert!(!root.join("demo.txt").exists());
-        assert_eq!(store.history().await?[0].status, Status::Applied);
+        let history = store.history().await?;
+        assert_eq!(history[0].status, Status::Succeeded);
+        assert_eq!(history[1].status, Status::Applied);
+        assert!(store.diagnostics(Some(&test_id)).await?.contains("SQL"));
         assert!(store.diagnostics(None).await?.is_empty());
         assert!(store.diagnostics(Some(&id)).await.is_err());
         let mut job = job;
         job.task = Task::Images;
         let input = tree.fingerprint();
-        let check = store.begin(&job, "Project", "", &input).await?;
+        let check = store.begin(&job, "Project", "", &input, None).await?;
         assert!(store.diagnostics(Some(&check)).await.is_err());
         store
             .finish(&check, Status::Failed, "compiler report", &[])
@@ -445,7 +498,7 @@ mod tests {
             Task::TestPublic,
         ] {
             job.task = task;
-            let key = store.begin(&job, "Project", "", &input).await?;
+            let key = store.begin(&job, "Project", "", &input, None).await?;
             store
                 .finish(&key, Status::Failed, "different test", &[])
                 .await?;
@@ -466,7 +519,7 @@ mod tests {
         assert!(store.research(&check).await.is_err());
         job.task = Task::Research;
         let research = store
-            .begin(&job, "Project", "Compare options", &input)
+            .begin(&job, "Project", "Compare options", &input, None)
             .await?;
         assert!(store.research(&research).await.is_err());
         store
@@ -477,7 +530,7 @@ mod tests {
         assert!(store.diagnostics(Some(&research)).await.is_err());
         assert!(!store.diagnostics(None).await?.contains("Owner plan"));
         job.task = Task::Discard;
-        let discard = store.begin(&job, "Project", "", &input).await?;
+        let discard = store.begin(&job, "Project", "", &input, None).await?;
         store
             .finish(&discard, Status::Succeeded, "Reset", &[])
             .await?;

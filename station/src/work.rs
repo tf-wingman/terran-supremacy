@@ -144,7 +144,7 @@ pub struct Launch {
 impl Launch {
     pub fn validate(&self) -> Result<(), &'static str> {
         if let Some(id) = &self.report_from
-            && (!matches!(self.job.task, Task::Repair | Task::Implement)
+            && (!matches!(self.job.task, Task::Repair | Task::Implement | Task::Test)
                 || id.len() != 36
                 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
         {
@@ -220,8 +220,16 @@ impl Status {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Trial {
+    pub proposal: String,
+    pub base: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Run {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial: Option<Trial>,
     /// Whole seconds spent in the worker. Stops on completion, before review.
     #[serde(default)]
     pub elapsed: u64,
@@ -632,6 +640,10 @@ mod tests {
         assert_eq!(old.report_from, r.report_from);
         r.job.task = Task::Implement;
         assert!(r.validate().is_ok());
+        r.job.task = Task::Test;
+        assert!(r.validate().is_ok());
+        r.job.task = Task::Build;
+        assert!(r.validate().is_err());
         r.job.task = Task::Research;
         assert!(r.validate().is_err());
         r.report_from = None;

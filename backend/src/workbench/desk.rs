@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use station::{
     Station,
-    work::{Board, Decision, Job, Launch, Model, Scope, Status, Task},
+    work::{Board, Decision, Job, Launch, Model, Scope, Status, Task, Trial},
 };
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{
@@ -120,6 +120,18 @@ impl Desk {
             .as_ref()
             .map(|label| format!("{scope} / {label}"))
             .unwrap_or_else(|| scope.to_owned());
+        let (scope, tree, trial) = if job.task == Task::Test
+            && let Some(id) = &report_from
+        {
+            let (owner, candidate) = self.store.candidate(id, &tree).await?;
+            let trial = Trial {
+                proposal: id.clone(),
+                base: tree.fingerprint(),
+            };
+            (owner, candidate, Some(trial))
+        } else {
+            (scope, tree, None)
+        };
         let source = tree.fingerprint();
         let prompt = if job.task.agent() {
             let diagnostics = if matches!(job.task, Task::Repair | Task::Review) {
@@ -141,7 +153,10 @@ impl Desk {
         } else {
             String::new()
         };
-        let key = self.store.begin(&job, &scope, &prompt, &source).await?;
+        let key = self
+            .store
+            .begin(&job, &scope, &prompt, &source, trial)
+            .await?;
         let (tx, rx) = oneshot::channel();
         active.insert(
             key.clone(),

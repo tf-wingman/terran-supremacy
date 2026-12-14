@@ -372,6 +372,7 @@ mod tests {
         let t = Teams::open(&d, &s).unwrap();
         let board = &mut d.panel.board;
         board.runs.push(station::work::Run {
+            trial: None,
             id: "pending".into(),
             job: t.template().clone(),
             status: Status::Proposed,

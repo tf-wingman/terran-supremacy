@@ -232,6 +232,7 @@ mod tests {
         Details {
             checks: vec![],
             run: station::work::Run {
+                trial: None,
                 elapsed: 65,
                 source: None,
                 id: "run".into(),

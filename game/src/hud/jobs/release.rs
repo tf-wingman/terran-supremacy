@@ -53,7 +53,7 @@ fn events(board: &Board) -> [Event; 2] {
         .runs
         .iter()
         .take_while(|r| r.job.task != Task::Discard || r.status != Status::Succeeded)
-        .find(|r| r.job.task == Task::Test);
+        .find(|r| r.job.task == Task::Test && r.trial.is_none());
     let preview = board.runs.iter().find(|r| {
         matches!(
             r.job.task,
@@ -105,6 +105,7 @@ mod tests {
     use station::work::Job;
     fn run(task: Task, source: &str) -> Run {
         Run {
+            trial: None,
             id: String::new(),
             job: Job {
                 revision: 5,
@@ -121,6 +122,22 @@ mod tests {
             phase: None,
             impact: default(),
         }
+    }
+    #[test]
+    fn proposed_work_cannot_certify_or_obscure_a_release() {
+        let mut trial = run(Task::Test, "candidate");
+        trial.trial = Some(station::work::Trial {
+            proposal: "example".into(),
+            base: "approved".into(),
+        });
+        let mut board = Board {
+            source: "approved".into(),
+            runs: vec![trial],
+            ..Default::default()
+        };
+        assert_eq!(events(&board)[0].text, "No recent run");
+        board.runs.push(run(Task::Test, "approved"));
+        assert_eq!(events(&board)[0].color, MINT);
     }
     #[test]
     fn only_full_tests_and_live_events_identify_a_release() {
