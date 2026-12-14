@@ -1,5 +1,6 @@
 //! Controller-only navigation. HUD rows and controller activation share one list.
 pub mod desk;
+pub mod jobs;
 mod modules;
 use crate::{
     flight::{Flight, Pad},
@@ -681,6 +682,7 @@ impl Deck {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct Controls<'w, 's> {
+    jobs: NonSendMut<'w, jobs::Jobs>,
     mic: NonSendMut<'w, crate::voice::Microphone>,
     view: ResMut<'w, Flight>,
     sync: ResMut<'w, SyncState>,
@@ -987,6 +989,11 @@ fn control(
     city: Res<City>,
 ) {
     controls.inbox.poll(&mut deck, &city.0, &mut controls.sync);
+    if city.0.project.is_some() {
+        controls
+            .jobs
+            .poll(&mut deck, &mut controls.sync, time.delta_secs());
+    }
     controls.input(&mut deck, &pad, &city.0, time.delta_secs().min(0.06));
     let mut next = Preview::default();
     deck.update_preview(&mut next, &city.0);
@@ -1007,6 +1014,7 @@ pub struct DeckPlugin;
 impl Plugin for DeckPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Deck>()
+            .insert_non_send_resource(jobs::Jobs::default())
             .insert_non_send_resource(crate::voice::Microphone::default())
             .insert_non_send_resource(Inbox::default())
             .add_systems(Update, control.in_set(DeckInput));

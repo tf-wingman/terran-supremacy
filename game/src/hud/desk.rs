@@ -1,4 +1,5 @@
 use super::*;
+use crate::deck::jobs::Tab;
 use crate::{
     deck::desk::{Desk, Field},
     voice::Phase,
@@ -34,7 +35,26 @@ impl Glass {
         self.ps(x + 381., y + 65., "L1");
         self.ps(x + 419., y + 65., "R1");
         self.line([x + 21., y + 98.], [x + 443., y + 98.], 1., pale(72));
-        self.brief(d, s, x, y + 109., h - 127.);
+        for (i, tab) in Tab::ALL.iter().enumerate() {
+            let left = x + 16. + i as f32 * 108.;
+            let selected = d.panel.tab == *tab;
+            self.text(
+                left + 54.,
+                y + 122.,
+                A::CENTER_CENTER,
+                tab.name(),
+                17.,
+                if selected { AMBER } else { GREY },
+            );
+            if selected {
+                self.line([left + 8., y + 141.], [left + 100., y + 141.], 2., GOLD);
+            }
+        }
+        if d.panel.tab == Tab::Brief {
+            self.brief(d, s, x, y + 153., h - 171.);
+        } else {
+            self.jobs(d, s, x, y + 153., h - 171.);
+        }
     }
 
     fn brief(&self, d: &Desk, s: &Station, x: f32, y: f32, h: f32) {

@@ -34,6 +34,7 @@ impl Field {
 
 #[derive(Default)]
 pub struct Desk {
+    pub panel: jobs::Panel,
     pub scope: Option<Id>,
     pub row: usize,
     pub voice: Option<Field>,
@@ -49,6 +50,9 @@ pub struct Desk {
 impl Desk {
     pub fn enter(&mut self, scope: Option<Id>, s: &Station) {
         self.cancel();
+        self.panel.tab = jobs::Tab::Brief;
+        self.panel.error = None;
+        self.panel.pending = None;
         self.row = 0;
         self.scope = scope.filter(|&id| s.role(id).is_some());
         self.revision = s.revision;
@@ -145,17 +149,16 @@ impl Desk {
             .chain(s.structures.iter().map(|n| Some(n.id)))
             .collect();
         let i = ids.iter().position(|&id| id == self.scope).unwrap_or(0);
-        self.enter(
-            ids[(i as i32 + step).rem_euclid(ids.len() as i32) as usize],
-            s,
-        );
+        self.scope = ids[(i as i32 + step).rem_euclid(ids.len() as i32) as usize];
+        self.row = 0;
+        self.cancel();
         if let Some(id) = self.scope {
             f.focus(s, id);
         } else {
             f.home();
         }
     }
-    fn move_row(&mut self, p: &Pad, len: usize) {
+    pub(super) fn move_row(&mut self, p: &Pad, len: usize) {
         let stick = p.left.y.abs() > 0.52;
         let step = if stick && !self.held {
             -(p.left.y.signum() as i32)
@@ -189,6 +192,9 @@ impl Controls<'_, '_> {
             }
         }
         if !p.connected || p.circle || p.options {
+            if desk.panel.pending.take().is_some() {
+                return;
+            }
             if desk.voice.is_some() || desk.remove.is_some() {
                 desk.cancel();
                 mic.cancel();
@@ -210,11 +216,25 @@ impl Controls<'_, '_> {
             }
             return;
         }
+        if desk.panel.pending.is_some() || desk.panel.busy {
+            self.jobs.action(desk, s, p);
+            return;
+        }
+        if p.x != 0 {
+            desk.panel.tab = desk.panel.tab.step(p.x);
+            desk.panel.error = None;
+            desk.row = 0;
+            return;
+        }
         if p.cycle != 0 {
             desk.cycle(s, &mut self.view, p.cycle);
             return;
         }
         self.view.orbit(p.right, dt);
+        if desk.panel.tab != jobs::Tab::Brief {
+            self.jobs.action(desk, s, p);
+            return;
+        }
         let fields = desk.fields(s);
         desk.move_row(p, fields.len());
         if p.square {

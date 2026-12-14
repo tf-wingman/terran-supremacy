@@ -1,0 +1,205 @@
+use super::*;
+use crate::deck::{desk::Desk, jobs::Tab};
+use station::work::{Status, Task};
+
+fn hint(task: Task) -> &'static str {
+    match task {
+        Task::Contract => {
+            "Plan shared interfaces and checks in CONTRACT.md. Review this before independent teams start."
+        }
+        Task::Implement => {
+            "Create or extend the software described by the station and its accepted notes. Review the proposed files before applying them."
+        }
+        Task::Review => {
+            "Check code against the station and recent diagnostics. Produce findings without changing files."
+        }
+        Task::Repair => {
+            "Use recent test and runtime diagnostics to propose a repair in this scope."
+        }
+        Task::Build => {
+            "Build the reviewed sources with Docker and start the connected services. Only the web application is published."
+        }
+        Task::Test => {
+            "Build a disposable copy with fresh databases. Run the application checks and remove the test containers."
+        }
+        Task::Logs => "Read the latest container output for this application.",
+        Task::Stop => "Stop this project's containers. Keep files, images and persistent volumes.",
+        Task::Discard => {
+            "Permanently delete this project's managed source files, containers, images and data volumes. Retain the station, notes and run history."
+        }
+    }
+}
+
+impl Glass {
+    pub(super) fn jobs(&self, d: &Desk, s: &Station, x: f32, y: f32, h: f32) {
+        let p = &d.panel;
+        let runs = &p.board.runs;
+        let tasks = p.tasks();
+        let count = (h / 48.).floor() as usize;
+        let start = (d.row + 1).saturating_sub(count);
+        if p.length() == 0 {
+            self.text(x + 28., y + 28., A::LEFT_CENTER, "No runs yet", 18., GREY);
+        }
+        for i in (start..p.length()).take(count) {
+            let (label, tag) = if p.tab == Tab::Runs {
+                let run = &runs[i];
+                (
+                    format!("{}  /  {}", run.job.task.name(), run.scope),
+                    run.status.name(),
+                )
+            } else if let Some(task) = tasks.get(i) {
+                (
+                    task.name().to_string(),
+                    if task == &Task::Discard {
+                        "PURGE"
+                    } else if !task.agent() || task == &Task::Contract || d.scope.is_none() {
+                        "PROJECT"
+                    } else {
+                        "SERVICE"
+                    },
+                )
+            } else if i == tasks.len() {
+                ("Model".into(), p.model.as_str())
+            } else {
+                ("Reasoning".into(), p.effort.as_str())
+            };
+            let selected = i == d.row;
+            let y = y + 24. + (i - start) as f32 * 48.;
+            if selected {
+                self.box_at(
+                    x + 16.,
+                    y - 21.,
+                    432.,
+                    42.,
+                    if tag == "PURGE" { ROSE } else { AMBER },
+                );
+            }
+            self.text(
+                x + 30.,
+                y,
+                A::LEFT_CENTER,
+                &shorten(&label, 28),
+                18.,
+                if selected { BASE } else { WHITE },
+            );
+            self.text(
+                x + 430.,
+                y,
+                A::RIGHT_CENTER,
+                &shorten(tag, 24),
+                13.,
+                if selected {
+                    BASE
+                } else if tag == "PURGE" || tag == "Failed" {
+                    ROSE
+                } else {
+                    GREY
+                },
+            );
+        }
+
+        let mut warning = false;
+        let (headline, caption, body) = if let Some(e) = &p.error {
+            warning = true;
+            ("Request failed".into(), "WORKBENCH".into(), e.clone())
+        } else if p.busy {
+            (
+                "Sending request".into(),
+                "WORKBENCH".into(),
+                "Waiting for the station server.".into(),
+            )
+        } else if p.tab == Tab::Runs {
+            if let Some(r) = runs.get(d.row) {
+                warning = r.status == Status::Failed;
+                (
+                    r.job.task.name().into(),
+                    format!(
+                        "R{:03}   /   {}   /   {}",
+                        r.job.revision,
+                        shorten(&r.scope, 22),
+                        r.status.name()
+                    ),
+                    format!(
+                        "{}\n{} changed files",
+                        shorten(&r.activity, 120),
+                        r.files.len()
+                    ),
+                )
+            } else {
+                (
+                    "Run history".into(),
+                    "WORKBENCH".into(),
+                    "Select an action under Codex or Docker to start a run.".into(),
+                )
+            }
+        } else if let Some(task) = p
+            .pending
+            .as_ref()
+            .map(|job| job.task)
+            .or_else(|| tasks.get(d.row).copied())
+        {
+            warning = task == Task::Discard;
+            let label = if p.pending.is_some() {
+                format!("{}?", task.name())
+            } else {
+                task.name().into()
+            };
+            let scope = if !task.agent() || task == Task::Contract || d.scope.is_none() {
+                &s.name
+            } else {
+                d.scope_name(s)
+            };
+            let dest = if task.agent() {
+                format!("{}   /   {}", p.model, p.effort)
+            } else {
+                p.board.address.clone()
+            };
+            (
+                label,
+                format!("{}    /    {}", shorten(scope, 24), dest),
+                hint(task).to_owned(),
+            )
+        } else {
+            ("Codex settings".to_owned(),format!("{} AVAILABLE MODELS",p.board.models.len()),"Press Cross to cycle through supported options. The choice applies to the next job.".to_owned())
+        };
+        let w = 604.;
+        let x = self.w - w - 36.;
+        let y = self.h - 306.;
+        self.pane(x, y, w, 228.);
+        self.text(
+            x + 25.,
+            y + 30.,
+            A::LEFT_CENTER,
+            &shorten(&caption, 64),
+            14.,
+            if warning { ROSE } else { AMBER },
+        );
+        self.text(x + 25., y + 75., A::LEFT_CENTER, &headline, 29., WHITE);
+        self.paragraph(
+            self.rect(x + 25., y + 106., w - 50., 114.),
+            &body,
+            18.,
+            WHITE,
+            0.,
+        );
+        if let Some(job) = &p.pending {
+            self.legend(&[
+                if job.task == Task::Discard {
+                    ("S", "Delete files and volumes")
+                } else {
+                    ("X", "Confirm")
+                },
+                ("O", "Cancel"),
+            ]);
+        } else if p.tab == Tab::Runs {
+            self.legend(&[("D-PAD", "Tabs and rows"), ("O", "Back")]);
+        } else {
+            self.legend(&[
+                ("L1 R1", "Scope"),
+                ("D-PAD", "Tabs and rows"),
+                ("X", "Choose"),
+                ("O", "Back"),
+            ]);
+        }
+    }
+}

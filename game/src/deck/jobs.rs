@@ -1,0 +1,318 @@
+//! Keep read requests independent of controller actions. A status refresh must
+//! never consume a button press or undo the operator's current selection.
+use super::*;
+use station::work::{Board, Job, Model, Status, Task};
+
+type Reply<T> = Receiver<Result<T, String>>;
+fn send<T: Send + 'static>(
+    mut req: ehttp::Request,
+    parse: fn(&[u8]) -> Result<T, String>,
+) -> Reply<T> {
+    let (tx, rx) = mpsc::channel();
+    req.timeout = Some(Duration::from_secs(30));
+    ehttp::fetch(req, move |r| {
+        let result = r.map_err(|_| "Workbench unreachable".into()).and_then(|r| {
+            if !r.ok {
+                return Err(r.text().unwrap_or("Workbench request failed").into());
+            }
+            parse(&r.bytes)
+        });
+        let _ = tx.send(result);
+    });
+    rx
+}
+
+#[derive(Default)]
+pub struct Jobs {
+    board: Option<Reply<Board>>,
+    launched: Option<Reply<String>>,
+    refresh: f32,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Brief,
+    Codex,
+    Runs,
+    Docker,
+}
+impl Tab {
+    pub const ALL: [Self; 4] = [Self::Brief, Self::Codex, Self::Runs, Self::Docker];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Brief => "Brief",
+            Self::Codex => "Codex",
+            Self::Runs => "Runs",
+            Self::Docker => "Docker",
+        }
+    }
+    pub fn step(self, step: i32) -> Self {
+        Self::ALL[(self as i32 + step).rem_euclid(Self::ALL.len() as i32) as usize]
+    }
+}
+
+#[derive(Default)]
+pub struct Panel {
+    pub tab: Tab,
+    pub board: Board,
+    pub model: String,
+    pub effort: String,
+    pub pending: Option<Job>,
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+impl Panel {
+    pub fn model(&self) -> Option<&Model> {
+        self.board.models.iter().find(|m| m.id == self.model)
+    }
+
+    fn update(&mut self, board: Board) {
+        self.board = board;
+        if self.model().is_none() {
+            self.model = self
+                .board
+                .models
+                .first()
+                .map(|m| m.id.clone())
+                .unwrap_or_default();
+        }
+        self.select_effort();
+    }
+
+    fn select_effort(&mut self) {
+        if let Some(m) = self.model()
+            && !m.efforts.contains(&self.effort)
+        {
+            self.effort = m
+                .efforts
+                .iter()
+                .find(|e| *e == "medium")
+                .or_else(|| m.efforts.first())
+                .cloned()
+                .unwrap_or_default();
+        }
+    }
+    pub fn counts(&self) -> (usize, usize) {
+        let count = |status| {
+            self.board
+                .runs
+                .iter()
+                .filter(|r| r.status == status)
+                .count()
+        };
+        (count(Status::Running), count(Status::Proposed))
+    }
+    pub fn tasks(&self) -> &'static [Task] {
+        use Task::*;
+        match self.tab {
+            Tab::Codex => &[Contract, Implement, Review, Repair],
+            Tab::Docker => &[Build, Test, Logs, Stop, Discard],
+            _ => &[],
+        }
+    }
+    pub fn length(&self) -> usize {
+        match self.tab {
+            Tab::Codex => self.tasks().len() + 2,
+            Tab::Runs => self.board.runs.len(),
+            _ => self.tasks().len(),
+        }
+    }
+    fn select(&mut self, row: usize, revision: i64, scope: Option<Id>) {
+        if let Some(&task) = self.tasks().get(row) {
+            if task.agent() && (self.model().is_none() || self.effort.is_empty()) {
+                self.error = Some("Codex unavailable. Check the local worker sign-in.".into());
+                return;
+            }
+            self.pending = Some(Job {
+                revision,
+                task,
+                subject: if task.agent() && task != Task::Contract {
+                    scope
+                } else {
+                    None
+                },
+                model: if task.agent() {
+                    self.model.clone()
+                } else {
+                    String::new()
+                },
+                effort: if task.agent() {
+                    self.effort.clone()
+                } else {
+                    String::new()
+                },
+            });
+        } else if self.tab == Tab::Codex {
+            if row == self.tasks().len() {
+                let models = &self.board.models;
+                if let Some(i) = models.iter().position(|m| m.id == self.model) {
+                    self.model = models[(i + 1) % models.len()].id.clone();
+                    self.select_effort();
+                }
+            } else if let Some(m) = self.model()
+                && let Some(i) = m.efforts.iter().position(|e| e == &self.effort)
+            {
+                self.effort = m.efforts[(i + 1) % m.efforts.len()].clone();
+            }
+        }
+    }
+}
+
+impl Jobs {
+    pub fn poll(&mut self, deck: &mut Deck, sync: &mut SyncState, dt: f32) {
+        let d = &mut deck.desk;
+        let panel = &mut d.panel;
+        if let Some(Ok(result)) = self.launched.as_ref().map(Receiver::try_recv) {
+            self.launched = None;
+            panel.busy = false;
+            self.refresh = 0.;
+            self.board = None;
+            match result {
+                Ok(_) => {
+                    panel.tab = Tab::Runs;
+                    d.row = 0;
+                    sync.show("Job started");
+                }
+                Err(e) => {
+                    sync.show(e.clone());
+                    panel.error = Some(e);
+                }
+            }
+        }
+        if let Some(Ok(result)) = self.board.as_ref().map(Receiver::try_recv) {
+            self.board = None;
+            match result {
+                Ok(board) => {
+                    if panel.tab == Tab::Runs
+                        && let Some(selected) = panel.board.runs.get(d.row)
+                    {
+                        d.row = board
+                            .runs
+                            .iter()
+                            .position(|r| r.id == selected.id)
+                            .unwrap_or(0);
+                    }
+                    panel.update(board);
+                }
+                Err(e) => panel.error = Some(e),
+            }
+            self.refresh = if panel.counts().0 > 0 {
+                1.6
+            } else if deck.page == Page::Desk {
+                3.
+            } else {
+                6.
+            };
+        }
+        self.refresh -= dt;
+        if self.refresh <= 0. && self.board.is_none() && sync.online {
+            self.board = Some(send(
+                ehttp::Request::get(format!("{}/api/work", link::base())),
+                |b| serde_json::from_slice(b).map_err(|_| "Invalid job history".into()),
+            ));
+        }
+    }
+    pub fn action(&mut self, desk: &mut desk::Desk, s: &Station, p: &Pad) {
+        let panel = &mut desk.panel;
+        if panel.busy {
+            return;
+        }
+        if let Some(job) = &panel.pending {
+            if job.revision != s.revision {
+                panel.pending = None;
+                panel.error = Some("Station changed. Review again.".into());
+            } else if if job.task == Task::Discard {
+                p.square
+            } else {
+                p.cross
+            } {
+                self.launched = Some(send(
+                    link::post("/api/work", serde_json::to_vec(job).unwrap()),
+                    |d| String::from_utf8(d.to_vec()).map_err(|_| "Invalid job id".into()),
+                ));
+                panel.pending = None;
+                panel.busy = true;
+            }
+            return;
+        }
+        desk.move_row(p, desk.panel.length());
+        let panel = &mut desk.panel;
+        if p.y != 0 || p.cross {
+            panel.error = None;
+        }
+        if p.cross {
+            panel.select(desk.row, s.revision, desk.scope);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn select_jobs_by_role_and_keep_the_selected_model_across_polls() {
+        let board = Board {
+            models: vec![
+                Model {
+                    id: "one".into(),
+                    efforts: vec!["low".into(), "medium".into()],
+                },
+                Model {
+                    id: "two".into(),
+                    efforts: vec!["high".into()],
+                },
+            ],
+            ..default()
+        };
+        let mut panel = Panel {
+            tab: Tab::Codex,
+            ..default()
+        };
+        panel.update(board.clone());
+        panel.select(1, 5, Some(2));
+        let job = panel.pending.take().unwrap();
+        assert_eq!(job.task, Task::Implement);
+        assert_eq!(job.subject, Some(2));
+        assert_eq!(job.effort, "medium");
+        panel.select(4, 5, Some(2));
+        panel.update(board);
+        panel.select(0, 5, Some(2));
+        let job = panel.pending.take().unwrap();
+        assert_eq!(job.subject, None);
+        assert_eq!(job.model, "two");
+        assert_eq!(job.effort, "high");
+        panel.tab = Tab::Docker;
+        panel.select(4, 8, Some(2));
+        let job = panel.pending.take().unwrap();
+        assert_eq!(job.subject, None);
+        assert!(job.model.is_empty());
+        assert_eq!(job.task, Task::Discard);
+    }
+
+    #[test]
+    fn discard_and_stale_revisions_do_not_launch_on_cross() {
+        let mut d = desk::Desk::default();
+        d.panel.tab = Tab::Docker;
+        let mut jobs = Jobs::default();
+        let mut s = Station::workspace();
+        d.panel.select(4, s.revision, None);
+        let p = Pad {
+            cross: true,
+            ..default()
+        };
+        jobs.action(&mut d, &s, &p);
+        assert!(jobs.launched.is_none() && d.panel.pending.is_some());
+        s.revision += 1;
+        jobs.action(
+            &mut d,
+            &s,
+            &Pad {
+                square: true,
+                ..default()
+            },
+        );
+        assert!(jobs.launched.is_none() && d.panel.pending.is_none());
+    }
+}

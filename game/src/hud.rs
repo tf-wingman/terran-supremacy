@@ -1,5 +1,6 @@
 //! Resolution-independent flight instrumentation and controller menus.
 mod desk;
+mod jobs;
 use crate::{
     deck::{Deck, Page},
     flight::{Flight, Pad},
