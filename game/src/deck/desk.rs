@@ -2,6 +2,7 @@
 use super::*;
 use crate::voice::{Microphone, Phase};
 mod selection;
+mod spelling;
 use selection::Selection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +160,8 @@ impl Desk {
         };
         if let Some(sel) = &mut self.selection {
             sel.step(p.x, p.y);
-            if p.cross {
+            if p.cross || p.triangle {
+                sel.spelling = p.triangle;
                 self.draft = None;
                 self.error = mic.open().err();
                 self.phase = mic.phase;
@@ -213,11 +215,12 @@ impl Desk {
             match result {
                 Ok(text) => {
                     if let Some(sel) = &self.selection {
-                        if let Some(revised) = sel.revised(Some(&text)) {
-                            self.draft = Some(field.normalize(&revised));
-                            self.undo = self.selection.take().map(Selection::original);
-                        } else {
-                            self.error = Some("Try a shorter replacement".into());
+                        match sel.replace(&text) {
+                            Ok(revised) => {
+                                self.draft = Some(field.normalize(&revised));
+                                self.undo = self.selection.take().map(Selection::original);
+                            }
+                            Err(why) => self.error = Some(why),
                         }
                     } else {
                         self.draft = Some(field.normalize(&text));

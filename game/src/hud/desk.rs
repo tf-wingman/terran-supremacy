@@ -203,6 +203,14 @@ impl Glass {
                     "Allow microphone access to continue.".into(),
                     GREY,
                 ),
+                Phase::Live if d.selection.as_ref().is_some_and(|s| s.spelling) => (
+                    "Spell a name",
+                    format!(
+                        "{:.1} s    /    26 s\n\nSay “capital Delta, Echo, Victor, dash, two” for Dev-2.\nUse caps or lowercase, dot, dash and underscore.\n\nAlpha   Bravo   Charlie   Delta   Echo   Foxtrot\nGolf   Hotel   India   Juliet   Kilo   Lima   Mike\nNovember   Oscar   Papa   Quebec   Romeo\nSierra   Tango   Uniform   Victor   Whiskey   X-ray\nYankee   Zulu",
+                        d.seconds
+                    ),
+                    ROSE,
+                ),
                 Phase::Live => (
                     if d.selection.is_some() {
                         "Say the replacement"
@@ -268,10 +276,11 @@ impl Glass {
                 ("LEFT RIGHT", "Word"),
                 ("DOWN UP", "Extend or shrink"),
                 ("X", "Replace"),
+                ("T", "Spell name"),
                 ("O", "Back"),
             ];
             if sel.revised(None).is_some() {
-                buttons.insert(3, ("S", "Delete"));
+                buttons.insert(4, ("S", "Delete"));
             }
             self.legend(&buttons);
         } else if review {

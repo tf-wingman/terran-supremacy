@@ -5,6 +5,7 @@ pub struct Selection {
     spans: Vec<std::ops::Range<usize>>,
     first: usize,
     last: usize,
+    pub spelling: bool,
 }
 impl Selection {
     pub fn start(text: &str, step: i32) -> Option<Self> {
@@ -26,6 +27,7 @@ impl Selection {
             spans,
             first,
             last: first,
+            spelling: false,
         })
     }
     pub fn step(&mut self, x: i32, y: i32) {
@@ -46,13 +48,29 @@ impl Selection {
         self.original
     }
 
+    pub fn replace(&self, text: &str) -> Result<String, String> {
+        let name;
+        let value = if self.spelling {
+            name = super::spelling::identifier(text)?;
+            &name
+        } else {
+            text
+        };
+        self.revised(Some(value))
+            .ok_or_else(|| "Try a shorter replacement".into())
+    }
+
     pub fn revised(&self, replacement: Option<&str>) -> Option<String> {
         let (left, selected, right) = self.parts();
         let result = if let Some(text) = replacement {
             // A short second recording commonly adds a full stop. Keep
             // the punctuation of the original phrase at the splice.
             let marks = ['.', ',', '!', '?', ':', ';'];
-            let part = text.trim().trim_end_matches(marks);
+            let part = if self.spelling {
+                text
+            } else {
+                text.trim().trim_end_matches(marks)
+            };
             if part.is_empty() {
                 return None;
             }
@@ -87,6 +105,23 @@ mod tests {
         assert_eq!(sel.parts().1, "Génère");
         sel.step(-1, 0);
         assert_eq!(sel.parts().1, "exporte.");
+    }
+    #[test]
+    fn spelling_is_explicit_and_keeps_the_surrounding_transcript() {
+        let mut sel = Selection::start("Load a new model, then test.", 1).unwrap();
+        sel.step(2, 0);
+        sel.step(0, 1);
+        assert_eq!(
+            sel.replace("Echo Delta.").unwrap(),
+            "Load a Echo Delta, then test."
+        );
+        sel.spelling = true;
+        assert!(sel.replace("Echo question.").is_err());
+        assert_eq!(
+            sel.replace("Capital Delta Echo Victor.").unwrap(),
+            "Load a Dev, then test."
+        );
+        assert_eq!(sel.original(), "Load a new model, then test.");
     }
     #[test]
     fn block_empty_or_oversize_rewrites() {
