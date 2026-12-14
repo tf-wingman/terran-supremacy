@@ -53,6 +53,7 @@ impl Desk {
         self.panel.tab = jobs::Tab::Brief;
         self.panel.error = None;
         self.panel.pending = None;
+        self.panel.reader = None;
         self.row = 0;
         self.scope = scope.filter(|&id| s.role(id).is_some());
         self.revision = s.revision;
@@ -190,6 +191,10 @@ impl Controls<'_, '_> {
                 sync.show("Station changed. Select the field again.");
                 return;
             }
+        }
+        if desk.panel.reader.is_some() {
+            self.jobs.read(&mut desk.panel, p, dt);
+            return;
         }
         if !p.connected || p.circle || p.options {
             if desk.panel.pending.take().is_some() {

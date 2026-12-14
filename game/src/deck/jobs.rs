@@ -1,6 +1,7 @@
 //! Keep read requests independent of controller actions. A status refresh must
 //! never consume a button press or undo the operator's current selection.
 use super::*;
+pub mod review;
 use station::work::{Board, Job, Model, Status, Task};
 
 type Reply<T> = Receiver<Result<T, String>>;
@@ -24,6 +25,8 @@ fn send<T: Send + 'static>(
 
 #[derive(Default)]
 pub struct Jobs {
+    review: review::Review,
+    focus: Option<String>,
     board: Option<Reply<Board>>,
     launched: Option<Reply<String>>,
     refresh: f32,
@@ -54,6 +57,7 @@ impl Tab {
 
 #[derive(Default)]
 pub struct Panel {
+    pub reader: Option<review::Reader>,
     pub tab: Tab,
     pub board: Board,
     pub model: String,
@@ -164,14 +168,19 @@ impl Jobs {
     pub fn poll(&mut self, deck: &mut Deck, sync: &mut SyncState, dt: f32) {
         let d = &mut deck.desk;
         let panel = &mut d.panel;
+        if self.review.poll(panel, sync) {
+            self.refresh = 0.;
+            self.board = None;
+        }
         if let Some(Ok(result)) = self.launched.as_ref().map(Receiver::try_recv) {
             self.launched = None;
             panel.busy = false;
             self.refresh = 0.;
             self.board = None;
             match result {
-                Ok(_) => {
+                Ok(id) => {
                     panel.tab = Tab::Runs;
+                    self.focus = Some(id);
                     d.row = 0;
                     sync.show("Job started");
                 }
@@ -186,15 +195,19 @@ impl Jobs {
             match result {
                 Ok(board) => {
                     if panel.tab == Tab::Runs
-                        && let Some(selected) = panel.board.runs.get(d.row)
+                        && let Some(selected) = self
+                            .focus
+                            .take()
+                            .or_else(|| panel.board.runs.get(d.row).map(|r| r.id.clone()))
                     {
                         d.row = board
                             .runs
                             .iter()
-                            .position(|r| r.id == selected.id)
+                            .position(|r| r.id == selected)
                             .unwrap_or(0);
                     }
                     panel.update(board);
+                    self.review.update(panel);
                 }
                 Err(e) => panel.error = Some(e),
             }
@@ -243,7 +256,13 @@ impl Jobs {
             panel.error = None;
         }
         if p.cross {
-            panel.select(desk.row, s.revision, desk.scope);
+            if panel.tab == Tab::Runs {
+                if let Some(id) = panel.board.runs.get(desk.row).map(|r| r.id.clone()) {
+                    self.review.show(panel, &id);
+                }
+            } else {
+                panel.select(desk.row, s.revision, desk.scope);
+            }
         }
     }
 }

@@ -192,7 +192,7 @@ impl Glass {
                 ("O", "Cancel"),
             ]);
         } else if p.tab == Tab::Runs {
-            self.legend(&[("D-PAD", "Tabs and rows"), ("O", "Back")]);
+            self.legend(&[("D-PAD", "Tabs and rows"), ("X", "Inspect"), ("O", "Back")]);
         } else {
             self.legend(&[
                 ("L1 R1", "Scope"),

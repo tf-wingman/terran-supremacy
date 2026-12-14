@@ -1,0 +1,136 @@
+use super::*;
+use crate::deck::jobs::review::{Reader, TABS};
+use station::work::Decision;
+
+fn paint_diff(line: &str) -> C {
+    if line.starts_with("+++") || line.starts_with("---") {
+        AMBER
+    } else if line.starts_with('+') {
+        MINT
+    } else if line.starts_with('-') {
+        ROSE
+    } else if line.starts_with("@@") {
+        GREY
+    } else {
+        WHITE
+    }
+}
+
+impl Glass {
+    pub(super) fn review(&self, r: &Reader, revision: i64) {
+        let w = 1100.;
+        let h = self.h - 191.;
+        let x = (self.w - w) * 0.5;
+        let y = 114.;
+        self.pane(x, y, w, h);
+        if r.loading || r.report.is_none() {
+            self.text(
+                x + 28.,
+                y + 42.,
+                A::LEFT_CENTER,
+                &shorten(r.error.as_deref().unwrap_or("Waiting for station…"), 86),
+                19.,
+                WHITE,
+            );
+            self.legend(&[("O", "Back")]);
+            return;
+        }
+        let run = &r.report.as_ref().unwrap().run;
+        let title = format!("{}   /   {}", run.job.task.name(), shorten(&run.scope, 28));
+        self.text(x + 26., y + 37., A::LEFT_CENTER, &title, 24., WHITE);
+        let tag = format!(
+            "R{:03}   /   {}   /   {} FILES",
+            run.job.revision,
+            run.status.name().to_uppercase(),
+            run.files.len()
+        );
+        self.text(
+            x + w - 86.,
+            y + 37.,
+            A::RIGHT_CENTER,
+            &tag,
+            14.,
+            if run.job.revision == revision {
+                AMBER
+            } else {
+                ROSE
+            },
+        );
+        let visible = ((h - 130.) / 20.).floor() as usize;
+        let start = (r.scroll as usize).min(r.lines.len().saturating_sub(visible));
+        for (i, tab) in TABS.iter().enumerate() {
+            let a = x + 25. + i as f32 * 130.;
+            self.text(
+                a,
+                y + 84.,
+                A::LEFT_CENTER,
+                tab,
+                18.,
+                if i == r.tab { AMBER } else { GREY },
+            );
+            if i == r.tab {
+                self.line([a, y + 101.], [a + 96., y + 101.], 2., AMBER);
+            }
+        }
+        self.text(
+            x + w - 33.,
+            y + 84.,
+            A::RIGHT_CENTER,
+            &format!(
+                "{}–{}   /   {}",
+                start + 1,
+                (start + visible).min(r.lines.len()),
+                r.lines.len()
+            ),
+            14.,
+            GREY,
+        );
+        let font = FontId::monospace(15.5 * self.k);
+        for (n, line) in r.lines.iter().skip(start).take(visible).enumerate() {
+            let pos = self.at(x + 26., y + 117. + n as f32 * 20.);
+            self.p.text(
+                pos,
+                A::LEFT_TOP,
+                line,
+                font.clone(),
+                if r.tab == 1 { paint_diff(line) } else { WHITE },
+            );
+        }
+        let mut legend = vec![("D-PAD", "Page / tab"), ("LS", "Scroll"), ("RS", "Fast")];
+        if r.tab == 1 {
+            legend.push(("L1 R1", "File"));
+        }
+        if r.can_apply() {
+            legend.push(("X", "Apply"));
+        }
+        if let Some(decision) = r.alternative() {
+            legend.push((
+                "S",
+                if matches!(decision, Decision::Cancel) {
+                    "Cancel job"
+                } else {
+                    "Decline"
+                },
+            ));
+        }
+        legend.push(("O", "Back"));
+        if let Some(decision) = r.confirm {
+            let question = match decision {
+                Decision::Apply => {
+                    if run.job.revision == revision {
+                        "Apply the proposed changes to the workspace?"
+                    } else {
+                        "The station has changed. Apply this earlier proposal?"
+                    }
+                }
+                Decision::Reject => "Decline the proposed files?",
+                Decision::Cancel => "Stop this Codex worker?",
+            };
+            self.box_at(x + 1., y + h - 94., w - 2., 84., BASE);
+            self.text(x + 27., y + h - 52., A::LEFT_CENTER, question, 23., AMBER);
+            self.legend(&[("X", "Confirm"), ("O", "Back")]);
+        } else {
+            self.legend(&legend);
+        }
+    }
+}

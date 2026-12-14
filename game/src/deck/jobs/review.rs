@@ -1,0 +1,296 @@
+//! Read a stable run by its server id, even if another worker finishes first.
+use super::*;
+use station::work::{Decision, Report as Details};
+
+#[derive(Default)]
+pub struct Reader {
+    pub report: Option<Details>,
+    pub tab: usize,
+    pub scroll: f32,
+    pub lines: Vec<String>,
+    pub confirm: Option<Decision>,
+    pub loading: bool,
+    pub error: Option<String>,
+    files: Vec<usize>,
+    saw_diff: bool,
+}
+pub const TABS: [&str; 3] = ["Summary", "Changes", "Input"];
+pub const WIDTH: usize = 105;
+
+impl Reader {
+    pub fn open(&mut self, report: Details) {
+        self.loading = false;
+        self.report = Some(report);
+        self.reflow();
+    }
+    fn reflow(&mut self) {
+        self.lines.clear();
+        self.files.clear();
+        let Some(r) = &self.report else {
+            return;
+        };
+        let text = match self.tab {
+            0 => format!(
+                "{}\n{}\n\n{}{}",
+                r.run.activity,
+                r.run.files.join("\n"),
+                r.message,
+                if self.saw_diff {
+                    ""
+                } else if r.run.status == Status::Proposed {
+                    "\n\nOpen Changes to review and enable Apply."
+                } else {
+                    ""
+                }
+            ),
+            1 => {
+                self.saw_diff |= r.run.status == Status::Proposed;
+                r.diff.clone()
+            }
+            _ => r.prompt.clone(),
+        };
+        for line in text.lines() {
+            if self.tab == 1 && line.starts_with("--- ") {
+                self.files.push(self.lines.len());
+            }
+            if line.is_empty() {
+                self.lines.push(String::new());
+                continue;
+            }
+            for chunk in line
+                .replace('\t', "    ")
+                .chars()
+                .collect::<Vec<_>>()
+                .chunks(WIDTH)
+            {
+                self.lines.push(chunk.iter().collect());
+            }
+        }
+        if self.lines.is_empty() {
+            self.lines.push(
+                if self.tab == 1 {
+                    "No file changes."
+                } else {
+                    "No agent input for this operation."
+                }
+                .into(),
+            );
+        }
+    }
+    pub fn can_apply(&self) -> bool {
+        self.saw_diff
+            && self
+                .report
+                .as_ref()
+                .is_some_and(|r| r.run.status == Status::Proposed)
+    }
+    pub fn alternative(&self) -> Option<Decision> {
+        let r = &self.report.as_ref()?.run;
+        match r.status {
+            Status::Running if r.job.task.agent() => Some(Decision::Cancel),
+            Status::Proposed => Some(Decision::Reject),
+            _ => None,
+        }
+    }
+    fn input(&mut self, p: &Pad, dt: f32) -> Option<Decision> {
+        if self.loading {
+            return None;
+        }
+        if self.confirm.is_some() {
+            return if p.cross { self.confirm.take() } else { None };
+        }
+        if p.x != 0 {
+            self.tab = (self.tab as i32 + p.x).rem_euclid(TABS.len() as i32) as usize;
+            self.scroll = 0.;
+            self.reflow();
+        } else if p.cycle != 0 && !self.files.is_empty() {
+            let i = self.scroll as usize;
+            let target = if p.cycle > 0 {
+                self.files
+                    .iter()
+                    .find(|&&row| row > i)
+                    .or(self.files.first())
+            } else {
+                self.files
+                    .iter()
+                    .rev()
+                    .find(|&&row| row < i)
+                    .or(self.files.last())
+            };
+            self.scroll = target.copied().unwrap_or(0) as f32;
+        } else {
+            self.scroll =
+                (self.scroll + p.y as f32 * 12. - p.left.y * 38. * dt - p.right.y * 320. * dt)
+                    .clamp(0., self.lines.len().saturating_sub(1) as f32);
+        }
+        self.confirm = if p.cross && self.can_apply() {
+            Some(Decision::Apply)
+        } else if p.square {
+            self.alternative()
+        } else {
+            None
+        };
+        None
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Review {
+    details: Option<Reply<Details>>,
+    decision: Option<Reply<()>>,
+}
+
+impl Review {
+    pub(super) fn show(&mut self, panel: &mut Panel, id: &str) {
+        panel.reader = Some(Reader {
+            loading: true,
+            ..default()
+        });
+        self.details = Some(send(
+            ehttp::Request::get(format!("{}/api/work/{id}", link::base())),
+            |b| serde_json::from_slice(b).map_err(|_| "Invalid run details".into()),
+        ));
+    }
+    pub(super) fn poll(&mut self, panel: &mut Panel, sync: &mut SyncState) -> bool {
+        if let Some(Ok(reply)) = self.decision.as_ref().map(Receiver::try_recv) {
+            self.decision = None;
+            panel.busy = false;
+            match reply {
+                Ok(()) => {
+                    panel.reader = None;
+                    sync.show("Decision saved");
+                }
+                Err(e) => {
+                    if let Some(r) = &mut panel.reader {
+                        r.error = Some(e.clone());
+                        r.loading = false;
+                    }
+                    sync.show(e);
+                }
+            }
+            return true;
+        }
+        if let Some(Ok(reply)) = self.details.as_ref().map(Receiver::try_recv) {
+            self.details = None;
+            if let Some(r) = &mut panel.reader {
+                match reply {
+                    Ok(report) => r.open(report),
+                    Err(e) => {
+                        r.loading = false;
+                        r.error = Some(e);
+                    }
+                }
+            }
+        }
+        false
+    }
+    pub(super) fn update(&mut self, panel: &mut Panel) {
+        let Some(reader) = &mut panel.reader else {
+            return;
+        };
+        let Some(report) = &mut reader.report else {
+            return;
+        };
+        let Some(current) = panel.board.runs.iter().find(|r| r.id == report.run.id) else {
+            return;
+        };
+        if current.status != report.run.status && self.decision.is_none() {
+            let id = current.id.clone();
+            self.show(panel, &id);
+        } else if current.activity != report.run.activity && report.run.status == Status::Running {
+            report.run.activity = current.activity.clone();
+            if reader.tab == 0 {
+                reader.reflow();
+            }
+        }
+    }
+}
+
+impl Jobs {
+    pub fn read(&mut self, panel: &mut Panel, p: &Pad, dt: f32) {
+        let Some(reader) = &mut panel.reader else {
+            return;
+        };
+        if panel.busy {
+            return;
+        }
+        if !p.connected || p.circle || p.options {
+            if reader.confirm.take().is_none() && (p.circle || p.options) {
+                panel.reader = None;
+                self.review.details = None;
+            }
+            return;
+        }
+        if let Some(decision) = reader.input(p, dt)
+            && let Some(r) = &reader.report
+        {
+            panel.busy = true;
+            reader.loading = true;
+            self.review.decision = Some(send(
+                link::post(
+                    &format!("/api/work/{}", r.run.id),
+                    serde_json::to_vec(&decision).unwrap(),
+                ),
+                |_| Ok(()),
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn report(status: Status) -> Details {
+        Details {
+            run: station::work::Run {
+                id: "run".into(),
+                job: Job {
+                    revision: 1,
+                    task: Task::Implement,
+                    subject: None,
+                    model: "demo".into(),
+                    effort: "medium".into(),
+                },
+                scope: "App".into(),
+                status,
+                activity: String::new(),
+                files: vec!["a".into(), "b".into()],
+            },
+            message: "Review".into(),
+            prompt: "Input".into(),
+            diff: format!("--- a\n+++ a\n+{}\n--- b\n+++ b\n", "★".repeat(190)),
+        }
+    }
+    #[test]
+    fn cross_requires_viewing_the_patch_and_separate_confirmation() {
+        let mut r = Reader::default();
+        r.open(report(Status::Proposed));
+        let x = Pad {
+            cross: true,
+            ..default()
+        };
+        assert!(r.input(&x, 0.).is_none() && r.confirm.is_none());
+        r.input(&Pad { x: 1, ..default() }, 0.);
+        assert!(r.can_apply());
+        assert_eq!(r.lines[2].chars().count(), WIDTH);
+        r.input(
+            &Pad {
+                cycle: 1,
+                ..default()
+            },
+            0.,
+        );
+        assert_eq!(r.lines[r.scroll as usize], "--- b");
+        assert!(r.input(&x, 0.).is_none());
+        assert!(matches!(r.input(&x, 0.), Some(Decision::Apply)));
+    }
+    #[test]
+    fn docker_operations_cannot_be_canceled() {
+        let mut r = Reader::default();
+        let mut test = report(Status::Running);
+        test.run.job.task = Task::Test;
+        r.open(test);
+        assert!(r.alternative().is_none());
+        assert!(!r.can_apply());
+    }
+}
