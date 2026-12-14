@@ -33,7 +33,7 @@ pub fn prompt(city: &Station, job: &Job, diagnostics: &str) -> Result<String> {
         ),
     };
     let task = match job.task {
-        Task::Contract => "Plan the implementation. Write ONLY CONTRACT.md. Reconcile the spoken notes into a concrete shared software contract for parallel teams. Include exact paths, verbs, payloads, responses, errors, data entities, column names, units, queue protocol, directory ownership and end-to-end checks. Choose practical defaults and document assumptions. No application code yet.".to_owned(),
+        Task::Contract => "Plan the implementation. Write ONLY CONTRACT.md. Reconcile the spoken notes into a concrete shared software contract for parallel teams. Include exact paths, verbs, payloads, responses, errors, data entities, column names, units, queue protocol, directory ownership and end-to-end checks. Use each listed moduleDirectories entry exactly. Specify entry files, exported names, shared types, integration points and acceptance checks for each independent module. Define a stable service shell that can be developed before its modules. Plan a consistent visual language and accessible states for interactive modules. Describe user journeys from actual input through save, reload and export. Choose practical defaults and document assumptions. No application code yet.".to_owned(),
         Task::Implement => format!("Implement the accepted requirements now with working source files and tests. {focus} Do not stop at a plan. Preserve working features on subsequent passes."),
         Task::Repair => format!("Investigate the attached diagnostics and accepted requirements, then fix the root causes in the project files. {focus} Preserve the strength of existing checks. Do not hide failures."),
         Task::Review => format!("Inspect the selected scope (service and module if provided) in the actual project files against the design and deployment contract. Give prioritized findings with file paths, precise reproduction steps, user impact and proposed repairs. Do not change any files. Active service: {:?}. Active module: {:?}.", job.subject, job.module),
@@ -85,5 +85,9 @@ mod tests {
         assert!(!text.contains("stacktrace"));
         j.task = Task::Repair;
         assert!(prompt(&s, &j, "stacktrace").unwrap().contains("stacktrace"));
+        j.task = Task::Contract;
+        j.subject = None;
+        let plan = prompt(&s, &j, "").unwrap();
+        assert!(plan.contains("moduleDirectories") && plan.contains("acceptance checks"));
     }
 }
