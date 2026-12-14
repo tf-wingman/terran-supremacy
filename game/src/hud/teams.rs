@@ -110,19 +110,22 @@ impl Glass {
                     |run| format!("{}   /   R{:03}", run.job.task.name(), run.job.revision),
                 )
             })
-            .unwrap_or_else(|| "Recent checks".into());
-        let context = if repair {
-            format!(
-                "Shared input   /   {report}\n{}",
-                t.request()
-                    .instruction
-                    .as_ref()
-                    .map(|note| shorten(note, 114))
-                    .unwrap_or_default()
-            )
-        } else {
-            "Review each proposed change in Runs.".into()
-        };
+            .unwrap_or_else(|| {
+                if repair {
+                    "Recent checks"
+                } else {
+                    "Accepted brief"
+                }
+                .into()
+            });
+        let context = format!(
+            "Shared input   /   {report}\n{}",
+            t.request()
+                .instruction
+                .as_ref()
+                .map(|note| shorten(note, 114))
+                .unwrap_or_default()
+        );
         let body = if t.confirm {
             let list = t
                 .choices
@@ -134,9 +137,13 @@ impl Glass {
             let task = if repair { "repair" } else { "implementation" };
             let suffix = if n == 1 { "" } else { "s" };
             format!("Start {n} {task} job{suffix}?\n\n{list}\n\n{context}")
-        } else if repair {
+        } else if repair
+            || job.subject.is_none()
+            || t.request().report_from.is_some()
+            || t.request().instruction.is_some()
+        {
             format!(
-                "{}   /   {} requirements\n\n{context}\n\nEach owner reads the report and proposes changes in its own folder. Review each proposal in Runs.",
+                "{}   /   {} requirements\n\n{context}\n\nEach owner reads the same input and proposes changes in its own folder. Review each proposal in Runs.",
                 current.directory, current.requirements
             )
         } else {

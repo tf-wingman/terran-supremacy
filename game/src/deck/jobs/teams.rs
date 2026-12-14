@@ -23,7 +23,7 @@ pub struct Teams {
 impl Teams {
     pub fn split_label(d: &desk::Desk, s: &Station) -> Option<&'static str> {
         let job = &d.panel.pending.as_ref()?.job;
-        if job.task != Task::Repair
+        if !matches!(job.task, Task::Repair | Task::Implement)
             || job.module.is_some()
             || job.subject != d.scope
             || job.revision != s.revision
@@ -394,7 +394,7 @@ mod tests {
         assert!(t.blocked(&t.choices[0], board).is_some());
     }
     #[test]
-    fn split_repairs_keep_the_selected_check_and_instruction_for_each_owner() {
+    fn split_jobs_keep_the_selected_report_and_instruction_for_each_owner() {
         let (mut d, mut s) = selection();
         s.apply(station::Command {
             revision: s.revision,
@@ -408,12 +408,16 @@ mod tests {
             connected: true,
             ..default()
         };
-        for scope in [None, Some(1)] {
+        for (scope, task) in [None, Some(1)]
+            .into_iter()
+            .flat_map(|scope| [Task::Repair, Task::Implement].map(|task| (scope, task)))
+        {
             d.scope = scope;
-            d.panel.select(3, s.revision, scope);
+            let row = d.panel.tasks().iter().position(|&t| t == task).unwrap();
+            d.panel.select(row, s.revision, scope);
             let request = d.panel.pending.as_mut().unwrap();
             request.report_from = Some("12345678-1234-1234-1234-123456789abc".into());
-            request.instruction = Some("Fix the audit findings in your folder.".into());
+            request.instruction = Some("Follow the report in your folder.".into());
             let original = request.clone();
             jobs.action(&mut d, &s, &split);
             assert!(jobs.launched.is_none() && d.panel.pending.is_none());
@@ -442,7 +446,7 @@ mod tests {
             assert_eq!(requests.len(), 2);
             for r in &requests {
                 r.validate().unwrap();
-                assert_eq!(r.job.task, Task::Repair);
+                assert_eq!(r.job.task, task);
                 assert_eq!(r.job.module.is_some(), scope.is_some());
                 assert!(r.job.subject.is_some());
                 assert_eq!(r.report_from, original.report_from);
