@@ -143,13 +143,13 @@ impl Glass {
             || t.request().instruction.is_some()
         {
             format!(
-                "{}   /   {} requirements\n\n{context}\n\nEach owner reads the same input and proposes changes in its own folder. Review each proposal in Runs.",
-                current.directory, current.requirements
+                "{}   /   {} requirements\n\n{context}\n\nEach owner reads the same input and proposes changes in its own area. Review each proposal in Runs.",
+                current.name, current.requirements
             )
         } else {
             format!(
-                "Module requirements    /    {}\n{}\n\nEach selected module gets its own worker and source folder. All read the applied code and accepted brief.\n\nUse L3 in Codex for a single assignment with a voice instruction.",
-                current.requirements, current.directory
+                "{}    /    {} requirements\n\nEach selected module gets its own worker. All use the same approved version and brief.\n\nUse L3 in Codex for a single assignment with a voice instruction.",
+                current.name, current.requirements
             )
         };
         self.paragraph(
@@ -167,7 +167,7 @@ impl Glass {
                 y + h - 31.,
                 A::LEFT_CENTER,
                 &format!(
-                    "R{:03}    /    SOURCE   {}",
+                    "R{:03}    /    VERSION   {}",
                     job.revision,
                     shorten(&board.source, 13)
                 ),

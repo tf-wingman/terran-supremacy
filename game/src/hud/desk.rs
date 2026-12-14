@@ -23,7 +23,7 @@ impl Glass {
         let role = d
             .scope
             .and_then(|id| s.role(id))
-            .map_or("PROJECT", |r| r.directory());
+            .map_or("PROJECT", |r| r.name());
         let section = if d.panel.module.is_some() {
             format!("{}    /    MODULE", role.to_uppercase())
         } else {

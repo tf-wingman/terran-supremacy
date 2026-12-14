@@ -6,7 +6,6 @@ use station::work::MAX_ACTIVE;
 pub struct Choice {
     subject: Id,
     pub name: String,
-    pub directory: String,
     pub selected: bool,
     pub requirements: usize,
 }
@@ -59,9 +58,9 @@ impl Teams {
                 .modules
                 .iter()
                 .filter_map(|m| {
+                    s.module_directory(id, &m.name)?;
                     Some(Choice {
                         subject: id,
-                        directory: s.module_directory(id, &m.name)?,
                         name: m.name.clone(),
                         selected: false,
                         requirements: m.requirements.len(),
@@ -73,15 +72,10 @@ impl Teams {
                 .as_ref()?
                 .services
                 .iter()
-                .filter_map(|(&role, &id)| {
+                .filter_map(|(_, &id)| {
                     let n = s.get(id)?;
                     Some(Choice {
                         subject: id,
-                        directory: if role == Role::Api {
-                            "backend (except backend/db)".into()
-                        } else {
-                            role.directory().into()
-                        },
                         name: n.name.clone(),
                         selected: false,
                         requirements: n.notes.len()
@@ -213,7 +207,8 @@ impl Jobs {
             }
         } else if team.template().revision != s.revision || team.source != panel.board.source {
             panel.teams = None;
-            panel.error = Some("Station or source changed. Review assignments again.".into());
+            panel.error =
+                Some("Station or approved version changed. Review assignments again.".into());
         } else if let Some(requests) = team.input(p, &panel.board) {
             panel.teams = None;
             self.launch(panel, s, requests);

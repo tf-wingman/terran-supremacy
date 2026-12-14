@@ -32,15 +32,15 @@ fn describe(run: Option<&Run>, current: &str) -> Event {
         };
     }
     let (source, state) = match run.source.as_deref() {
-        Some(s) if !s.is_empty() && s == current => ("Approved files".to_owned(), MINT),
+        Some(s) if !s.is_empty() && s == current => ("Current version".to_owned(), MINT),
         Some(s) if !s.is_empty() => (
             format!(
-                "Earlier files    /    {}",
+                "Earlier version    /    {}",
                 s.chars().take(10).collect::<String>()
             ),
             AMBER,
         ),
-        _ => ("Unknown source".into(), GREY),
+        _ => ("Unknown version".into(), GREY),
     };
     Event {
         text: format!("{action}    /    {source}"),
@@ -78,10 +78,7 @@ impl Glass {
             x + 25.,
             y + 23.,
             A::LEFT_CENTER,
-            &format!(
-                "APPROVED    /    {} FILES    /    {hash}",
-                board.files.len()
-            ),
+            &format!("APPROVED VERSION    /    {hash}"),
             14.,
             AMBER,
         );
@@ -140,7 +137,7 @@ mod tests {
         };
         let [test, preview] = events(&board);
         assert_eq!(test.color, AMBER);
-        assert!(test.text.contains("Earlier files"));
+        assert!(test.text.contains("Earlier version"));
         assert_eq!(preview.color, MINT);
         board.runs.insert(0, run(Task::Build, source));
         board.runs[0].status = Status::Failed;

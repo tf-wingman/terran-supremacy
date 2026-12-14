@@ -33,9 +33,9 @@ impl Task {
         match self {
             Self::Contract => "Plan contracts",
             Self::Implement => "Implement",
-            Self::Review => "Audit code",
+            Self::Review => "Audit behavior",
             Self::Repair => "Fix failures",
-            Self::Shared => "Build shared code",
+            Self::Shared => "Build foundation",
             Self::Research => "Research options",
             Self::Build => "Build and start",
             Self::Images => "Check images",
@@ -46,7 +46,7 @@ impl Task {
             Self::TestPublic => "Test public workflows",
             Self::Browser => "Test browser only",
             Self::Upgrade => "Upgrade and start",
-            Self::Logs => "Inspect logs",
+            Self::Logs => "Collect diagnostics",
             Self::Stop => "Stop containers",
             Self::Discard => "Discard build",
         }

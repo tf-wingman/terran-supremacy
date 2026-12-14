@@ -1,10 +1,7 @@
 mod release;
 use super::*;
 use crate::deck::{desk::Desk, jobs::Tab};
-use station::{
-    project::Role,
-    work::{Job, Status, Task},
-};
+use station::work::{Job, Status, Task};
 
 fn change_scope(job: &Job, s: &Station) -> Option<String> {
     if !matches!(job.task, Task::Implement | Task::Repair) {
@@ -12,16 +9,13 @@ fn change_scope(job: &Job, s: &Station) -> Option<String> {
     }
     let area = match job.subject {
         None => match s.project.as_ref()?.services.len() {
-            0 => "All project files".into(),
-            1 => "One service and all shared files".into(),
-            count => format!("All {count} services and shared files"),
+            0 => "Whole project".into(),
+            1 => "One service and shared work".into(),
+            count => format!("All {count} services and shared work"),
         },
         Some(id) => match &job.module {
-            Some(label) => format!("{}/", s.module_directory(id, label)?),
-            None => match s.role(id)? {
-                Role::Api => "backend/ except backend/db/".into(),
-                role => format!("{}/", role.directory()),
-            },
+            Some(label) => format!("{}    /    {label}", s.get(id)?.name),
+            None => format!("{} only", s.get(id)?.name),
         },
     };
     Some(format!("One agent    /    {area}"))
@@ -33,25 +27,25 @@ fn hint(task: Task) -> &'static str {
             "Compare options against the approved project. Add a question with Square. Get a recommendation, owner assignments and checks. Read-only, no web access."
         }
         Task::Contract => {
-            "Plan shared interfaces and checks in CONTRACT.md. Review this before independent teams start."
+            "Agree how services exchange information and how to check it. Review this before independent teams start."
         }
         Task::Implement => {
-            "Create or extend the software described by the station and its accepted notes. Review the proposed files before applying them."
+            "Create or extend the software described by the station and its accepted notes. Review the impact before accepting a proposal."
         }
         Task::Shared => {
-            "Choose Web, API or Worker. Build the shared interfaces and integration code. Module folders are reserved for their assigned teams."
+            "Choose Web, API or Worker. Build common features. Each module stays under its own team."
         }
         Task::Review => {
-            "Check code against the station and recent diagnostics. Produce findings without changing files."
+            "Compare the product with the brief and recent checks. Report risks without changing the product."
         }
         Task::Repair => {
             "Use recent test and runtime diagnostics to propose a repair in this scope."
         }
         Task::Build => {
-            "Build the reviewed sources with Docker and start the connected services. Only the web application is published."
+            "Build the approved version with Docker and start the connected services. Only the web application is published."
         }
         Task::Upgrade => {
-            "Stop the preview. Back up Postgres inside its volume. Run the reviewed upgrade.psql on a restored copy, then on the project if the schemas match. Start the new build. A failed upgrade leaves the app offline. Discard removes backups."
+            "Stop the preview. Back up Postgres inside its volume. Rehearse the data upgrade on a restored copy, then on the project if the schemas match. Start the new build. A failed upgrade leaves the app offline. Discard removes backups."
         }
         Task::Test => {
             "Build a disposable copy with fresh databases. Run the application checks and remove the test containers."
@@ -60,24 +54,26 @@ fn hint(task: Task) -> &'static str {
             "Run the database checks on a fresh PostgreSQL volume. Leave the live project and application containers alone."
         }
         Task::TestApi => {
-            "Run backend/unit.py with fresh data services and no live consumers. Run the full suite before deployment."
+            "Test API behavior with fresh data services and no live consumers. Run the full suite before deployment."
         }
         Task::TestWorker => {
-            "Run worker/check.py with fresh data services and no live consumers. Run the full suite before deployment."
+            "Test background jobs with fresh data services and no live consumers. Run the full suite before deployment."
         }
         Task::TestPublic => {
-            "Start the approved services on a private network and run backend/check.py through Web. Skip isolated and browser tests."
+            "Start the approved services on a private network and exercise public workflows through Web. Skip isolated and browser tests."
         }
         Task::Browser => {
-            "Run frontend/checks on fresh services without the other suites. The live preview stays online. Run all tests before deployment."
+            "Try the product in a disposable browser on fresh services without the other suites. The live preview stays online. Run all tests before deployment."
         }
         Task::Images => {
             "Build the approved Docker images without starting services. Catch dependency and compiler errors while agents work. The current preview stays online."
         }
-        Task::Logs => "Read the latest container output for this application.",
-        Task::Stop => "Stop this project's containers. Keep files, images and persistent volumes.",
+        Task::Logs => {
+            "Collect private diagnostics for a repair. Include them by choosing this run."
+        }
+        Task::Stop => "Stop this project's containers. Keep the build and its saved data.",
         Task::Discard => {
-            "Permanently delete this project's managed source files, containers, images and data volumes. Retain the station, notes and run history."
+            "Permanently delete this project’s build, containers, images and stored data. Retain the station, notes and run history."
         }
     }
 }
@@ -344,15 +340,6 @@ impl Glass {
                 p.board.address.clone()
             };
             let mut body = hint(task).to_string();
-            if task.agent()
-                && (p.pending.is_none() || task.read_only_agent())
-                && task != Task::Contract
-                && let Some(id) = d.scope
-                && let Some(label) = &p.module
-                && let Some(dir) = s.module_directory(id, label)
-            {
-                body = format!("{dir}/\n{body}");
-            }
             if let Some(note) = p.pending.as_ref().and_then(|r| r.instruction.as_ref()) {
                 body = format!("This run only   /   {note}");
             }
@@ -367,15 +354,15 @@ impl Glass {
                             r.source
                                 .as_deref()
                                 .map(|s| shorten(s, 13))
-                                .unwrap_or_else(|| "Unknown source".into())
+                                .unwrap_or_else(|| "Unknown version".into())
                         )
                     },
                 );
                 if p.pending.as_ref().is_some_and(|r| r.instruction.is_none()) {
                     body = if task == Task::Implement {
-                        "Use this research and current files. Add your decision with Square."
+                        "Use this research and the current version. Add your decision with Square."
                     } else {
-                        "Propose a fix using this report and the latest approved files."
+                        "Propose a fix using this report and the latest approved version."
                     }
                     .into();
                 }
@@ -459,7 +446,7 @@ impl Glass {
             }
             self.legend(&[
                 if request.job.task == Task::Discard {
-                    ("S", "Delete files and volumes")
+                    ("S", "Delete build and data")
                 } else if request.job.task == Task::Upgrade {
                     ("S", "Back up and upgrade")
                 } else {
