@@ -299,12 +299,28 @@ pub fn track(
             .get_or_insert_with(|| WorkshopOrbit::new(node.kind, node.modules.len()));
         orbit.angles -= pad.right * Vec2::new(1.72, 1.18) * time.delta_secs().min(0.06);
         orbit.angles.y = orbit.angles.y.clamp(-1.5, 1.5);
-        let q = Quat::from_rotation_y(orbit.angles.x) * Quat::from_rotation_x(-orbit.angles.y);
+        let focus = preview.focus(node.kind);
+        let zoom = ((pad.lift - 0.05) / 0.95).clamp(0., 1.);
+        let mut yaw = orbit.angles.x;
+        if node.kind == Kind::Database
+            && let Some(p) = focus
+        {
+            // Look at the exposed side of an alternating storage bay.
+            yaw += (p.x.signum() * 1.02 + 0.19) * zoom;
+        }
+        let q = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-orbit.angles.y);
         let aspect = (window.width() / window.height().max(1.)).max(0.1);
         let offset = (0.51 / aspect).min(0.37);
         let distance = orbit.distance(node.kind, preview.modules.len(), q, aspect, offset);
+        let detail = if focus.is_some() {
+            5.4_f32.max(5.1 / aspect)
+        } else {
+            distance * 0.7
+        };
+        let distance = distance.lerp(detail, zoom);
         let right = offset * aspect * (0.77_f32 * 0.5).tan() * distance;
-        let eye = Vec3::from(node.position) + q * Vec3::new(-right, 0., distance);
+        let pivot = Vec3::from(node.position) + focus.unwrap_or_default() * zoom;
+        let eye = pivot + q * Vec3::new(-right, 0., distance);
         pose.translation = pose.translation.lerp(eye, fraction);
         pose.rotation = pose.rotation.slerp(q, fraction);
         return;

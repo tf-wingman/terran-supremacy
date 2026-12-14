@@ -22,6 +22,29 @@ pub struct Workshop {
     pub selected: Option<usize>,
 }
 
+impl Workshop {
+    fn wheel_rotation(&self) -> Option<Quat> {
+        let socket = shipyard::ring_socket(self.modules.len(), self.selected?);
+        Some(Quat::from_rotation_y(0.38) * socket.rotation.inverse())
+    }
+
+    /// Fixed point at the center of the selected equipment after the wheel settles.
+    pub fn focus(&self, kind: Kind) -> Option<Vec3> {
+        let i = self.selected?;
+        let n = self.modules.len();
+        let center = |mount: Transform| mount.transform_point(Vec3::Y * 0.6);
+        Some(match kind {
+            Kind::Backend => {
+                Quat::from_rotation_x(station::RING_TILT)
+                    * self.wheel_rotation()?
+                    * center(shipyard::ring_socket(n, i))
+            }
+            Kind::Frontend => center(shipyard::wing_socket(n, i)),
+            Kind::Database => center(shipyard::vault_socket(n, i)),
+        })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub struct Ghost {
     pub kind: Kind,
@@ -430,10 +453,7 @@ fn animate(
 ) {
     let t = time.elapsed_secs();
     let spin = Quat::from_rotation_y(t * 0.13);
-    let selected = preview.workshop.as_ref().and_then(|w| {
-        let socket = shipyard::ring_socket(w.modules.len(), w.selected?);
-        Some(Quat::from_rotation_y(0.38) * socket.rotation.inverse())
-    });
+    let selected = preview.workshop.as_ref().and_then(Workshop::wheel_rotation);
     let tilt = Quat::from_rotation_x(station::RING_TILT);
     let aim = rotation.unwrap_or(spin).slerp(
         selected.unwrap_or(spin),
@@ -453,6 +473,36 @@ fn animate(
                     };
             }
             Motion::Transit(route, index) => *pose = route.fly(t, *index),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_up_follows_each_bay_in_its_family() {
+        let city = Station::default();
+        let mut workshop = Workshop {
+            owner: 1,
+            modules: city.structures[0].modules.clone(),
+            selected: None,
+        };
+        assert!(workshop.focus(Kind::Backend).is_none());
+        workshop.selected = Some(0);
+        let front = workshop.focus(Kind::Backend).unwrap();
+        let mut last = workshop.focus(Kind::Frontend).unwrap();
+        for i in 1..workshop.modules.len() {
+            workshop.selected = Some(i);
+            assert!(workshop.focus(Kind::Backend).unwrap().distance(front) < 0.001);
+            let p = workshop.focus(Kind::Frontend).unwrap();
+            assert!(p.x > last.x);
+            last = p;
+            assert_eq!(
+                workshop.focus(Kind::Database).unwrap().x.is_sign_positive(),
+                i % 2 == 0
+            );
         }
     }
 }
