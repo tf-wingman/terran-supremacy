@@ -1,0 +1,55 @@
+# Evil Cat • Building the project with Terran Supremacy
+
+The operator reads the product notes. A worker receives the station graph, accepted speech, the selected action and a deployment contract. It can inspect the project's own files. The notes and reference application live outside that workspace. This separation lets us test whether a short human brief is enough to build a working product.
+
+## Establish a baseline
+
+Start with an empty workbench. Pick **Square → Dock API**. Repeat for Web, Postgres, Redis and Worker. The station places the services and connects adjacent responsibilities as they become available. Inspect the five routes. Web uses API. API writes Postgres and publishes to Redis. Worker reads Redis and writes Postgres.
+
+From overview, press **Triangle** to open the whole project. From a focused station it opens that service. The left and right shoulder buttons move between the project and individual services. The D-pad moves between tabs horizontally and rows vertically. The right stick still orbits the station while choosing actions.
+
+In **Brief**, use **Name project** and say “Evil Cat.” Press Cross to start, Cross to stop, and check the transcript. Cross accepts, Square retakes and Circle cancels. The microphone stops after 26 seconds. Voice supplies text only. Saying “build and start” in a requirement cannot launch a build.
+
+Choose **Add requirement** or press Square in the brief. Speak one idea per take. Check critical words, lists, names and quantities before accepting. To remove an incorrect note, select the row, press Cross, read the complete note and press Square to confirm removal. A change elsewhere in the station cancels a pending note removal.
+
+### Map responsibilities to structures
+
+Use L1 or R1 to select a service. Look at its name and source folder. Select **Install module**, speak a short name and accept it after review. The same motion grows the object and adds a responsibility to its software description. Equipment can be refitted independently.
+
+| Service | First modules | Why the service exists | Writable area for an individual worker |
+| --- | --- | --- | --- |
+| API | AI Factory, Model Registry | Validate requests, resolve models and coordinate work | `backend/` except `backend/db/` |
+| Web | Studio, Motion | Describe an image, then use it in a sequence | `frontend/` |
+| Postgres | Projects | Own the durable design, assets and job records | `backend/db/` |
+| Redis | Job Queue | Agree on the delivery and retry protocol | `queue/` |
+| Worker | Media Generation | Convert a job into an artifact | `worker/` |
+
+Use project requirements for behavior that spans several services. Put layout constraints on Web, transaction boundaries on API and data invariants on Postgres. All services get the full context. The role limits where a proposed file can go. A module such as Model Registry stays inside its service and has no independent deployment.
+
+### Short first pass
+
+These are examples of what to say. Slight changes in wording are expected. No prompt needs the route or database details of the reference implementation.
+
+1. “Build Evil Cat, a creative suite. Open on a dark navy launcher with a red cat logo and seven colorful tools in two rows.”
+2. “The tools are Studio, Motion, Image Editor, Video Editor, Audio Editor, Engage and Slides. Give each a working editor and its own route.”
+3. “Use React and TypeScript with a compact header, blue accents and a tool switcher. Put the art in the middle.”
+4. “In Studio, pick a model, type a prompt and generate artwork. Save results in a project gallery. Let Motion turn the pictures into a film.”
+5. “Edit and export real photos, video and audio. Show a waveform. Use Engage for social posts and Slides for presentations.”
+6. “Use a Python API, a model registry and an AI factory. Start with an offline art generator. Show cost and progress. Never charge for a failed job.”
+7. “Store projects and jobs in Postgres. Use Redis for a durable queue. A separate worker makes the media. Test the whole journey in Docker.”
+
+For the baseline choose **Whole project → Codex → Implement**. Check the displayed model and reasoning effort, then press Cross again to run. This measures what one worker can do with a compact brief. No manual editing is part of the trial.
+
+## Develop with several Codex instances
+
+1. Use **Codex → Plan contracts** for the project. In **Runs**, press Cross and inspect **Input** to check what the agent received. Read **Changes**. Look for shared identifiers, API responses, error cases, schema columns, queue messages, media access and one check that crosses all five services. Accept the plan only when those interfaces agree.
+2. Select one service at a time with L1 or R1. Launch **Implement** for each. Distinct services can work concurrently. Whole-project tasks need an idle workspace. Every job starts from the applied files available at launch, so finish the contract before splitting the work.
+3. Open each run. The summary gives its handoff. **Changes** shows a unified diff. The left stick scrolls, the right stick moves quickly and the shoulders jump between files. Look at dependencies, commands in Dockerfiles, permissions and test coverage. Press Cross from Changes, then confirm. Square offers to decline a proposal or cancel an active Codex worker. The second press confirms a specific decision.
+4. **Audit code** reads the project and reports findings. **Fix failures** also receives recent test, build, audit and log output. Choose the smallest service that can own the repair. Choose the project when the fix crosses folders.
+5. Use **Docker → Run tests** for a temporary deployment with fresh data. Check the output in Runs. **Build and start** publishes the user-facing website on the displayed loopback address. **Inspect logs** retrieves service output. **Stop containers** preserves the persistent data.
+
+## Decide whether the trial survives
+
+Create something and try to use it in the next tool. Can a generation survive a refresh and become a shot? Does an exported file open outside the editor? Can someone change a post and return to it? Does a second project stay independent? Check a narrow laptop as well as a larger screen. Record missing behavior, confusing controls and speech errors separately.
+
+If a trial is too far off, record the failures and use **Docker → Discard build**. Read the warning and press Square only when the selected project is disposable. This removes the managed working tree contents and deployment volumes. The server clears historical patches and declines pending proposals. The station, brief, job inputs, file names and result messages survive. Confirm an empty workspace before sending the next plan. Never dictate passwords or access tokens.
