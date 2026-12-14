@@ -102,23 +102,27 @@ impl Reader {
                 .as_ref()
                 .is_some_and(|r| r.run.status == Status::Proposed)
     }
-    pub fn repair_target(&self) -> Option<&str> {
+    pub fn follow_up(&self) -> Option<(Task, &str)> {
         let run = &self.report.as_ref()?.run;
-        (self.tab == 0
-            && !self.loading
-            && self.confirm.is_none()
-            && matches!(run.status, Status::Failed | Status::Succeeded)
-            && matches!(
-                run.job.task,
-                Task::Images
-                    | Task::Test
-                    | Task::Browser
-                    | Task::Build
-                    | Task::Upgrade
-                    | Task::Logs
-                    | Task::Review
-            ))
-        .then_some(run.id.as_str())
+        if self.tab != 0
+            || self.loading
+            || self.confirm.is_some()
+            || !matches!(run.status, Status::Failed | Status::Succeeded)
+        {
+            return None;
+        }
+        let task = match run.job.task {
+            Task::Research if run.status == Status::Succeeded => Task::Implement,
+            Task::Images
+            | Task::Test
+            | Task::Browser
+            | Task::Build
+            | Task::Upgrade
+            | Task::Logs
+            | Task::Review => Task::Repair,
+            _ => return None,
+        };
+        Some((task, run.id.as_str()))
     }
     pub fn alternative(&self) -> Option<Decision> {
         let r = &self.report.as_ref()?.run;
@@ -281,16 +285,13 @@ impl Jobs {
             return;
         }
         if p.triangle
-            && let Some(id) = reader.repair_target().map(str::to_owned)
+            && let Some((task, id)) = reader.follow_up()
         {
+            let id = id.to_owned();
             panel.reader = None;
             panel.error = None;
             panel.tab = Tab::Codex;
-            d.row = panel
-                .tasks()
-                .iter()
-                .position(|t| *t == Task::Repair)
-                .unwrap();
+            d.row = panel.tasks().iter().position(|t| *t == task).unwrap();
             panel.select(d.row, s.revision, d.scope);
             if let Some(request) = &mut panel.pending {
                 request.report_from = Some(id);
@@ -490,7 +491,22 @@ mod tests {
         assert!(jobs.launched.is_none() && d.panel.reader.is_none());
         let mut r = Reader::default();
         r.open(report(Status::Proposed));
-        assert!(r.repair_target().is_none());
+        assert!(r.follow_up().is_none());
+    }
+    #[test]
+    fn only_completed_research_can_seed_an_implementation() {
+        for status in [Status::Running, Status::Failed, Status::Succeeded] {
+            let mut r = Reader::default();
+            let mut check = report(status);
+            check.run.job.task = Task::Research;
+            r.open(check.clone());
+            assert_eq!(
+                r.follow_up(),
+                (status == Status::Succeeded).then_some((Task::Implement, check.run.id.as_str()))
+            );
+            r.tab = 1;
+            assert!(r.follow_up().is_none());
+        }
     }
     #[test]
     fn docker_operations_cannot_be_canceled() {

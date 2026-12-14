@@ -1,6 +1,6 @@
 use super::*;
 use crate::deck::jobs::review::{Reader, TABS};
-use station::work::Decision;
+use station::work::{Decision, Task};
 
 fn paint_diff(line: &str) -> C {
     if line.starts_with("+++") || line.starts_with("---") {
@@ -227,8 +227,15 @@ impl Glass {
             legend.push(("L1 R1", "File"));
             legend.push(("T", "Files"));
         }
-        if r.repair_target().is_some() {
-            legend.push(("T", "Prepare repair"));
+        if let Some((task, _)) = r.follow_up() {
+            legend.push((
+                "T",
+                if task == Task::Implement {
+                    "Use research"
+                } else {
+                    "Prepare repair"
+                },
+            ));
         }
         if r.can_apply() {
             legend.push(("X", "Apply"));

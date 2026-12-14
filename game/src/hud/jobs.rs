@@ -330,7 +330,12 @@ impl Glass {
                     },
                 );
                 if p.pending.as_ref().is_some_and(|r| r.instruction.is_none()) {
-                    body = "Propose a fix using this report and the latest approved files.".into();
+                    body = if task == Task::Implement {
+                        "Use this research and current files. Add your decision with Square."
+                    } else {
+                        "Propose a fix using this report and the latest approved files."
+                    }
+                    .into();
                 }
                 body = format!("Attached   /   {description}\n{body}");
             }
