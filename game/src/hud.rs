@@ -247,6 +247,21 @@ impl Glass {
                 14.,
                 GOLD,
             );
+        } else if let Some(w) = &preview.workshop
+            && let Some(node) = city.get(w.owner)
+        {
+            let before = node.modules.len();
+            let after = w.modules.len();
+            let count = if before == after {
+                format!("{after:02}")
+            } else {
+                format!("{before:02} → {after:02}")
+            };
+            let text = format!(
+                "{}    /    {count} MODULES",
+                node.kind.name().to_uppercase()
+            );
+            self.text(self.w / 2., 44., A::CENTER_CENTER, &text, 15., AMBER);
         } else if self.w > 940. {
             let mid = self.w / 2.;
             let orientation = (-rig.yaw.to_degrees()).rem_euclid(360.);
@@ -339,6 +354,41 @@ impl Glass {
             self.at(l + w / 2., top + 12.) - label.size() * 0.5,
             label,
             c,
+        );
+    }
+    fn module_marker(&self, x: f32, y: f32, index: usize, section: &station::Module) {
+        let right = x < self.w - 300.;
+        let side = if right { 1. } else { -1. };
+        let end = x + 78. * side;
+        let line_y = (y + if y > self.h * 0.51 { 63. } else { -63. }).clamp(112., self.h - 115.);
+        let left = if right { end } else { end - 190. };
+        let path = [[x, y], [x + 27. * side, y], [end, line_y]];
+        self.path(&path, ink(195), 3.9);
+        self.path(&path, AMBER, 1.3);
+        self.circle(x, y, 6.5, ink(215));
+        self.ring(x, y, 6.5, AMBER, 1.45);
+        self.circle(x, y, 2.5, AMBER);
+        self.box_at(left, line_y - 26., 190., 52., ink(235));
+        self.box_at(left, line_y - 26., 190., 1.6, AMBER);
+        self.text(
+            left + 12.,
+            line_y - 7.,
+            A::LEFT_CENTER,
+            &shorten(&section.name, 18),
+            18.,
+            WHITE,
+        );
+        self.text(
+            left + 12.,
+            line_y + 11.,
+            A::LEFT_CENTER,
+            &format!(
+                "{:02}  /  {}",
+                index + 1,
+                section.equipment.name().to_uppercase()
+            ),
+            11.,
+            AMBER,
         );
     }
     fn compass(&self, city: &Station, f: &Flight) {
@@ -735,6 +785,15 @@ struct Readout<'w, 's> {
     sync: Res<'w, SyncState>,
     preview: Res<'w, Preview>,
     camera: Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<Camera3d>>,
+    sockets: Query<
+        'w,
+        's,
+        (
+            &'static crate::scene::Socket,
+            &'static GlobalTransform,
+            &'static InheritedVisibility,
+        ),
+    >,
 }
 
 fn draw(
@@ -891,6 +950,24 @@ fn draw(
             }
         }
         _ => ui.list(&deck, city, f),
+    }
+    if let Some(view) = &data.preview.workshop
+        && let Some(index) = view.selected
+        && let Some(m) = view.modules.get(index)
+        && let Some((_, pose, _)) = data
+            .sockets
+            .iter()
+            .find(|(socket, _, visible)| socket.0 == index && visible.get())
+        && let Ok(v) = data
+            .camera
+            .0
+            .world_to_viewport(data.camera.1, pose.transform_point(Vec3::Y * 0.75))
+        && v.x / k > 455.
+        && v.x / k < ui.w - 16.
+        && v.y / k > 75.
+        && v.y / k < ui.h - 70.
+    {
+        ui.module_marker(v.x / k, v.y / k, index, m);
     }
     let notice = data
         .sync

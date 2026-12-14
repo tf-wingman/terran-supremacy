@@ -94,6 +94,9 @@ enum Built {
 #[derive(Component)]
 struct Blueprint;
 
+#[derive(Component)]
+pub struct Socket(pub usize);
+
 impl Fleet {
     fn assemble(
         &mut self,
@@ -138,6 +141,7 @@ impl Fleet {
             let pose = socket(modules.len(), i);
             let gear = module.equipment;
             frame.with_child((
+                Socket(i),
                 Motion::Fitting(gear, pose.rotation, i as f32 * 2.36),
                 Mesh3d(self.fittings[gear as usize].clone()),
                 paint.clone(),
@@ -401,16 +405,26 @@ fn preview(
 fn animate(
     time: Res<Time>,
     camera: Single<&Transform, With<Camera3d>>,
+    preview: Res<Preview>,
+    mut rotation: Local<Option<Quat>>,
     mut objects: Query<(&Motion, &mut Transform), Without<Camera3d>>,
 ) {
     let t = time.elapsed_secs();
+    let spin = Quat::from_rotation_y(t * 0.13);
+    let selected = preview.workshop.as_ref().and_then(|w| {
+        let socket = shipyard::ring_socket(w.modules.len(), w.selected?);
+        Some(Quat::from_rotation_y(0.38) * socket.rotation.inverse())
+    });
+    let tilt = Quat::from_rotation_x(station::RING_TILT);
+    let aim = rotation.unwrap_or(spin).slerp(
+        selected.unwrap_or(spin),
+        1. - (-time.delta_secs() * 8.).exp(),
+    );
+    *rotation = preview.workshop.is_some().then_some(aim);
     for (motion, mut pose) in &mut objects {
         match motion {
             Motion::SpaceDome => pose.translation = camera.translation,
-            Motion::Habitat => {
-                pose.rotation =
-                    Quat::from_rotation_x(station::RING_TILT) * Quat::from_rotation_y(t * 0.13)
-            }
+            Motion::Habitat => pose.rotation = tilt * aim,
             Motion::Fitting(equipment, base, phase) => {
                 pose.rotation = *base
                     * match equipment {
