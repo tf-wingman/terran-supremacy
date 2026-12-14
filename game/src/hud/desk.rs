@@ -158,6 +158,16 @@ impl Glass {
             format!("WORKBENCH    /    {}", role.to_uppercase())
         };
         self.text(x + 23., y + 26., A::LEFT_CENTER, &section, 13., AMBER);
+        if reading {
+            self.text(
+                x + w - 24.,
+                y + 26.,
+                A::RIGHT_CENTER,
+                &format!("{}/spec.txt", crate::link::base()),
+                13.,
+                MINT,
+            );
+        }
         self.text(
             x + 22.,
             y + 65.,

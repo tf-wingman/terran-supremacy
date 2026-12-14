@@ -19,7 +19,7 @@ To correct a word, move left or right on the transcript. L1 and R1 skip five wor
 
 Read and build
 
-In Spec, up and down move by rule. L1 and R1 change sections. L3 jumps to the next service. Hold R2 on a module to see its bay. The right stick orbits the diagram.
+In Spec, the address beside the rule count opens a plain-text view of your saved design. Up and down move by rule. L1 and R1 change sections. L3 jumps to the next service. Hold R2 on a module to see its bay. The right stick orbits the diagram.
 
 Press R3 on a rule to prepare implementation. Square adds a direction for this job only. The rule stays in the spec. Review the team and press Cross to start. Circle cancels.
 
