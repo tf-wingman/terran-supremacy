@@ -30,7 +30,7 @@ fn add_upgrade_files(spec: &mut serde_json::Value) -> Result<()> {
 // web container's network gives the test runner a localhost origin for
 // secure-context browser APIs without publishing another port.
 fn add_browser_suite(spec: &mut serde_json::Value, task: Task, tree: &Tree) {
-    if task == Task::Test && tree.read(BROWSER_IMAGE).is_some() {
+    if matches!(task, Task::Test | Task::Browser) && tree.read(BROWSER_IMAGE).is_some() {
         spec["services"]["browser"] = serde_json::json!({
             "profiles": ["checks"],
             "build":{"context":".","dockerfile":BROWSER_IMAGE},
@@ -273,6 +273,20 @@ impl Compose<'_> {
         )
     }
 
+    async fn browser(&self) -> Result<String> {
+        self.call(&[
+            "run",
+            "--rm",
+            "--build",
+            "--no-deps",
+            "--interactive=false",
+            "-T",
+            "browser",
+        ])
+        .await
+        .context("Failed browser workflows in frontend/checks")
+    }
+
     async fn check(&self, task: Task, tree: &Tree, spec: &serde_json::Value) -> Result<String> {
         self.call(&["down", "--volumes", "--remove-orphans"])
             .await?;
@@ -281,6 +295,15 @@ impl Compose<'_> {
             if task == Task::Images {
                 self.call(&["build"]).await?;
                 return Ok("Docker images built. No services started.".to_owned());
+            }
+            if task == Task::Browser {
+                self.start().await?;
+                passed.push("service startup".into());
+                let output = self.browser().await?;
+                return Ok(format!(
+                    "Browser checks passed on a fresh Docker stack\n{}\n{output}",
+                    suite_summary("browser", &output)
+                ));
             }
             let mut report = if spec["services"].get("postgres").is_some() {
                 let schema = self.check_schema().await?;
@@ -340,18 +363,7 @@ impl Compose<'_> {
             report.push_str(&format!("\nPublic workflows\n{public}"));
             passed.push("public workflows".into());
             if spec["services"].get("browser").is_some() {
-                let output = self
-                    .call(&[
-                        "run",
-                        "--rm",
-                        "--build",
-                        "--no-deps",
-                        "--interactive=false",
-                        "-T",
-                        "browser",
-                    ])
-                    .await
-                    .context("Failed browser workflows in frontend/checks")?;
+                let output = self.browser().await?;
                 passed.push(suite_summary("browser", &output));
                 report.push_str(&format!("\nBrowser workflows\n{output}"));
             }
@@ -443,6 +455,10 @@ impl Stack {
             add_upgrade_files(&mut spec)?;
         }
         add_browser_suite(&mut spec, task, tree);
+        ensure!(
+            task != Task::Browser || spec["services"].get("browser").is_some(),
+            "Review and apply {BROWSER_IMAGE} before running browser checks"
+        );
         let stage = tree.stage(root)?;
         let mut docker = Compose {
             stack: self,
@@ -476,7 +492,7 @@ impl Stack {
                 .with_context(|| format!("{details}Application startup failed"))?;
                 Ok(format!("Running at {}\n{details}{ps}", self.address()))
             }
-            Task::Images | Task::Test => docker.check(task, tree, &spec).await,
+            Task::Images | Task::Test | Task::Browser => docker.check(task, tree, &spec).await,
             Task::Logs => docker.call(&["logs", "--tail", "70"]).await,
             Task::Stop => {
                 docker.call(&["down", "--remove-orphans"]).await?;
@@ -666,6 +682,14 @@ print('Ran 1 test')
         let report = stack.execute(Task::Test, &city, &tree, &root, &tx).await?;
         assert_eq!(report.matches("Passed ").count(), 4);
         assert!(report.contains("browser (1 test)"));
+        let fast = stack
+            .execute(Task::Browser, &city, &tree, &root, &tx)
+            .await?;
+        assert!(fast.contains("Passed browser fixture"));
+        assert_eq!(fast.matches("Passed ").count(), 1);
+        tree.set(BROWSER_IMAGE, None)?;
+        let missing = stack.execute(Task::Browser, &city, &tree, &root, &tx).await;
+        assert!(missing.unwrap_err().to_string().contains(BROWSER_IMAGE));
         Ok(())
     }
 

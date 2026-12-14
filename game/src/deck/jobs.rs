@@ -141,16 +141,18 @@ impl Panel {
         use Task::*;
         match self.tab {
             Tab::Codex => &[Contract, Implement, Review, Repair, Shared],
-            Tab::Docker
-                if self
-                    .board
-                    .files
-                    .iter()
-                    .any(|p| p == "backend/db/upgrade.psql") =>
-            {
-                &[Build, Test, Logs, Stop, Images, Upgrade, Discard]
+            Tab::Docker => {
+                let has = |file: &str| self.board.files.iter().any(|p| p == file);
+                match (
+                    has("backend/db/upgrade.psql"),
+                    has("frontend/checks/Dockerfile"),
+                ) {
+                    (true, true) => &[Build, Test, Logs, Stop, Images, Upgrade, Browser, Discard],
+                    (true, false) => &[Build, Test, Logs, Stop, Images, Upgrade, Discard],
+                    (false, true) => &[Build, Test, Logs, Stop, Images, Browser, Discard],
+                    (false, false) => &[Build, Test, Logs, Stop, Images, Discard],
+                }
             }
-            Tab::Docker => &[Build, Test, Logs, Stop, Images, Discard],
             _ => &[],
         }
     }
@@ -375,6 +377,24 @@ mod tests {
         assert_eq!(job.task, Task::Discard);
     }
 
+    #[test]
+    fn browser_checks_follow_the_approved_test_image() {
+        let mut d = desk::Desk::default();
+        d.panel.tab = Tab::Docker;
+        assert!(!d.panel.tasks().contains(&Task::Browser));
+        d.panel
+            .board
+            .files
+            .push("frontend/checks/Dockerfile".into());
+        for row in [5, 6] {
+            d.panel.select(row, 3, Some(1));
+            let job = d.panel.pending.take().unwrap().job;
+            assert_eq!(job.task, Task::Browser);
+            assert!(job.subject.is_none());
+            assert_eq!(d.panel.tasks().last(), Some(&Task::Discard));
+            d.panel.board.files.push("backend/db/upgrade.psql".into());
+        }
+    }
     #[test]
     fn a_database_driver_adds_a_separately_confirmed_upgrade() {
         let mut d = desk::Desk::default();

@@ -110,7 +110,13 @@ impl Reader {
             && matches!(run.status, Status::Failed | Status::Succeeded)
             && matches!(
                 run.job.task,
-                Task::Images | Task::Test | Task::Build | Task::Upgrade | Task::Logs | Task::Review
+                Task::Images
+                    | Task::Test
+                    | Task::Browser
+                    | Task::Build
+                    | Task::Upgrade
+                    | Task::Logs
+                    | Task::Review
             ))
         .then_some(run.id.as_str())
     }
