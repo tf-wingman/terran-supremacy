@@ -722,13 +722,50 @@ print('Ran 1 test')
         )?;
         std::fs::write(
             db.join("upgrade.psql"),
-            "ALTER TABLE example ADD COLUMN IF NOT EXISTS frames bigint;\n",
+            "DO $$ BEGIN IF EXISTS(TABLE example) THEN RAISE EXCEPTION 'Unexpected rows'; END IF; END $$;\nALTER TABLE example ADD COLUMN IF NOT EXISTS frames bigint;\n",
+        )?;
+        std::fs::write(
+            db.join("tests/upgrade.psql"),
+            "\\ir ../migrations/0001.sql\n\\ir ../upgrade.psql\nSELECT frames FROM example;\n",
+        )?;
+        std::fs::create_dir(db.join("tests/reject"))?;
+        std::fs::write(
+            db.join("tests/reject/rows.sql"),
+            "-- expect: Unexpected rows\nINSERT INTO example DEFAULT VALUES;\n",
         )?;
         let report = docker.check_schema().await;
         docker.call(&clean).await?;
         let report = report?;
         assert_eq!(report.matches("tests/insert.sql").count(), 3);
         assert!(report.contains("Upgrade from the baseline"));
+        assert!(report.contains("Verified tests/upgrade.psql"));
+        assert!(report.contains("Verified refusal without changes / tests/reject/rows.sql"));
+        // Any other failure, including a prefix of the error, must fail the check.
+        let fixture = db.join("tests/reject/rows.sql");
+        let setup = std::fs::read_to_string(&fixture)?;
+        std::fs::write(&fixture, setup.replace("Unexpected rows", "Unexpected"))?;
+        let failed = docker.check_schema().await;
+        docker.call(&clean).await?;
+        assert!(
+            failed
+                .unwrap_err()
+                .to_string()
+                .contains("Expected upgrade error")
+        );
+        std::fs::write(&fixture, setup)?;
+        // A broken driver can still raise the right error after a bad commit.
+        let driver = db.join("upgrade.psql");
+        let good = std::fs::read_to_string(&driver)?;
+        std::fs::write(&driver, format!("UPDATE example SET id=uuidv7();\n{good}"))?;
+        let failed = docker.check_schema().await;
+        docker.call(&clean).await?;
+        assert!(
+            failed
+                .unwrap_err()
+                .to_string()
+                .contains("Rejected upgrade changed")
+        );
+        std::fs::write(&driver, good)?;
         std::fs::write(
             root.join("backend/db/migrations/0003.sql"),
             "ALTER TABLE example ADD COLUMN drift integer;\n",
