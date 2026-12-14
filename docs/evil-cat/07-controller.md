@@ -70,6 +70,18 @@ The workbench has five slots. A team busy with the shared service must finish be
 
 The orbital overview counts active jobs and outstanding reviews on each station, including its modules. The central display also counts jobs that cover the whole project. Triangle twice returns to the detailed run list.
 
+### Review a large change
+
+Open **Runs**, select the proposal and press Cross. Move right from the summary to **Changes**. The pinned path identifies the file as you scroll. Press Triangle here to list the patch by file, with added and removed source line counts. A long line wrapped over three display rows still counts once.
+
+Use Up and Down to select a file. Left and Right jump ten files. Cross opens the selected change. Circle leaves the list at the previous reading position. Neither action applies the patch. Review any dependencies and executable scripts alongside the implementation. Press Cross from the diff and confirm only when you want the whole proposal.
+
+### Run the disposable checks
+
+**Docker → Run tests** starts fresh containers and volumes separate from the preview. For PostgreSQL it installs the canonical schema and, when a migrations directory is present, builds another database from the migrations. It compares the schema dumps. Include tests for required lookup values in `backend/db/tests/*.sql`. The IDE runs each test against both installation paths. A schema dump alone cannot verify seed data.
+
+Once the stack starts, the IDE runs `backend/unit.py` and `worker/check.py` if supplied, then `backend/check.py` through the Web service. Package the scripts at their source paths under `/app` in the corresponding images. Each script must exit with a failure status on a failed check. The first error stops the sequence. Inspect the run before requesting a repair. Browser checks remain a separate step.
+
 ### Read the approved implementation
 
 From Brief press Left to wrap to **Files**. Use L1 and R1 to choose Web and L3 to select an editor. Each entry shows its folder. The lower panel shows the complete path, the number of files in that scope and a short source fingerprint. Postgres owns its schema separately, so those files disappear when the scope is API.
