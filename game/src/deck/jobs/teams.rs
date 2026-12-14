@@ -114,6 +114,7 @@ impl Teams {
                         .iter()
                         .filter(|c| c.selected)
                         .map(|c| Launch {
+                            repair_from: None,
                             job: Job {
                                 module: Some(c.name.clone()),
                                 ..self.template.clone()

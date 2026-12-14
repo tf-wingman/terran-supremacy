@@ -94,10 +94,20 @@ pub struct Launch {
     pub job: Job,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction: Option<String>,
+    /// A specific check selected in Runs. Only the server resolves its text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repair_from: Option<String>,
 }
 
 impl Launch {
     pub fn validate(&self) -> Result<(), &'static str> {
+        if let Some(id) = &self.repair_from
+            && (self.job.task != Task::Repair
+                || id.len() != 36
+                || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
+        {
+            return Err("Choose a completed check for the repair");
+        }
         if let Some(note) = self.instruction.as_deref() {
             if !self.job.task.agent() {
                 return Err("Run instructions are for Codex only");
@@ -473,6 +483,11 @@ mod tests {
         }))
         .unwrap();
         assert!(r.validate().is_ok() && r.instruction.is_none());
+        r.repair_from = Some("00000000-0000-0000-0000-000000000001".into());
+        assert!(r.validate().is_err());
+        r.job.task = Task::Repair;
+        assert!(r.validate().is_ok());
+        r.repair_from = None;
         for text in [" ".into(), "x".repeat(501), "one\ntwo".into()] {
             r.instruction = Some(text);
             assert!(r.validate().is_err());

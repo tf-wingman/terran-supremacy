@@ -72,7 +72,11 @@ impl Desk {
 
     pub async fn launch(self: &Arc<Self>, city: Station, request: Launch) -> Result<String> {
         request.validate().map_err(anyhow::Error::msg)?;
-        let Launch { job, instruction } = request;
+        let Launch {
+            job,
+            instruction,
+            repair_from,
+        } = request;
         ensure!(
             city.revision == job.revision,
             "Architecture changed. Review the selection"
@@ -122,7 +126,7 @@ impl Desk {
             let diagnostics = if matches!(job.task, Task::Repair | Task::Review) {
                 format!(
                     "Current input source {source}\n{}",
-                    self.store.diagnostics().await?
+                    self.store.diagnostics(repair_from.as_deref()).await?
                 )
             } else {
                 String::new()

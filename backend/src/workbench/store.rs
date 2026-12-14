@@ -109,14 +109,19 @@ impl Store {
         })
     }
 
-    pub async fn diagnostics(&self) -> Result<String> {
+    pub async fn diagnostics(&self, selected: Option<&str>) -> Result<String> {
         let rows = sqlx::query_as::<_, (String,String)>(
-            "SELECT concat(request->>'task',' / R',revision,' / ',status,' / source ',coalesce(request->>'source','unknown')),right(message,6500) FROM engineering.run
+            "SELECT concat(request->>'task',' / R',revision,' / ',status,' / source ',coalesce(request->>'source','unknown'),' / run ',id),right(message,CASE WHEN $2::text IS NULL THEN 6500 ELSE 16384 END) FROM engineering.run
             WHERE workspace_id=$1::text::uuid AND request->>'task' IN ('Build','Images','Test','Review','Logs')
+            AND ($2::text IS NULL OR id::text=$2)
             AND finished_at IS NOT NULL AND created_at > COALESCE(
                 (SELECT max(created_at) FROM engineering.run WHERE workspace_id=$1::text::uuid AND request->>'task'='Discard' AND status='Succeeded'), '-infinity')
             ORDER BY id DESC LIMIT 3"
-        ).bind(&self.id).fetch_all(&self.db).await?;
+        ).bind(&self.id).bind(selected).fetch_all(&self.db).await?;
+        ensure!(
+            selected.is_none() || rows.len() == 1,
+            "That report is unavailable in the current project. Select another check."
+        );
         Ok(rows
             .into_iter()
             .map(|(a, b)| format!("{a}\n{b}"))
@@ -287,7 +292,36 @@ mod tests {
         assert_eq!(store.tree().await?, Tree::default());
         assert!(!root.join("demo.txt").exists());
         assert_eq!(store.history().await?[0].status, Status::Applied);
-        assert!(store.diagnostics().await?.is_empty());
+        assert!(store.diagnostics(None).await?.is_empty());
+        assert!(store.diagnostics(Some(&id)).await.is_err());
+        let mut job = job;
+        job.task = Task::Images;
+        let input = tree.fingerprint();
+        let check = store.begin(&job, "Project", "", &input).await?;
+        assert!(store.diagnostics(Some(&check)).await.is_err());
+        store
+            .finish(&check, Status::Failed, "compiler report", &[])
+            .await?;
+        for _ in 0..3 {
+            job.task = Task::Test;
+            let key = store.begin(&job, "Project", "", &input).await?;
+            store
+                .finish(&key, Status::Failed, "different test", &[])
+                .await?;
+        }
+        assert!(!store.diagnostics(None).await?.contains("compiler report"));
+        let attached = store.diagnostics(Some(&check)).await?;
+        assert!(
+            attached.contains("compiler report")
+                && attached.contains(&input)
+                && !attached.contains("different test")
+        );
+        job.task = Task::Discard;
+        let discard = store.begin(&job, "Project", "", &input).await?;
+        store
+            .finish(&discard, Status::Succeeded, "Reset", &[])
+            .await?;
+        assert!(store.diagnostics(Some(&check)).await.is_err());
         Ok(())
     }
 }
