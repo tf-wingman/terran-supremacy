@@ -85,11 +85,15 @@ impl Yard {
     pub(super) fn hatch(&mut self, r: f32) {
         self.turn(
             &[
-                (0.001, 0.22 * r, STEEL),
-                (0.49 * r, 0.22 * r, SILVER),
-                (0.55 * r, 0.228 * r, GRAPHITE),
-                (0.64 * r, 0.228 * r, GRAPHITE),
-                (0.698 * r, 0.36 * r, SILVER),
+                (0.001, 0.153 * r, CERAMIC),
+                (0.424 * r, 0.153 * r, SILVER),
+                (0.479 * r, 0.219 * r, STEEL),
+                (0.532 * r, 0.219 * r, GRAPHITE),
+                (0.557 * r, 0.163 * r, GRAPHITE),
+                (0.632 * r, 0.163 * r, STEEL),
+                (0.638 * r, 0.334 * r, SILVER),
+                (0.702 * r, 0.36 * r, GRAPHITE),
+                (0.811 * r, 0.36 * r, SILVER),
                 (0.846 * r, 0.36 * r, STEEL),
                 (0.89 * r, 0.215 * r, BRASS),
                 (r, 0.203 * r, GRAPHITE),
@@ -105,6 +109,51 @@ impl Yard {
                 Vec3::new(0.214, 0.278, 0.2) * r,
                 a,
                 if i % 2 == 0 { SILVER } else { BRASS },
+            );
+        }
+        // Short transfer pods use the flush seal to meet the rail buffer.
+        if r < 0.2 {
+            return;
+        }
+        // Recess the release handle below the mating face.
+        for side in [-1., 1.] {
+            self.panel(
+                Vec3::new(0.243 * side, 0.199, 0.) * r,
+                Vec3::new(0.092, 0.118, 0.163) * r,
+                GRAPHITE,
+            );
+        }
+        self.panel(
+            Vec3::Y * (0.254 * r),
+            Vec3::new(0.568, 0.061, 0.071) * r,
+            BRASS,
+        );
+        // Three tapered guide petals, alternating with alignment marks.
+        for i in 0..3 {
+            let a = i as f32 * TAU / 3.;
+            self.sweep(
+                &[
+                    (0.64, 0.325, STEEL),
+                    (0.747, 0.489, SILVER),
+                    (0.823, 0.489, BRASS),
+                    (0.809, 0.325, GRAPHITE),
+                ],
+                4,
+                Some(STEEL),
+                |u, d, h| {
+                    polar(
+                        d * r,
+                        h * r,
+                        a + (u - 0.5) * if h < 0.4 { 0.91 } else { 0.53 },
+                    )
+                },
+            );
+            let b = a + PI / 3.;
+            self.block(
+                polar(0.752 * r, 0.368 * r, b),
+                Vec3::new(0.153, 0.036, 0.116) * r,
+                b,
+                if i == 0 { ICE } else { CERAMIC },
             );
         }
     }
@@ -211,6 +260,22 @@ mod tests {
         for (p, n) in yard.pos.iter().zip(&yard.normals) {
             assert!((Vec3::from(*n).length() - 1.).abs() < 0.001);
             assert!(p[0].hypot(p[2]) < 0.46 && p[1].abs() <= 0.81);
+        }
+    }
+
+    #[test]
+    fn guide_petals_leave_the_hatch_and_the_capsule_buffer_clear() {
+        for r in [0.134, 0.223, 0.352] {
+            let mut y = Yard::default();
+            y.hatch(r);
+            let mut height = 0.0_f32;
+            for [x, h, z] in y.pos {
+                height = height.max(h / r);
+                if h > 0.36 * r {
+                    assert!(x.hypot(z) >= 0.63 * r);
+                }
+            }
+            assert!((height - if r < 0.2 { 0.36 } else { 0.489 }).abs() < 0.001);
         }
     }
 
