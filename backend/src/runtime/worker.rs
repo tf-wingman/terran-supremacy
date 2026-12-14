@@ -156,7 +156,7 @@ impl Worker {
             "model":job.model, "allowProviderModelFallback":false,
             "cwd":"/work","ephemeral":true,"approvalPolicy":"never","sandbox":"read-only",
             "environments":[], "dynamicTools":definitions(job.task),
-            "developerInstructions":"Work only through the supplied project tools in the private change set. There is no host shell. Use project_files first and read the contract when present. Never request privileges, access other sources, or embed secrets. Deployment and testing are separate operator actions. Do not claim tests ran. Return a short handover documenting changes, checks needed and limitations."
+            "developerInstructions":"Work only through the supplied project tools in the private change set. There is no host shell. Use project_files first and read the contract when present. Never request privileges, access other sources, or embed secrets. Deployment and testing are separate operator actions. Do not claim tests ran. Respond using the supplied schema. Your card is for the operator. Give up to six concrete behavior findings, most serious first. Choose teams that must act next. Mark unchanged or added checks accurately. If a check is loosened, bypassed or removed without equivalent replacement, report Weakened and explain why in the handoff. A proposed change is never a passed test. Keep the full technical report, evidence, limitations, alternatives and handoffs for other agents in the private handoff field, up to 11000 characters."
         })).await?;
         ensure!(
             session["model"] == job.model,
@@ -183,6 +183,7 @@ impl Worker {
                 "turn/start",
                 json!({
                     "threadId":thread,"model":job.model,"effort":job.effort,
+                    "outputSchema":station::work::briefing::Card::response_schema(),
                     "input":[{"type":"text","text":prompt,"text_elements":[]}]
                 }),
             )

@@ -2,6 +2,7 @@
 use crate::{Id, Station, project::Role};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+pub mod briefing;
 
 /// Independent service and module jobs share the workbench slots.
 pub const MAX_ACTIVE: usize = 5;
