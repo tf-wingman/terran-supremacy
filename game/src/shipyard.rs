@@ -1,6 +1,7 @@
 //! Procedural hard-surface models. Each rigid assembly is a single indexed mesh,
 //! shared by every instance of its class, including construction previews.
 mod backend;
+mod data;
 mod fittings;
 mod frontend;
 mod routes;
@@ -10,6 +11,7 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
+pub use data::vault_socket;
 pub use fittings::fitting;
 pub use frontend::wing_socket;
 pub use routes::{Dock, Route, joint};
@@ -188,45 +190,6 @@ impl Yard {
             16,
         );
     }
-    /// Pressure shell with a chamfered octagonal cross section along X.
-    fn cabin(&mut self, p: Vec3, size: Vec3, skin: Paint) {
-        let path = [
-            (0.51, 1.),
-            (1., 0.48),
-            (1., -0.55),
-            (0.55, -1.),
-            (-0.55, -1.),
-            (-1., -0.55),
-            (-1., 0.48),
-            (-0.51, 1.),
-        ];
-        let point = |x: f32, i: usize| {
-            let (z, y) = path[i % 8];
-            p + Vec3::new(x, y, z) * size * 0.5
-        };
-        for i in 0..8 {
-            self.quad(
-                point(-1., i),
-                point(-1., i + 1),
-                point(1., i + 1),
-                point(1., i),
-                skin,
-            );
-        }
-        for end in [-1., 1.] {
-            let x = end * size.x * 0.5;
-            self.panel(
-                p + Vec3::X * x,
-                Vec3::new(0.014, size.y * 0.95, size.z * 0.50),
-                STEEL,
-            );
-            self.panel(
-                p + Vec3::X * x,
-                Vec3::new(0.015, size.y * 0.50, size.z * 0.97),
-                GRAPHITE,
-            );
-        }
-    }
     fn lock(&mut self, p: Vec3, r: f32) {
         for (h, radius, depth, c) in [
             (0., 1., 0.36, STEEL),
@@ -247,19 +210,6 @@ impl Yard {
                 Vec3::new(0.18, 0.08, 0.21) * r,
                 a,
                 if i % 2 == 0 { WARM } else { STEEL },
-            );
-        }
-    }
-    fn radiators(&mut self, p: Vec3, count: i32, width: f32) {
-        let step = width / count as f32;
-        self.panel(p, Vec3::new(width, 0.11, 0.54), GRAPHITE);
-        for i in 0..count {
-            let pos = p + Vec3::X * ((i as f32 + 0.5) * step - width * 0.5);
-            self.slab(
-                pos + Vec3::Y * 0.105,
-                Vec3::new(0.024, 0.24, 0.5),
-                Quat::from_rotation_z(-0.49),
-                SILVER,
             );
         }
     }
@@ -295,194 +245,6 @@ impl Yard {
             12,
         );
     }
-
-    fn service_module(&mut self) {
-        self.cabin(Vec3::ZERO, Vec3::new(4.24, 1.84, 2.77), GRAPHITE);
-        self.cabin(Vec3::ZERO, Vec3::new(2.46, 1.95, 2.85), STEEL);
-        for side in [-1., 1.] {
-            for x in [0.62, 1.65] {
-                self.cabin(
-                    Vec3::X * (x * side),
-                    Vec3::new(if x < 1. { 0.45 } else { 0.67 }, 2., 2.96),
-                    CERAMIC,
-                );
-            }
-            self.panel(
-                Vec3::new(0., 0., side * 1.49),
-                Vec3::new(3.2, 0.64, 0.08),
-                GLASS,
-            );
-            self.panel(
-                Vec3::new(0., 0.39, side * 1.52),
-                Vec3::new(3.55, 0.13, 0.13),
-                SILVER,
-            );
-            self.panel(
-                Vec3::new(0., -0.39, side * 1.52),
-                Vec3::new(3.4, 0.075, 0.09),
-                BRASS,
-            );
-            for x in -3..=3 {
-                self.panel(
-                    Vec3::new(x as f32 * 0.52, 0., side * 1.553),
-                    Vec3::new(0.051, 0.76, 0.07),
-                    STEEL,
-                );
-            }
-            self.panel(
-                Vec3::new(1.86 * side, 0.9, 0.),
-                Vec3::new(0.07, 0.28, 0.83),
-                BRASS,
-            );
-            self.panel(
-                Vec3::new(1.84 * side, 1.10, 0.),
-                Vec3::new(0.08, 0.09, 0.15),
-                RED,
-            );
-            self.mount(
-                Vec3::new(side * 1.8, 0., 0.),
-                Quat::from_rotation_z(-side * FRAC_PI_2),
-                |y| y.lock(Vec3::ZERO, 0.81),
-            );
-        }
-        self.lock(Vec3::Y * 0.98, 0.72);
-        self.mount(Vec3::new(0., -0.93, 0.), Quat::from_rotation_x(PI), |y| {
-            y.lock(Vec3::ZERO, 0.58)
-        });
-    }
-
-    /// A common glazed cabin and gold docking bands join each module to its service.
-    fn section(&mut self) {
-        self.cabin(Vec3::ZERO, Vec3::new(1.76, 0.58, 0.91), STEEL);
-        self.cabin(Vec3::ZERO, Vec3::new(1.32, 0.66, 1.04), GRAPHITE);
-        for side in [-1., 1.] {
-            self.cabin(
-                Vec3::X * (side * 0.65),
-                Vec3::new(0.23, 0.71, 1.07),
-                CERAMIC,
-            );
-            self.cabin(
-                Vec3::X * (side * 0.736),
-                Vec3::new(0.054, 0.75, 1.09),
-                BRASS,
-            );
-            let window = Vec3::Z * (side * 0.525);
-            self.panel(window, Vec3::new(1.05, 0.24, 0.022), GLASS);
-            self.panel(window + Vec3::Y * 0.135, Vec3::new(1.03, 0.021, 0.04), WARM);
-            self.panel(
-                window + Vec3::X * (side * 0.15),
-                Vec3::new(0.047, 0.32, 0.051),
-                SILVER,
-            );
-        }
-        self.drum(Vec3::Y * 0.335, 0.37, 0.075, BRASS);
-    }
-
-    /// Each storage deck hangs below the pressurized archive. Alternate the
-    /// service bays to keep the equipment clear of the neighboring deck.
-    fn vault(&mut self, count: usize) {
-        let top = station::DECK_PITCH * count as f32 * 0.5;
-        self.mount(Vec3::Y * top, Quat::IDENTITY, Yard::archive);
-        for i in 0..count {
-            let socket = vault_socket(count, i);
-            let outward = socket.rotation * Vec3::Y;
-            let center = Vec3::Y * socket.translation.y;
-            self.mount(center, Quat::IDENTITY, |y| {
-                y.lathe(
-                    Vec3::ZERO,
-                    &[
-                        (0.005, 0.65, STEEL),
-                        (1.13, 0.65, STEEL),
-                        (1.54, 0.51, CERAMIC),
-                        (1.54, 0.37, BRASS),
-                        (1.41, 0.29, GLASS),
-                        (1.41, -0.17, ICE),
-                        (1.44, -0.21, GRAPHITE),
-                        (1.52, -0.34, STEEL),
-                        (1.56, -0.42, BRASS),
-                        (1.56, -0.49, STEEL),
-                        (1.14, -0.64, GRAPHITE),
-                        (0.005, -0.64, GRAPHITE),
-                    ],
-                    24,
-                );
-                for j in 0..12 {
-                    let angle = j as f32 * TAU / 12.;
-                    y.mount(polar(1.47, 0., angle), Quat::from_rotation_y(angle), |y| {
-                        y.panel(Vec3::ZERO, Vec3::new(0.16, 0.92, 0.24), STEEL);
-                        y.panel(
-                            Vec3::Z * 0.13,
-                            Vec3::new(0.081, 0.72, 0.073),
-                            if j % 3 == 0 { BRASS } else { SILVER },
-                        );
-                        y.panel(
-                            Vec3::new(0., 0.23, 0.177),
-                            Vec3::new(0.078, 0.09, 0.027),
-                            WARM,
-                        );
-                    });
-                }
-                for j in -1..=1 {
-                    let tank =
-                        -outward * (if j == 0 { 1.8 } else { 1.64 }) + Vec3::Z * (j as f32 * 0.63);
-                    y.rib(tank, 0.292, 1.12, if j == 0 { BRASS } else { CERAMIC });
-                    for h in [-0.34, 0.34] {
-                        y.drum(tank + Vec3::Y * h, 0.309, 0.1, GRAPHITE);
-                    }
-                    y.drum(tank, 0.302, 0.034, BLUE);
-                }
-                y.panel(-outward * 1.4, Vec3::new(0.54, 0.53, 1.87), GRAPHITE);
-            });
-            self.mount(
-                socket.translation - outward * 0.37,
-                socket.rotation,
-                Yard::section,
-            );
-        }
-    }
-
-    fn archive(&mut self) {
-        self.service_module();
-        for row in 0..6 {
-            let x = (row as f32 - 2.5) * 0.61;
-            self.mount(
-                Vec3::new(x, 1.29, 0.),
-                Quat::from_rotation_x(FRAC_PI_2),
-                |y| {
-                    y.rib(
-                        Vec3::ZERO,
-                        0.287,
-                        2.27,
-                        if row % 3 == 0 { BRASS } else { CERAMIC },
-                    );
-                    for z in [-0.94, -0.51, 0.51, 0.94] {
-                        y.drum(Vec3::Y * z, 0.311, 0.09, GRAPHITE)
-                    }
-                    for side in [-1., 1.] {
-                        y.drum(Vec3::Y * (1.15 * side), 0.23, 0.12, STEEL);
-                        y.drum(
-                            Vec3::Y * (1.21 * side),
-                            0.12,
-                            0.044,
-                            if row % 2 == 0 { WARM } else { ICE },
-                        );
-                    }
-                },
-            )
-        }
-        for z in [-0.53, 0.53] {
-            self.panel(Vec3::new(0., 1.61, z), Vec3::new(3.94, 0.08, 0.18), STEEL);
-        }
-        for x in [-1.18, 1.18] {
-            self.radiators(Vec3::new(x, -1.1, 0.), 10, 1.25)
-        }
-    }
-}
-pub fn vault_socket(count: usize, index: usize) -> Transform {
-    let h = (count as f32 * 0.5 - index as f32 - 0.5) * station::DECK_PITCH - 1.35;
-    let side = if index.is_multiple_of(2) { 1. } else { -1. };
-    Transform::from_xyz(side * 2.05, h, 0.)
-        .with_rotation(Quat::from_rotation_z(-side * FRAC_PI_2) * Quat::from_rotation_y(FRAC_PI_2))
 }
 
 pub fn structure(kind: Kind, count: usize) -> Mesh {
@@ -490,7 +252,7 @@ pub fn structure(kind: Kind, count: usize) -> Mesh {
     match kind {
         Kind::Frontend => frontend::terminal(&mut y, count),
         Kind::Backend => backend::track(&mut y, count),
-        Kind::Database => y.vault(count),
+        Kind::Database => data::archive(&mut y, count),
     };
     y.finish()
 }
@@ -615,7 +377,7 @@ mod tests {
     }
     #[test]
     fn data_decks_alternate_sides_and_stay_within_the_hull() {
-        for n in [1, 2, 5, station::MAX_MODULES] {
+        for n in 0..=station::MAX_MODULES {
             let mesh = structure(Kind::Database, n);
             let extent = Vec3::from(Kind::Database.clearance(n));
             for p in mesh
