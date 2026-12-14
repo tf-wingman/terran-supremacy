@@ -122,7 +122,7 @@ impl Flight {
             let p = Vec3::from(node.position);
             low = low.min(p);
             high = high.max(p);
-            let size = Vec3::from(node.kind.clearance());
+            let size = Vec3::from(node.clearance());
             for i in 0..8 {
                 let signs = Vec3::new(
                     if i & 1 == 0 { -1. } else { 1. },

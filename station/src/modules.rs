@@ -1,8 +1,50 @@
 //! Internal software modules belong to one service. Only services have graph IDs.
-use crate::{Structure, valid_text};
+use crate::{Kind, Point, Structure, valid_text};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_MODULES: usize = 16;
+
+// These dimensions are also used by the shipyard. The clearance includes
+// the swept volume of the fittings, so refitting never needs a new site.
+pub const RING_TILT: f32 = 0.38;
+pub const WING_PITCH: f32 = 1.82;
+pub const DECK_PITCH: f32 = 1.28;
+
+pub fn ring_radius(count: usize) -> f32 {
+    3.0 + 0.31 * count as f32
+}
+
+impl Kind {
+    pub fn clearance(self, count: usize) -> Point {
+        let n = count as f32;
+        match self {
+            Self::Backend => {
+                let r = ring_radius(count);
+                if count == 0 {
+                    [4., 2.5, 4.]
+                } else {
+                    [r + 1.35, (r + 1.) * RING_TILT.sin() + 1.96, r + 1.35]
+                }
+            }
+            Self::Frontend => [
+                5.7 + WING_PITCH * n * 0.5,
+                if count == 0 { 1.5 } else { 2.4 },
+                3.5,
+            ],
+            Self::Database => [
+                if count == 0 { 2.6 } else { 3.9 },
+                1.7 + DECK_PITCH * n * 0.5,
+                1.85,
+            ],
+        }
+    }
+}
+
+impl Structure {
+    pub fn clearance(&self) -> Point {
+        self.kind.clearance(self.modules.len())
+    }
+}
 
 /// Cosmetic hardware can be changed without changing a software responsibility.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -42,9 +84,6 @@ impl Structure {
     }
 
     pub(super) fn add_module(&mut self, mut section: Module) -> Result<(), &'static str> {
-        if self.modules.len() >= MAX_MODULES {
-            return Err("Service module limit reached");
-        }
         if !valid_text(&section.name, 32) {
             return Err("Choose a module name of 1 to 32 characters");
         }

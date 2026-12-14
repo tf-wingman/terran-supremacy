@@ -796,7 +796,7 @@ fn draw(
             if let Some(g) = data.preview.placement {
                 let msg = if g.valid {
                     if g.anchor
-                        .and_then(|id| city.ports(id, g.kind))
+                        .and_then(|id| city.ports(id, g.kind, g.moving))
                         .is_some_and(|ps| ps.contains(&g.position.into()))
                     {
                         "DOCK ALIGNED"

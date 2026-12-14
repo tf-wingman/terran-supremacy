@@ -1,7 +1,7 @@
 //! Shared rules. Coordinates are construction units in a Y-up orbital worksite.
 pub mod brief;
 mod modules;
-pub use modules::{Equipment, MAX_MODULES, Module};
+pub use modules::{DECK_PITCH, Equipment, MAX_MODULES, Module, RING_TILT, WING_PITCH, ring_radius};
 use serde::{Deserialize, Serialize};
 
 pub type Id = u32;
@@ -56,14 +56,6 @@ impl Kind {
             Self::Frontend => &["TypeScript", "Slint", "Electron"],
             Self::Backend => &["Rust", "Python", "TypeScript", "Go"],
             Self::Database => &["PostgreSQL", "Redis", "SQLite"],
-        }
-    }
-    /// Half extents include the swept volume of the centrifuge and collectors.
-    pub fn clearance(self) -> Point {
-        match self {
-            Self::Backend => [4., 2.5, 3.75],
-            Self::Frontend => [5.65, 1.5, 3.25],
-            Self::Database => [2.6, 1.7, 1.65],
         }
     }
     pub fn radius(self) -> f32 {
@@ -227,7 +219,7 @@ impl Default for Station {
                 "Postgres",
                 Database,
                 "PostgreSQL",
-                [12.5, -1.5, -2.5],
+                [13.75, -1.5, -2.5],
                 "Store berths, ships and reservation history.",
                 &[
                     ("Berths", Radiator),
@@ -240,7 +232,7 @@ impl Default for Station {
                 "Admin App",
                 Frontend,
                 "TypeScript",
-                [-14., 1.25, -1.75],
+                [-17.5, 0.25, -0.75],
                 "Let the harbor master manage assignments and delays.",
                 &[("Dashboard", Solar), ("Permissions", Dish)],
             ),
@@ -248,7 +240,7 @@ impl Default for Station {
                 "Redis",
                 Database,
                 "Redis",
-                [2., 1.5, -13.],
+                [5., 0., -12.75],
                 "Cache berth availability. Confirm reservations against Postgres.",
                 &[("Availability", Radiator), ("Invalidation", Dish)],
             ),
@@ -294,14 +286,18 @@ impl Station {
             .iter()
             .filter(move |l| l.from == id || l.to == id)
     }
-    /// Each module owns six docking directions. A connection can be extended
-    /// again from the far end without needing a slot on any central structure.
-    pub fn ports(&self, anchor: Id, kind: Kind) -> Option<[Point; 6]> {
+    fn size(&self, kind: Kind, moving: Option<Id>) -> Point {
+        moving
+            .and_then(|id| self.get(id))
+            .map_or_else(|| kind.clearance(0), Structure::clearance)
+    }
+    /// Six docking directions, with room for both services and their modules.
+    pub fn ports(&self, anchor: Id, kind: Kind, moving: Option<Id>) -> Option<[Point; 6]> {
         let base = self.get(anchor)?;
+        let other = self.size(kind, moving);
         Some(std::array::from_fn(|i| {
             let axis = [1, 0, 2][i % 3];
-            let gap = (base.kind.clearance()[axis] + kind.clearance()[axis] + 1.5)
-                .max([9., 6.5, 8.][axis]);
+            let gap = (base.clearance()[axis] + other[axis] + 1.5).max([9., 6.5, 8.][axis]);
             let mut p = base.position;
             p[axis] += if i < 3 { gap } else { -gap };
             p.map(|v| (v * 4.).round() * 0.25)
@@ -315,7 +311,7 @@ impl Station {
         p: Point,
         step: i32,
     ) -> Option<Point> {
-        let ports = self.ports(anchor, kind)?;
+        let ports = self.ports(anchor, kind, moving)?;
         let start = ports
             .iter()
             .position(|v| *v == p)
@@ -330,6 +326,17 @@ impl Station {
         moving: Option<Id>,
         point: Point,
     ) -> Result<(), &'static str> {
+        self.fits(self.size(kind, moving), moving, point)
+    }
+    pub fn can_expand(&self, id: Id) -> Result<(), &'static str> {
+        let n = self.get(id).ok_or("Service no longer exists")?;
+        if n.modules.len() >= MAX_MODULES {
+            return Err("Service module limit reached");
+        }
+        self.fits(n.kind.clearance(n.modules.len() + 1), Some(id), n.position)
+            .map_err(|_| "No room to expand. Move this service or its neighbor first.")
+    }
+    fn fits(&self, hull: Point, moving: Option<Id>, point: Point) -> Result<(), &'static str> {
         if point.iter().any(|n| !n.is_finite() || n.abs() > 120.) {
             return Err("Outside the construction zone");
         }
@@ -337,8 +344,7 @@ impl Station {
             if Some(s.id) == moving {
                 continue;
             }
-            let hull = kind.clearance();
-            let other = s.kind.clearance();
+            let other = s.clearance();
             if (0..3).all(|i| (s.position[i] - point[i]).abs() < hull[i] + other[i]) {
                 return Err("Move farther from nearby structures");
             }
@@ -408,7 +414,10 @@ impl Station {
                 }
                 notes.push(note.trim().into());
             }
-            Edit::AddModule(id, section) => self.require(id)?.add_module(section)?,
+            Edit::AddModule(id, section) => {
+                self.can_expand(id)?;
+                self.require(id)?.add_module(section)?
+            }
             Edit::RefitModule(id, name, equipment) => {
                 let node = self.require(id)?;
                 let index = node.module_index(&name)?;
@@ -459,11 +468,10 @@ mod tests {
     #[test]
     fn starter_station_is_connected_across_three_axes() {
         let s = Station::default();
-        assert!(
-            s.structures
-                .iter()
-                .all(|node| s.touching(node.id).next().is_some())
-        );
+        for n in &s.structures {
+            assert!(s.touching(n.id).next().is_some());
+            s.can_expand(n.id).unwrap();
+        }
         for axis in 0..3 {
             assert!(s.structures.iter().any(|node| node.position[axis] != 0.));
         }
@@ -509,6 +517,45 @@ mod tests {
         let above = s.next_port(new, Kind::Backend, None, p, 1).unwrap();
         assert!(above[1] > p[1]);
         assert!(s.placement(Kind::Frontend, None, [6., 0., 0.]).is_err());
+    }
+
+    #[test]
+    fn expansion_and_relocation_use_the_entire_service_envelope() {
+        for (kind, axis) in [(Kind::Frontend, 0), (Kind::Backend, 2), (Kind::Database, 1)] {
+            let mut city = Station::default();
+            city.structures.clear();
+            city.links.clear();
+            let id = city.next_id;
+            city.edit(Edit::Add(kind, kind.choices()[0].into(), [0.; 3]))
+                .unwrap();
+            let mut near = [0.; 3];
+            near[axis] = kind.clearance(0)[axis] + Kind::Backend.clearance(0)[axis] + 0.1;
+            city.edit(Edit::Add(Kind::Backend, "Go".into(), near))
+                .unwrap();
+            let expand = Edit::AddModule(
+                id,
+                Module {
+                    name: "Users".into(),
+                    equipment: Equipment::Solar,
+                },
+            );
+            let before = city.clone();
+            assert!(
+                city.apply(Command {
+                    revision: 0,
+                    edit: expand.clone()
+                })
+                .is_err()
+            );
+            assert_eq!(city, before);
+            city.edit(Edit::Move(id, [35.; 3])).unwrap();
+            city.edit(expand).unwrap();
+            assert!(city.edit(Edit::Move(id, [0.; 3])).is_err());
+            let dock = city.next_port(id + 1, kind, Some(id), near, 1).unwrap();
+            city.edit(Edit::Move(id, dock)).unwrap();
+            city.edit(Edit::RemoveModule(id, "Users".into())).unwrap();
+            city.edit(Edit::Move(id, [0.; 3])).unwrap();
+        }
     }
 
     #[test]
