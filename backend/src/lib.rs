@@ -1,6 +1,7 @@
 //! Loopback-only local service for Terran Supremacy.
 mod reports;
 mod runtime;
+mod voice;
 use axum::{
     Json, Router,
     body::Body,
@@ -21,6 +22,7 @@ use tower_http::services::ServeDir;
 
 #[derive(Clone)]
 struct Service {
+    voice: Option<voice::Recognizer>,
     project: PathBuf,
     slug: String,
     db: PgPool,
@@ -170,6 +172,7 @@ pub async fn run() -> anyhow::Result<()> {
     );
     tokio::fs::create_dir_all(&project).await?;
     let s = Service {
+        voice: voice::configured()?,
         project: project.canonicalize()?,
         changes: watch::channel(
             read(&db, &slug)
@@ -187,6 +190,7 @@ pub async fn run() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/api/station", get(snapshot).post(edit))
         .route("/api/live", get(live))
+        .route("/api/voice", axum::routing::post(voice::transcribe))
         .route("/api/reports", get(reports::archive).post(reports::create))
         .route(
             "/api/reports/{id}/export",
