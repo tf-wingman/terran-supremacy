@@ -115,12 +115,93 @@ choices!(Assessment {
     Unverified => "Unverified",
 });
 
+// Ordered, operator-facing actions. Even a compromised worker cannot insert
+// a command or an instruction to visit an arbitrary URL into the controller.
+choices!(Step {
+    Open => "Open the app",
+    Guest => "Start as a guest",
+    SignIn => "Sign in",
+    SignOut => "Sign out",
+    OtherAccount => "Sign in as a different user",
+    OtherMember => "Open as another project member",
+    OtherWindow => "Open a second window",
+    NewProject => "Create a project",
+    SwitchProject => "Switch to another project",
+    PreviousProject => "Return to the first project",
+    SwitchTool => "Change tools",
+    OpenLocal => "Open a local draft",
+    NewDraft => "Create a new draft",
+    OpenShared => "Open a shared document",
+    Reopen => "Close and reopen it",
+    Select => "Select part of the content",
+    ChangeSelection => "Change the selection",
+    Edit => "Edit the content",
+    Replace => "Replace all visible content",
+    Remove => "Remove an item",
+    Rename => "Rename it",
+    Move => "Change the order",
+    Undo => "Undo",
+    Redo => "Redo",
+    Attach => "Attach a file",
+    Import => "Import a file",
+    Export => "Export a copy",
+    Preview => "Preview the result",
+    Share => "Choose Share",
+    Confirm => "Confirm",
+    Cancel => "Cancel",
+    Wait => "Wait for completion",
+    BeforeFinish => "Before the operation finishes",
+    Save => "Save",
+    Autosave => "Wait for autosave",
+    Reload => "Reload the page",
+    Review => "Check the review screen",
+    History => "Open history",
+    Compare => "Compare both versions",
+    Retry => "Try again",
+    Offline => "Work offline",
+    Reconnect => "Reconnect",
+    Resize => "Use a narrower window",
+    Keyboard => "Use only the keyboard",
+});
+
+choices!(Effect {
+    None => "Check the expected behavior",
+    ExtraContent => "Unselected content is included",
+    PrivateHistory => "A different person can see private history",
+    WrongAccount => "An account sees someone else's work",
+    WrongProject => "Content goes to a different project",
+    WrongVersion => "An older version replaces a newer edit",
+    WrongTarget => "The wrong item changes",
+    LostDraft => "Unsaved work disappears",
+    MissingEdit => "A saved change disappears",
+    InvalidUndo => "Undo brings back unrelated content",
+    MissingConsent => "A change happens without confirmation",
+    InvalidSelection => "The selection changes unexpectedly",
+    Duplicate => "The same action happens twice",
+    Blocked => "The next step is unavailable",
+    BrokenLayout => "A control is hidden or cut off",
+    WrongStatus => "The status disagrees with the result",
+    Inaccurate => "Content differs from the original",
+    UnexpectedCost => "The balance changes unexpectedly",
+    Unavailable => "The result cannot be opened",
+    UnexpectedAccess => "A restricted action is allowed",
+    NoFeedback => "Nothing explains what happened",
+});
+
+fn no_effect() -> Effect {
+    Effect::None
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Finding {
     pub topic: Topic,
     pub moment: Moment,
     pub assessment: Assessment,
+    #[serde(default)]
+    pub steps: Vec<Step>,
+    #[serde(default = "no_effect")]
+    pub effect: Effect,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -136,9 +217,10 @@ impl Card {
     pub fn response_schema() -> Value {
         let finding = json!({
             "type":"object", "additionalProperties":false,
-            "required":["topic","moment","assessment"],
+            "required":["topic","moment","assessment","steps","effect"],
             "properties":{
-                "topic":Topic::schema(), "moment":Moment::schema(), "assessment":Assessment::schema()
+                "topic":Topic::schema(), "moment":Moment::schema(), "assessment":Assessment::schema(),
+                "steps":{"type":"array","items":Step::schema()}, "effect":Effect::schema()
             }
         });
         let card = json!({
@@ -167,6 +249,9 @@ impl Card {
         }
         let mut card = serde_json::from_str::<Reply>(text).ok()?.card;
         card.findings.truncate(6);
+        for finding in &mut card.findings {
+            finding.steps.truncate(7);
+        }
         card.teams.sort_unstable();
         card.teams.dedup();
         Some(card)
@@ -176,6 +261,22 @@ impl Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visible_walkthroughs_accept_only_known_actions_and_consequences() {
+        let mut response = json!({
+            "card":{"advice":"Revise","coverage":"Expanded","teams":["Web"],
+                "findings":[{"topic":"Privacy","moment":"Save","assessment":"Concern",
+                    "steps":["OpenLocal","Edit","Replace","Share","Confirm","OpenShared","Undo","Redo"],
+                    "effect":"ExtraContent"}]},
+            "handoff":"private evidence"
+        });
+        let card = Card::from_reply(&response.to_string()).unwrap();
+        assert_eq!(card.findings[0].steps.len(), 7);
+        assert_eq!(card.findings[0].steps[0], Step::OpenLocal);
+        assert_eq!(card.findings[0].effect, Effect::ExtraContent);
+        response["card"]["findings"][0]["steps"][0] = "untrusted output".into();
+        assert!(Card::from_reply(&response.to_string()).is_none());
+    }
     #[test]
     fn no_free_form_text_is_part_of_a_card() {
         let mut value = json!({
