@@ -13,6 +13,7 @@ pub(super) fn terminal(y: &mut Yard, count: usize) {
     let half = count as f32 * WING_PITCH * 0.5;
     for side in [-1., 1.] {
         y.concourse(side, half);
+        y.interchange(count, side);
         y.mount(
             Vec3::new(side * (half + 1.24), 0., 0.),
             Quat::IDENTITY,
@@ -129,7 +130,7 @@ impl Yard {
         self.panel(curve(1., 0., 0.), Vec3::new(0.128, 0.18, 0.46), STEEL);
         self.panel(curve(1., 0., 0.) + Vec3::Y * 0.123, Vec3::splat(0.086), RED);
 
-        // Four foil sections bridge to an independent lower arc. Keep the
+        // Five foil sections bridge to an independent lower arc. Keep the
         // opening between the decks visible from above and from the side.
         let lower = |t: f32| {
             Vec3::new(
@@ -162,13 +163,15 @@ impl Yard {
                 0.032,
                 if j == 0 { ICE } else { BRASS },
             );
-            let matrix = Quat::from_rotation_arc(Vec3::Z, (b - a).normalize());
+            let axis = (b - a).normalize();
+            let x = Vec3::Y.cross(axis).normalize();
+            let matrix = Quat::from_mat3(&Mat3::from_cols(x, axis.cross(x), axis));
             self.mount(a.lerp(b, 0.69), matrix, |y| {
-                let span = a.distance(b) * 0.511;
+                let span = a.distance(b) * 0.54;
                 for sign in [-1., 1.] {
-                    let p = Vec3::X * 0.203 * sign;
-                    y.panel(p, Vec3::new(0.348, 0.061, span), BRASS);
-                    y.panel(p, Vec3::new(0.311, 0.074, span - 0.07), PHOTOVOLTAIC);
+                    let p = Vec3::X * 0.235 * sign;
+                    y.panel(p, Vec3::new(0.401, 0.061, span), BRASS);
+                    y.panel(p, Vec3::new(0.368, 0.074, span - 0.07), PHOTOVOLTAIC);
                 }
             });
         }
@@ -309,5 +312,104 @@ impl Yard {
             Vec3::new(1.621, 0.044, 0.039),
             WARM,
         );
+    }
+}
+
+// This aperture is also the anchor for city links arriving from the side.
+pub(super) fn side_port(count: usize, side: f32) -> Vec3 {
+    Vec3::new(
+        side * (count as f32 * WING_PITCH * 0.5 + 4.558),
+        -0.861,
+        -0.363,
+    )
+}
+
+impl Yard {
+    /// Suspended port with an unobstructed line of approach below the upper concourse.
+    fn interchange(&mut self, count: usize, side: f32) {
+        let port = side_port(count, side);
+        let foot = |x: f32, y: f32, z: f32| port + Vec3::new(-x * side, y, z);
+        let start = foot(2.92, 0., 0.);
+        self.beam(start, port, 0.37, 0.37, GRAPHITE);
+        for sign in [-1., 1.] {
+            let a = start + Vec3::Z * 0.366 * sign;
+            let b = foot(0.329, 0., 0.366 * sign);
+            self.beam(a, b, 0.11, 0.14, STEEL);
+            self.beam(
+                a + Vec3::Y * 0.085,
+                b + Vec3::Y * 0.085,
+                0.058,
+                0.057,
+                BRASS,
+            );
+            for (x, h, z) in [
+                (0.486, 1.078, -0.96),
+                (1.48, 0.79, -0.454),
+                (2.37, 0.74, -0.013),
+            ] {
+                let anchor = foot(x, 0., 0.364 * sign);
+                let sill = foot(x + sign * 0.19, h, z + sign * 0.36);
+                self.beam(anchor, sill, 0.15, 0.118, SILVER);
+                self.beam(anchor - Vec3::X * side * 0.474, sill, 0.065, 0.063, BRASS);
+                self.panel(
+                    anchor + Vec3::Z * sign * 0.063,
+                    Vec3::new(0.093, 0.082, 0.071),
+                    ICE,
+                );
+            }
+        }
+        for i in 0..2 {
+            let p = foot(1.232 + 1.078 * i as f32, 0., 0.);
+            self.sweep(
+                &[
+                    (-0.382, 0.354, STEEL),
+                    (0.315, 0.354, if i == 0 { BRASS } else { CERAMIC }),
+                    (0.577, 0.178, GRAPHITE),
+                    (0.577, 0.129, GLASS),
+                    (0.577, -0.165, WARM),
+                    (0.577, -0.197, STEEL),
+                    (0.424, -0.374, GRAPHITE),
+                    (-0.391, -0.374, BRASS),
+                    (-0.537, -0.169, GLASS),
+                    (-0.537, 0.169, STEEL),
+                ],
+                4,
+                Some(STEEL),
+                |t, z, h| p + Vec3::new((t - 0.5) * 0.931, h, z),
+            );
+            for j in [-1., 1.] {
+                let x = p + Vec3::X * (j * 0.411);
+                self.panel(x - Vec3::Y * 0.378, Vec3::new(0.061, 0.055, 0.871), BRASS);
+                self.panel(x + Vec3::Z * 0.578, Vec3::new(0.045, 0.433, 0.038), SILVER);
+            }
+        }
+        self.mount(port, Quat::from_rotation_z(-side * FRAC_PI_2), |y| {
+            y.lathe(
+                Vec3::ZERO,
+                &[
+                    (0.002, -0.077, GRAPHITE),
+                    (0.216, -0.077, STEEL),
+                    (0.249, 0., ICE),
+                    (0.282, 0., GRAPHITE),
+                    (0.337, 0., CERAMIC),
+                    (0.453, -0.072, BRASS),
+                    (0.456, -0.171, STEEL),
+                    (0.422, -0.308, GRAPHITE),
+                    (0.427, -0.584, SILVER),
+                    (0.359, -0.779, GRAPHITE),
+                    (0.005, -0.779, STEEL),
+                ],
+                16,
+            );
+            for i in 0..8 {
+                let a = i as f32 * TAU / 8.;
+                y.block(
+                    polar(0.438, -0.389, a),
+                    Vec3::new(0.102, 0.468, 0.083),
+                    a,
+                    if i % 2 == 0 { BRASS } else { STEEL },
+                );
+            }
+        });
     }
 }
