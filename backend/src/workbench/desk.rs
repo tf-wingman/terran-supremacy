@@ -76,7 +76,6 @@ impl Desk {
             job,
             instruction,
             report_from,
-            audit_point,
         } = request;
         ensure!(
             city.revision == job.revision,
@@ -133,9 +132,6 @@ impl Desk {
                 String::new()
             };
             let mut prompt = dispatch::prompt(&city, &job, &diagnostics, instruction.as_deref())?;
-            if let Some(point) = audit_point {
-                prompt.push_str(&dispatch::audit_focus(&point, &source, &assignment, &tree)?);
-            }
             if job.task == Task::Implement
                 && let Some(id) = report_from.as_deref()
             {

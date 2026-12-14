@@ -2,7 +2,6 @@
 //! never consume a button press or undo the operator's current selection.
 use super::*;
 pub mod review;
-pub mod source;
 pub mod teams;
 use station::work::{Board, Job, Launch, Model, Status, Task};
 
@@ -27,7 +26,6 @@ fn send<T: Send + 'static>(
 
 #[derive(Default)]
 pub struct Jobs {
-    file: Option<Reply<String>>,
     review: review::Review,
     focus: Option<String>,
     board: Option<Reply<Board>>,
@@ -42,23 +40,15 @@ pub enum Tab {
     Codex,
     Runs,
     Docker,
-    Files,
 }
 impl Tab {
-    pub const ALL: [Self; 5] = [
-        Self::Brief,
-        Self::Codex,
-        Self::Runs,
-        Self::Docker,
-        Self::Files,
-    ];
+    pub const ALL: [Self; 4] = [Self::Brief, Self::Codex, Self::Runs, Self::Docker];
     pub fn name(self) -> &'static str {
         match self {
             Self::Brief => "Brief",
             Self::Codex => "Codex",
             Self::Runs => "Runs",
             Self::Docker => "Docker",
-            Self::Files => "Files",
         }
     }
     pub fn step(self, step: i32) -> Self {
@@ -69,7 +59,6 @@ impl Tab {
 #[derive(Default)]
 pub struct Panel {
     pub teams: Option<teams::Teams>,
-    pub file: Option<source::File>,
     pub module: Option<String>,
     pub reader: Option<review::Reader>,
     pub tab: Tab,
@@ -184,7 +173,6 @@ impl Panel {
                 return;
             }
             self.pending = Some(Launch {
-                audit_point: None,
                 report_from: None,
                 instruction: None,
                 job: Job {
@@ -260,12 +248,6 @@ impl Jobs {
                             .position(|r| r.id == selected)
                             .unwrap_or(0);
                     }
-                    if panel.tab == Tab::Files
-                        && panel.board.source != board.source
-                        && panel.file.is_none()
-                    {
-                        d.row = 0;
-                    }
                     panel.update(board);
                     self.review.update(panel);
                 }
@@ -305,14 +287,6 @@ impl Jobs {
             if job.revision != s.revision {
                 panel.pending = None;
                 panel.error = Some("Station changed. Review again.".into());
-            } else if request
-                .audit_point
-                .as_ref()
-                .is_some_and(|point| point.source != panel.board.source)
-            {
-                panel.pending = None;
-                panel.error =
-                    Some("Approved files changed. Select the line again in Files.".into());
             } else if if matches!(job.task, Task::Discard | Task::Upgrade) {
                 p.square
             } else {

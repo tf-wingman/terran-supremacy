@@ -16,7 +16,6 @@ pub struct Pad {
     pub triangle_released: bool,
     pub options: bool,
     pub cycle: i32,
-    pub trigger: i32,
     pub x: i32,
     pub y: i32,
     pub center: bool,
@@ -40,10 +39,6 @@ fn triggers(p: &Gamepad) -> f32 {
         .unwrap_or_default()
         .max(p.get(GamepadAxis::LeftZ).unwrap_or_default());
     right - left
-}
-
-fn trigger_step(before: f32, now: f32) -> i32 {
-    (now >= 0.65 && before < 0.65) as i32 - (now <= -0.65 && before > -0.65) as i32
 }
 
 pub fn read_pad(pads: Query<&Gamepad>, mut pad: ResMut<Pad>) {
@@ -76,7 +71,6 @@ pub fn read_pad(pads: Query<&Gamepad>, mut pad: ResMut<Pad>) {
         triangle_released: p.just_released(North),
         options: hit(Start),
         cycle: pair(RightTrigger, LeftTrigger),
-        trigger: trigger_step(pad.lift, lift),
         x: pair(DPadRight, DPadLeft),
         y: pair(DPadDown, DPadUp),
         center: hit(LeftThumb),
@@ -418,16 +412,15 @@ impl Plugin for FlightPlugin {
 mod tests {
     use super::*;
     #[test]
-    fn z_axes_and_trigger_buttons_move_one_folder_per_press() {
+    fn z_axes_and_trigger_buttons_both_control_lift() {
         let mut p = Gamepad::default();
         p.analog_mut().set(GamepadAxis::LeftZ, -1.);
         assert_eq!(triggers(&p), 0.);
         p.analog_mut().set(GamepadAxis::RightZ, 0.8);
-        assert_eq!(trigger_step(0., triggers(&p)), 1);
-        assert_eq!(trigger_step(1., triggers(&p)), 0);
+        assert_eq!(triggers(&p), 0.8);
         p.analog_mut().set(GamepadAxis::RightZ, -1.);
         p.analog_mut().set(Button::LeftTrigger2, 1.);
-        assert_eq!(trigger_step(0., triggers(&p)), -1);
+        assert_eq!(triggers(&p), -1.);
     }
     #[test]
     fn solar_overview_reframes_once_and_preserves_stick_input() {

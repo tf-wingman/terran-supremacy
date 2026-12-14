@@ -62,7 +62,6 @@ impl Desk {
         self.panel.error = None;
         self.panel.pending = None;
         self.panel.reader = None;
-        self.panel.file = None;
         self.panel.teams = None;
         self.row = 0;
         self.scope = scope.filter(|&id| s.role(id).is_some());
@@ -327,7 +326,6 @@ impl Controls<'_, '_> {
             {
                 desk.panel.module = None;
                 desk.panel.pending = None;
-                desk.panel.file = None;
                 desk.cancel();
                 mic.cancel();
                 sync.show("Module changed. Check the selected scope.");
@@ -343,10 +341,6 @@ impl Controls<'_, '_> {
         }
         if desk.panel.teams.is_some() {
             self.jobs.select_teams(desk, s, p);
-            return;
-        }
-        if desk.panel.file.is_some() {
-            self.jobs.browse(desk, s, p, dt);
             return;
         }
         if desk.panel.reader.is_some() {
@@ -423,12 +417,7 @@ impl Controls<'_, '_> {
             desk.panel.error = None;
             return;
         }
-        if p.center
-            && matches!(
-                desk.panel.tab,
-                jobs::Tab::Brief | jobs::Tab::Codex | jobs::Tab::Files
-            )
-        {
+        if p.center && matches!(desk.panel.tab, jobs::Tab::Brief | jobs::Tab::Codex) {
             if desk.modules(s).is_empty() {
                 sync.show("Choose a code service with named modules");
             } else {
@@ -453,10 +442,6 @@ impl Controls<'_, '_> {
             if desk.panel.teams.is_none() {
                 sync.show("Choose a code service with modules and an available model");
             }
-            return;
-        }
-        if desk.panel.tab == jobs::Tab::Files {
-            self.jobs.browse(desk, s, p, dt);
             return;
         }
         if desk.panel.tab != jobs::Tab::Brief {
@@ -540,7 +525,6 @@ mod tests {
                 model: "test".into(),
                 effort: "medium".into(),
             },
-            audit_point: None,
             report_from: Some("failure".into()),
             instruction: Some("Keep the old palette".into()),
         });
@@ -564,7 +548,6 @@ mod tests {
         let s = Station::workspace();
         let mut d = Desk::default();
         d.panel.pending = Some(Launch {
-            audit_point: None,
             report_from: None,
             job: Job {
                 revision: s.revision,

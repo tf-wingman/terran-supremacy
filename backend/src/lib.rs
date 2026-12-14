@@ -234,7 +234,6 @@ pub async fn run() -> anyhow::Result<()> {
     let project_routes = if workbench {
         Router::new()
             .route("/api/work", get(workbench::board).post(workbench::launch))
-            .route("/api/source/{hash}/{index}", get(workbench::source))
             .route(
                 "/api/work/{key}",
                 get(workbench::detail).post(workbench::decide),

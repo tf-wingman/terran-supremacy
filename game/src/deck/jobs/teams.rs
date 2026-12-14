@@ -51,7 +51,6 @@ impl Teams {
                     revision: s.revision,
                 },
                 instruction: None,
-                audit_point: None,
                 report_from: None,
             }
         };

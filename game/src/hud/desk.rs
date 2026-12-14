@@ -11,10 +11,6 @@ impl Glass {
             self.teams(d, s, teams);
             return;
         }
-        if let Some(file) = &d.panel.file {
-            self.source(file, &d.panel.board.source);
-            return;
-        }
         if let Some(reader) = &d.panel.reader {
             self.review(reader, s.revision, &d.panel.board.source);
             return;
@@ -68,8 +64,6 @@ impl Glass {
         }
         if d.panel.tab == Tab::Brief {
             self.brief(d, s, x, y + 153., h - 171.);
-        } else if d.panel.tab == Tab::Files {
-            self.files(d, s, x, y + 153., h - 171.);
         } else {
             self.jobs(d, s, x, y + 153., h - 171.);
         }
