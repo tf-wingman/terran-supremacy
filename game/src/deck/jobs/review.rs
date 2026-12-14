@@ -5,6 +5,12 @@ use station::work::{Decision, Report as Details};
 mod summary;
 pub(crate) use summary::outcome;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Verification {
+    Current(Status),
+    Earlier,
+}
+
 #[derive(Default)]
 pub struct Reader {
     pub report: Option<Details>,
@@ -14,6 +20,7 @@ pub struct Reader {
     pub headings: Vec<usize>,
     pub confirm: Option<Decision>,
     pub loading: bool,
+    pub verification: Option<Verification>,
     pub error: Option<String>,
 }
 pub const TABS: [&str; 2] = ["Outcome", "Impact"];
@@ -26,7 +33,34 @@ impl Reader {
     }
     fn reflow(&mut self) {
         if let Some(r) = &self.report {
-            (self.lines, self.headings) = summary::render(r, self.tab == 1);
+            (self.lines, self.headings) = summary::render(r, self.tab == 1, self.verification);
+        }
+    }
+    fn track_trial(&mut self, board: &Board, revision: i64) {
+        let Some(r) = self
+            .report
+            .as_ref()
+            .filter(|r| r.run.status == Status::Proposed)
+        else {
+            return;
+        };
+        let state = board.runs.iter().find_map(|run| {
+            let trial = run.trial.as_ref()?;
+            if trial.proposal != r.run.id {
+                return None;
+            }
+            Some(
+                if trial.base == board.source && run.job.revision == revision {
+                    Verification::Current(run.status)
+                } else {
+                    Verification::Earlier
+                },
+            )
+        });
+        if state != self.verification {
+            self.verification = state;
+            self.confirm = None;
+            self.reflow();
         }
     }
     pub fn can_apply(&self) -> bool {
@@ -38,6 +72,9 @@ impl Reader {
     }
     pub fn follow_up(&self) -> Option<(Task, &str)> {
         let run = &self.report.as_ref()?.run;
+        if run.status == Status::Proposed && !self.loading && self.confirm.is_none() {
+            return Some((Task::Test, &run.id));
+        }
         if self.tab != 0
             || self.loading
             || self.confirm.is_some()
@@ -188,6 +225,7 @@ impl Jobs {
         if panel.busy {
             return;
         }
+        reader.track_trial(&panel.board, s.revision);
         if !p.connected || p.circle || p.options {
             if reader.confirm.take().is_none() && (p.circle || p.options) {
                 panel.reader = None;
@@ -201,7 +239,11 @@ impl Jobs {
             let id = id.to_owned();
             panel.reader = None;
             panel.error = None;
-            panel.tab = Tab::Codex;
+            panel.tab = if task == Task::Test {
+                Tab::Docker
+            } else {
+                Tab::Codex
+            };
             d.row = panel.tasks().iter().position(|t| *t == task).unwrap();
             panel.select(d.row, s.revision, d.scope);
             if let Some(request) = &mut panel.pending {
@@ -384,7 +426,50 @@ mod tests {
         assert!(jobs.launched.is_none() && d.panel.reader.is_none());
         let mut r = Reader::default();
         r.open(report(Status::Proposed));
-        assert!(r.follow_up().is_none());
+        assert_eq!(r.follow_up(), Some((Task::Test, "run")));
+    }
+    #[test]
+    fn testing_proposals_requires_a_separate_confirmation_and_honors_the_target() {
+        let mut jobs = Jobs::default();
+        let mut d = desk::Desk::default();
+        let s = Station::workspace();
+        d.scope = Some(2);
+        let mut r = Reader::default();
+        r.open(report(Status::Proposed));
+        let mut test = report(Status::Succeeded).run;
+        test.trial = Some(station::work::Trial {
+            proposal: "run".into(),
+            base: "start".into(),
+        });
+        test.job.revision = s.revision;
+        d.panel.board.runs.push(test);
+        d.panel.board.source = "start".into();
+        r.track_trial(&d.panel.board, s.revision);
+        assert_eq!(
+            r.verification,
+            Some(Verification::Current(Status::Succeeded))
+        );
+        r.confirm = Some(Decision::Apply);
+        r.track_trial(&d.panel.board, s.revision + 1);
+        assert!(r.verification == Some(Verification::Earlier) && r.confirm.is_none());
+        d.panel.reader = Some(r);
+        jobs.read(
+            &mut d,
+            &s,
+            &Pad {
+                connected: true,
+                triangle: true,
+                cross: true,
+                ..default()
+            },
+            0.,
+        );
+        let pending = d.panel.pending.unwrap();
+        assert_eq!(pending.job.task, Task::Test);
+        assert_eq!(pending.report_from.as_deref(), Some("run"));
+        assert!(pending.job.subject.is_none() && pending.job.module.is_none());
+        assert_eq!(d.panel.tab, Tab::Docker);
+        assert!(jobs.launched.is_none());
     }
     #[test]
     fn only_completed_research_can_seed_an_implementation() {

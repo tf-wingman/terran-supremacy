@@ -111,7 +111,7 @@ impl Glass {
         let title = format!(
             "{}    /    {}",
             shorten(&current.scope, 21),
-            current.job.task.name()
+            current.label()
         );
         let description = if current.status == Status::Running {
             shorten(crate::deck::jobs::review::outcome(current), 56)
@@ -153,7 +153,7 @@ impl Glass {
             let y = y + spacing * (0.5 + (i - start) as f32);
             if p.tab == Tab::Runs {
                 let run = &runs[i];
-                let task = run.job.task.name();
+                let task = run.label();
                 let (label, detail) = if run.job.subject.is_some() {
                     (run.scope.as_str(), task)
                 } else {
@@ -277,7 +277,7 @@ impl Glass {
             if let Some(r) = runs.get(d.row) {
                 warning = r.status == Status::Failed;
                 (
-                    r.job.task.name().into(),
+                    r.label().into(),
                     format!(
                         "R{:03}   /   {}   /   {}   /   {}",
                         r.job.revision,
@@ -292,7 +292,9 @@ impl Glass {
                             |id| {
                                 format!(
                                     "{} input   {}",
-                                    if id == p.board.source {
+                                    if r.trial.is_some() {
+                                        "Proposal"
+                                    } else if id == p.board.source {
                                         "Current"
                                     } else {
                                         "Earlier"
@@ -318,7 +320,11 @@ impl Glass {
             .or_else(|| tasks.get(d.row).copied())
         {
             warning = matches!(task, Task::Discard | Task::Upgrade);
-            let label = if project_edit {
+            let test_proposal =
+                task == Task::Test && p.pending.as_ref().is_some_and(|r| r.report_from.is_some());
+            let label = if test_proposal {
+                "Test this proposal?".into()
+            } else if project_edit {
                 match task {
                     Task::Implement => "Implement across the whole project?",
                     _ => "Fix failures across the whole project?",
@@ -348,8 +354,9 @@ impl Glass {
                     || shorten(id, 13),
                     |r| {
                         format!(
-                            "{}   /   R{:03}   /   {}",
-                            r.job.task.name(),
+                            "{}   /   {}   /   R{:03}   /   {}",
+                            shorten(&r.scope, 20),
+                            r.label(),
                             r.job.revision,
                             r.source
                                 .as_deref()
@@ -359,7 +366,9 @@ impl Glass {
                     },
                 );
                 if p.pending.as_ref().is_some_and(|r| r.instruction.is_none()) {
-                    body = if task == Task::Implement {
+                    body = if test_proposal {
+                        "Run all scheduled checks on a disposable copy with this proposal. Keep the approved version and the preview unchanged."
+                    } else if task == Task::Implement {
                         "Use this research and the current version. Add your decision with Square."
                     } else {
                         "Propose a fix using this report and the latest approved version."

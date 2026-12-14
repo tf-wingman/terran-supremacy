@@ -1,6 +1,6 @@
 //! Build the review from station facts only. Raw agent replies, output,
 //! diagnostics and instructions are never text sources for the cockpit.
-use super::{Details, Status, Task};
+use super::{Details, Status, Task, Verification};
 use station::{project::Role, work::Run};
 
 pub(crate) fn outcome(r: &Run) -> &'static str {
@@ -42,7 +42,11 @@ pub(crate) fn outcome(r: &Run) -> &'static str {
     }
 }
 
-pub(super) fn render(r: &Details, impact: bool) -> (Vec<String>, Vec<usize>) {
+pub(super) fn render(
+    r: &Details,
+    impact: bool,
+    verification: Option<Verification>,
+) -> (Vec<String>, Vec<usize>) {
     let run = &r.run;
     let mut lines = vec![];
     let mut headings = vec![];
@@ -81,7 +85,12 @@ pub(super) fn render(r: &Details, impact: bool) -> (Vec<String>, Vec<usize>) {
             }
         }
         let step = match run.status {
-            Status::Proposed => "Move right to review impact before accepting or declining.",
+            Status::Proposed => {
+                "Use Triangle to test a copy first. Move right to review impact and decide."
+            }
+            Status::Succeeded if run.trial.is_some() => {
+                "Return to the proposal to decide. This test cannot publish or approve it."
+            }
             Status::Failed if run.job.task.agent() => {
                 "Check the assignment and try a smaller scope."
             }
@@ -135,19 +144,36 @@ pub(super) fn render(r: &Details, impact: bool) -> (Vec<String>, Vec<usize>) {
             section("Dependencies", "The list of required packages may change.");
         }
         if proposal {
-            section(
-                "Verification",
-                if run.impact.tests {
-                    "This proposal touches checks. Their results are still unknown."
-                } else {
-                    "No change to known checks detected. Verify the behavior before release."
-                },
-            );
+            if run.impact.tests {
+                section("Coverage", "The proposal includes changes to checks.");
+            }
+            let status = match verification {
+                Some(Verification::Earlier) => {
+                    "The project has changed since this test. Run it again."
+                }
+                Some(Verification::Current(Status::Running)) => "Testing a separate copy now.",
+                Some(Verification::Current(Status::Succeeded)) => {
+                    "The proposal passed its scheduled checks on this version."
+                }
+                Some(Verification::Current(Status::Failed)) => {
+                    "Proposal checks failed. Open the test in Runs before deciding."
+                }
+                Some(_) => "The last proposal test did not finish.",
+                None => {
+                    "No recent test for this proposal. Triangle prepares a test on a separate copy."
+                }
+            };
+            section("Verification", status);
             section(
                 "Decision",
                 "Accept updates the working version. Test it before deployment.\nDecline keeps the current version and leaves the preview alone.",
             );
         }
+    } else if run.trial.is_some() {
+        section(
+            "Isolation",
+            "Test on a private copy. The approved version and preview stay unchanged.",
+        );
     } else if run.job.task.disposable() {
         section(
             "Isolation",

@@ -293,6 +293,13 @@ impl Phase {
 }
 
 impl Run {
+    pub fn label(&self) -> &'static str {
+        if self.trial.is_some() {
+            "Test proposal"
+        } else {
+            self.job.task.name()
+        }
+    }
     pub fn duration(&self) -> String {
         format!("{:02}:{:02}", self.elapsed / 60, self.elapsed % 60)
     }

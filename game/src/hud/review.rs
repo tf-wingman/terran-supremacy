@@ -1,6 +1,6 @@
 use super::*;
-use crate::deck::jobs::review::{Reader, TABS};
-use station::work::{Decision, Task};
+use crate::deck::jobs::review::{Reader, TABS, Verification};
+use station::work::{Decision, Status, Task};
 
 impl Glass {
     pub(super) fn review(&self, r: &Reader, revision: i64, current: &str) {
@@ -22,7 +22,7 @@ impl Glass {
             return;
         }
         let run = &r.report.as_ref().unwrap().run;
-        let title = format!("{}   /   {}", run.job.task.name(), shorten(&run.scope, 28));
+        let title = format!("{}   /   {}", run.label(), shorten(&run.scope, 28));
         self.text(x + 26., y + 37., A::LEFT_CENTER, &title, 24., WHITE);
         let tail = if run.job.task.agent() {
             format!("{}   /   {}", run.job.model, run.job.effort)
@@ -52,7 +52,9 @@ impl Glass {
         let visible = ((h - 130.) / pitch).floor() as usize;
         if let Some(source) = &run.source {
             let matches = source == current;
-            let tag = if matches {
+            let tag = if run.trial.is_some() {
+                "PROPOSAL TEST"
+            } else if matches {
                 "CURRENT INPUT"
             } else {
                 "EARLIER INPUT"
@@ -118,7 +120,9 @@ impl Glass {
         if let Some((task, _)) = r.follow_up() {
             legend.push((
                 "T",
-                if task == Task::Implement {
+                if task == Task::Test {
+                    "Test proposal"
+                } else if task == Task::Implement {
                     "Use research"
                 } else {
                     "Prepare repair"
@@ -142,7 +146,11 @@ impl Glass {
         if let Some(decision) = r.confirm {
             let question = match decision {
                 Decision::Apply => {
-                    if run.job.revision == revision {
+                    if r.verification == Some(Verification::Current(Status::Failed)) {
+                        "The proposal test failed. Apply anyway?"
+                    } else if r.verification == Some(Verification::Earlier) {
+                        "The test is out of date. Apply anyway?"
+                    } else if run.job.revision == revision {
                         "Apply the proposed changes to the workspace?"
                     } else {
                         "The station has changed. Apply this earlier proposal?"
