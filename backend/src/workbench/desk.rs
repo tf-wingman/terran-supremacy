@@ -94,12 +94,13 @@ impl Desk {
         let assignment = city.assignment(&job).map_err(anyhow::Error::msg)?;
         let mut active = self.active.lock().await;
         ensure!(
-            active.len() < station::work::MAX_ACTIVE,
+            !job.task.agent()
+                || active.values().filter(|a| a.task.agent()).count() < station::work::MAX_ACTIVE,
             "All worker slots are busy"
         );
         for other in active.values() {
             ensure!(
-                assignment.independent(&other.scope),
+                job.task.alongside(other.task) || assignment.independent(&other.scope),
                 "This scope is busy. Choose another service"
             );
         }
@@ -232,7 +233,9 @@ impl Desk {
             }
             Decision::Apply => {
                 ensure!(
-                    active.values().all(|a| a.task.agent()),
+                    active
+                        .values()
+                        .all(|a| a.task.agent() || a.task.disposable()),
                     "Wait for the Docker operation to complete"
                 );
                 self.store.publish(Some(key)).await

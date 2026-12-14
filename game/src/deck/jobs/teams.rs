@@ -65,7 +65,7 @@ impl Teams {
             board
                 .runs
                 .iter()
-                .filter(|r| r.status == Status::Running)
+                .filter(|r| r.status == Status::Running && r.job.task.agent())
                 .count(),
         )
     }
@@ -74,7 +74,12 @@ impl Teams {
             let same = r.job.subject == self.template.subject
                 && r.job.module.as_deref().is_none_or(|m| m == name);
             match r.status {
-                Status::Running if same || r.job.subject.is_none() => Some("Busy"),
+                Status::Running
+                    if !r.job.task.alongside(self.template.task)
+                        && (same || r.job.subject.is_none()) =>
+                {
+                    Some("Busy")
+                }
                 Status::Proposed if same => Some("Review first"),
                 _ => None,
             }

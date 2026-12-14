@@ -80,6 +80,8 @@ Use Up and Down to select a file. Left and Right jump ten files. Cross opens the
 
 **Docker → Run tests** starts fresh containers and volumes separate from the preview. For PostgreSQL it installs the canonical schema and, when a migrations directory is present, builds another database from the migrations. It compares the schema dumps. Include tests for required lookup values in `backend/db/tests/*.sql`. The IDE runs each test against both installation paths. A schema dump alone cannot verify seed data.
 
+One disposable test can run beside the five agents. It checks the approved source at launch. If you apply changes while the tests are running, the report will show **Earlier input**. Test the current source again before release.
+
 Once the stack starts, the IDE runs `backend/unit.py` and `worker/check.py` if supplied, then `backend/check.py` through the Web service. Package the scripts at their source paths under `/app` in the corresponding images. Each script must exit with a failure status on a failed check. The first error stops the sequence. Inspect the run before requesting a repair. Browser checks remain a separate step.
 
 ### Read the approved implementation

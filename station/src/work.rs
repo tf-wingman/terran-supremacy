@@ -43,6 +43,16 @@ impl Task {
         )
     }
 
+    /// These operations own a separate Compose project, with a private,
+    /// immutable staging directory and no preview ports or volumes.
+    pub fn disposable(self) -> bool {
+        self == Self::Test
+    }
+
+    pub fn alongside(self, other: Self) -> bool {
+        (self.disposable() && other.agent()) || (self.agent() && other.disposable())
+    }
+
     pub fn writable(self, role: Option<Role>, path: &str) -> bool {
         match self {
             Self::Contract => path == "CONTRACT.md",
@@ -320,6 +330,30 @@ impl Station {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_disposable_stack_can_run_beside_agents_but_never_another_docker_task() {
+        for other in [
+            Task::Implement,
+            Task::Shared,
+            Task::Contract,
+            Task::Repair,
+            Task::Review,
+        ] {
+            assert!(Task::Test.alongside(other));
+            assert!(other.alongside(Task::Test));
+            assert!(!other.alongside(Task::Discard));
+        }
+        for other in [
+            Task::Test,
+            Task::Build,
+            Task::Logs,
+            Task::Stop,
+            Task::Discard,
+        ] {
+            assert!(!Task::Test.alongside(other));
+        }
+    }
     use crate::{Edit, Equipment, Module};
 
     #[test]
