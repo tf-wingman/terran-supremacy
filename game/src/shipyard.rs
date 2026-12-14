@@ -16,7 +16,7 @@ pub use bridge::{Lane, joint};
 pub use data::vault_socket;
 pub use fittings::fitting;
 pub use frontend::wing_socket;
-pub use routes::{Dock, Route};
+pub use routes::{Dock, Route, shuttle};
 use station::{Kind, Relation};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -219,32 +219,6 @@ pub fn structure(kind: Kind, count: usize) -> Mesh {
         Kind::Backend => backend::track(&mut y, count),
         Kind::Database => data::archive(&mut y, count),
     };
-    y.finish()
-}
-
-pub fn shuttle() -> Mesh {
-    let mut y = Yard::default();
-    y.block(Vec3::ZERO, Vec3::new(0.16, 0.1, 0.45), 0., CERAMIC);
-    y.block(
-        Vec3::new(0., 0.048, -0.08),
-        Vec3::new(0.12, 0.06, 0.18),
-        0.,
-        GLASS,
-    );
-    for side in [-1., 1.] {
-        y.block(
-            Vec3::new(0.13 * side, 0., 0.085),
-            Vec3::new(0.07, 0.055, 0.32),
-            0.57 * side,
-            SILVER,
-        );
-        y.block(
-            Vec3::new(0.08 * side, 0., 0.24),
-            Vec3::new(0.042, 0.043, 0.13),
-            0.,
-            ICE,
-        );
-    }
     y.finish()
 }
 

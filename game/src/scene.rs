@@ -85,7 +85,7 @@ enum Motion {
     SpaceDome,
     Habitat,
     Fitting(Equipment, Quat, f32),
-    Transit(Route),
+    Transit(Route, usize),
 }
 #[derive(Component)]
 enum Built {
@@ -315,12 +315,14 @@ fn build(
                 Transform::from_translation(p),
             ));
         }
-        commands.spawn((
-            Built::Span(*l),
-            Motion::Transit(route),
-            Mesh3d(fleet.shuttle.clone()),
-            paint.clone(),
-        ));
+        for i in 0..route.traffic() {
+            commands.spawn((
+                Built::Span(*l),
+                Motion::Transit(route.clone(), i),
+                Mesh3d(fleet.shuttle.clone()),
+                paint.clone(),
+            ));
+        }
     }
 }
 
@@ -450,7 +452,7 @@ fn animate(
                         Equipment::Radiator => continue,
                     };
             }
-            Motion::Transit(route) => *pose = route.fly(t),
+            Motion::Transit(route, index) => *pose = route.fly(t, *index),
         }
     }
 }

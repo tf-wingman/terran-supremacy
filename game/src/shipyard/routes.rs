@@ -67,6 +67,7 @@ impl Dock {
     }
 }
 
+#[derive(Clone)]
 pub struct Route {
     points: Vec<Vec3>,
     side: Vec3,
@@ -112,7 +113,9 @@ impl Route {
 
     fn at(&self, t: f32) -> Vec3 {
         let mut travel = t * self.length;
-        let offset = self.side * (4.6 * t * (1. - t));
+        // Swing out of the pressure lock early, keeping the ferry beyond the rails.
+        let departure = (t.min(1. - t) * self.length * 0.87).clamp(0., 1.);
+        let offset = self.side * (1.31 * departure * (2. - departure));
         for (a, b) in self.spans() {
             let len = a.distance(b);
             if travel <= len {
@@ -123,11 +126,107 @@ impl Route {
         *self.points.last().unwrap()
     }
 
-    pub fn fly(&self, time: f32) -> Transform {
-        let u = (time * 1.9 / self.length.max(0.01) + self.points[0].x * 0.125).rem_euclid(1.);
-        let tangent = self.at((u + 0.012).min(1.)) - self.at((u - 0.012).max(0.));
-        Transform::from_translation(self.at(u)).looking_to(tangent, Vec3::Y)
+    pub fn traffic(&self) -> usize {
+        (self.length / 7.5).round().clamp(1., 6.) as usize
     }
+
+    pub fn fly(&self, time: f32, index: usize) -> Transform {
+        let phase = self.points[0].x * 0.125 + index as f32 / self.traffic() as f32;
+        let u = (time * 2.24 / self.length.max(0.01) + phase).rem_euclid(1.);
+        // Round the elbows using a constant distance either side of the vehicle.
+        let span = (0.52 / self.length.max(0.01)).min(0.23);
+        let a = self.at((u - span).max(0.));
+        let b = self.at((u + span).min(1.));
+        let position = (a + b + self.at(u) * 2.) * 0.25;
+        Transform::from_translation(position).looking_to(b - a, Vec3::Y)
+    }
+}
+/// Short-haul passenger ferry. The nose points down local -Z, as does
+/// Bevy's Transform::looking_to. The tapered stern carries twin drives.
+pub fn shuttle() -> Mesh {
+    let mut y = Yard::default();
+    y.sweep(
+        &[
+            (-0.087, 0.127, BRASS),
+            (0.087, 0.127, CERAMIC),
+            (0.168, 0.068, GLASS),
+            (0.175, 0.013, BRASS),
+            (0.167, -0.052, STEEL),
+            (0.102, -0.109, GRAPHITE),
+            (-0.102, -0.109, STEEL),
+            (-0.167, -0.052, BRASS),
+            (-0.175, 0.013, GLASS),
+            (-0.168, 0.068, CERAMIC),
+        ],
+        10,
+        Some(STEEL),
+        |t, x, h| {
+            let w = 0.39 + 0.64 * (PI * t * 0.811).sin();
+            Vec3::new(-x * w, h * w, 0.823 * t - 0.481)
+        },
+    );
+    y.sweep(
+        &[
+            (-0.085, 0.06, STEEL),
+            (0.085, 0.06, BLUE),
+            (0.119, 0.017, GRAPHITE),
+            (0.104, -0.043, STEEL),
+            (-0.104, -0.043, STEEL),
+            (-0.119, 0.017, BLUE),
+        ],
+        6,
+        Some(GRAPHITE),
+        |t, x, h| {
+            Vec3::new(
+                -x * (0.63 + 0.37 * t),
+                h + 0.053 + 0.039 * t + 0.042 * (PI * t).sin(),
+                -0.389 + 0.372 * t,
+            )
+        },
+    );
+    for k in [-1., 1.] {
+        y.beam(
+            Vec3::new(k * 0.081, 0., -0.276),
+            Vec3::new(k * 0.33, -0.021, 0.249),
+            0.104,
+            0.084,
+            BRASS,
+        );
+        let p = Vec3::new(k * 0.239, 0., 0.108);
+        y.mount(p, Quat::from_rotation_x(FRAC_PI_2), |y| {
+            y.lathe(
+                Vec3::ZERO,
+                &[
+                    (0.001, 0.367, ICE),
+                    (0.039, 0.321, BLUE),
+                    (0.049, 0.287, GRAPHITE),
+                    (0.077, 0.292, STEEL),
+                    (0.091, 0.195, BRASS),
+                    (0.091, 0.122, CERAMIC),
+                    (0.074, -0.128, STEEL),
+                    (0.041, -0.217, WARM),
+                    (0.001, -0.226, STEEL),
+                ],
+                10,
+            );
+        });
+        y.panel(
+            Vec3::new(k * 0.323, 0.029, 0.249),
+            Vec3::splat(0.047),
+            if k > 0. { ICE } else { WARM },
+        );
+    }
+    y.panel(
+        Vec3::new(0., 0.144, 0.12),
+        Vec3::new(0.106, 0.039, 0.143),
+        CERAMIC,
+    );
+    y.panel(
+        Vec3::new(0., 0.162, 0.142),
+        Vec3::new(0.072, 0.028, 0.044),
+        RED,
+    );
+    y.finish()
 }
 
 #[cfg(test)]
@@ -154,6 +253,12 @@ mod tests {
                         route.points,
                         reversed.points.into_iter().rev().collect::<Vec<_>>()
                     );
+                    for i in 0..route.traffic() {
+                        for t in 0..100 {
+                            let pose = route.fly(t as f32 * 0.1, i);
+                            assert!(pose.translation.is_finite() && pose.rotation.is_finite());
+                        }
+                    }
                     assert!(route.at(0.).distance(a.center) > 1.);
                     assert!(route.at(1.).distance(b.center) > 1.);
                     assert!(route.spans().all(|(p, q)| p.distance(q) > 0.009));
