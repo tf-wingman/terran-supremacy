@@ -15,7 +15,7 @@ use bevy::{
 };
 pub use bridge::{Lane, joint};
 pub use data::vault_socket;
-pub use fittings::fitting;
+pub use fittings::{PIVOT, fitting, mast};
 pub use frontend::wing_socket;
 pub use routes::{Dock, Route, shuttle};
 use station::{Kind, Relation};

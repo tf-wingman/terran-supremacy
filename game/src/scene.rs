@@ -96,6 +96,7 @@ struct Fleet {
     models: std::collections::HashMap<(usize, usize), Handle<Mesh>>,
     shuttle: Handle<Mesh>,
     joint: Handle<Mesh>,
+    mast: Handle<Mesh>,
     fittings: [Handle<Mesh>; 3],
     spans: [Handle<Mesh>; 4],
     rings: std::collections::HashMap<usize, Handle<Mesh>>,
@@ -107,6 +108,8 @@ struct Fleet {
 #[derive(Component)]
 enum Motion {
     SpaceDome,
+    Sun,
+    SolarDrive { on_ring: bool },
     Habitat,
     Fitting(Equipment, Quat, f32),
     Transit(Route, usize),
@@ -146,11 +149,10 @@ impl Fleet {
                 let rail = Mesh3d(rail.clone());
                 base.with_children(|parent| {
                     let mut frame = parent.spawn((Motion::Habitat, rail, paint.clone()));
-                    self.equip(&mut frame, modules, &paint, shipyard::ring_socket);
+                    self.equip(&mut frame, modules, &paint, kind);
                 });
             }
-            Kind::Frontend => self.equip(base, modules, &paint, shipyard::wing_socket),
-            Kind::Database => self.equip(base, modules, &paint, shipyard::vault_socket),
+            Kind::Frontend | Kind::Database => self.equip(base, modules, &paint, kind),
         }
     }
 
@@ -159,11 +161,28 @@ impl Fleet {
         frame: &mut EntityCommands,
         modules: &[Module],
         paint: &MeshMaterial3d<Hull>,
-        socket: fn(usize, usize) -> Transform,
+        kind: Kind,
     ) {
+        let socket = match kind {
+            Kind::Backend => shipyard::ring_socket,
+            Kind::Frontend => shipyard::wing_socket,
+            Kind::Database => shipyard::vault_socket,
+        };
         for (i, module) in modules.iter().enumerate() {
             let pose = socket(modules.len(), i);
             let gear = module.equipment;
+            if gear == Equipment::Solar {
+                frame.with_child((Socket(i), Mesh3d(self.mast.clone()), paint.clone(), pose));
+                frame.with_child((
+                    Motion::SolarDrive {
+                        on_ring: kind == Kind::Backend,
+                    },
+                    Mesh3d(self.fittings[gear as usize].clone()),
+                    paint.clone(),
+                    Transform::from_translation(pose.transform_point(Vec3::Y * shipyard::PIVOT)),
+                ));
+                continue;
+            }
             frame.with_child((
                 Socket(i),
                 Motion::Fitting(gear, pose.rotation, i as f32 * 2.36),
@@ -259,13 +278,14 @@ fn setup(
     #[cfg(feature = "webgl")]
     camera.insert(Msaa::Off);
     commands.spawn((
+        Motion::Sun,
         DirectionalLight {
             shadows_enabled: true,
             shadow_depth_bias: 0.002,
             shadow_normal_bias: 1.1,
             ..default()
         },
-        Transform::from_xyz(0.72, 0.45, -0.66).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_rotation(solar_attitude(0.)),
         bevy::light::CascadeShadowConfigBuilder {
             num_cascades: if cfg!(feature = "webgl") { 1 } else { 2 },
             first_cascade_far_bound: 17.,
@@ -286,6 +306,7 @@ fn setup(
         models: default(),
         shuttle: meshes.add(shipyard::shuttle()),
         joint: meshes.add(shipyard::joint()),
+        mast: meshes.add(shipyard::mast()),
         fittings: Equipment::ALL.map(|gear| meshes.add(shipyard::fitting(gear))),
         // Reuse a unit corridor for each route type while the sticks are moving.
         spans: Relation::ALL.map(|r| meshes.add(Lane(Vec3::ZERO, Vec3::Y * 8., r).mesh())),
@@ -491,6 +512,12 @@ fn reticle(
     }
 }
 
+// Compressed, bounded change in solar elevation relative to the city.
+// Bevy directional lights shine along local -Z. The cells face local +Z.
+fn solar_attitude(t: f32) -> Quat {
+    Quat::from_rotation_x(-0.87 - 0.13 * (t * 0.032).sin())
+}
+
 fn animate(
     time: Res<Time>,
     camera: Single<&Transform, With<Camera3d>>,
@@ -499,6 +526,7 @@ fn animate(
     mut objects: Query<(&Motion, &mut Transform), Without<Camera3d>>,
 ) {
     let t = time.elapsed_secs();
+    let sun = solar_attitude(t);
     let spin = Quat::from_rotation_y(t * 0.13);
     let selected = preview.workshop.as_ref().and_then(Workshop::wheel_rotation);
     let tilt = Quat::from_rotation_x(station::RING_TILT);
@@ -510,13 +538,20 @@ fn animate(
     for (motion, mut pose) in &mut objects {
         match motion {
             Motion::SpaceDome => pose.translation = camera.translation,
+            Motion::Sun => pose.rotation = sun,
+            Motion::SolarDrive { on_ring } => {
+                pose.rotation = if *on_ring {
+                    (tilt * aim).inverse() * sun
+                } else {
+                    sun
+                }
+            }
             Motion::Habitat => pose.rotation = tilt * aim,
             Motion::Fitting(equipment, base, phase) => {
                 pose.rotation = *base
                     * match equipment {
                         Equipment::Dish => Quat::from_rotation_y(0.78 * (t * 0.7 + phase).sin()),
-                        Equipment::Solar => Quat::from_rotation_x(0.13 * (t * 0.28 + phase).sin()),
-                        Equipment::Radiator => continue,
+                        Equipment::Radiator | Equipment::Solar => continue,
                     };
             }
             Motion::Transit(route, index) => *pose = route.fly(t, *index),

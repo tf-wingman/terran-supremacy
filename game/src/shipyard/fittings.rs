@@ -3,6 +3,45 @@
 use super::*;
 use station::Equipment;
 
+pub const PIVOT: f32 = 0.746;
+
+pub fn mast() -> Mesh {
+    let mut y = Yard::default();
+    y.lathe(
+        Vec3::ZERO,
+        &[
+            (0.001, PIVOT + 0.055, SILVER),
+            (0.074, PIVOT + 0.02, GRAPHITE),
+            (0.074, PIVOT - 0.068, BRASS),
+            (0.048, PIVOT - 0.086, CERAMIC),
+            (0.048, 0.152, GRAPHITE),
+            (0.123, 0.091, BRASS),
+            (0.154, 0.068, STEEL),
+            (0.154, -0.037, GRAPHITE),
+            (0.001, -0.037, GRAPHITE),
+        ],
+        16,
+    );
+    for i in 0..3 {
+        let a = TAU * i as f32 / 3.;
+        y.beam(
+            polar(0.133, 0.058, a),
+            polar(0.041, 0.49, a),
+            0.019,
+            0.019,
+            SILVER,
+        );
+    }
+    y.beam(
+        Vec3::new(0., 0.09, 0.066),
+        Vec3::new(0., PIVOT - 0.026, 0.066),
+        0.026,
+        0.018,
+        BRASS,
+    );
+    y.finish()
+}
+
 pub fn fitting(kind: Equipment) -> Mesh {
     let mut y = Yard::default();
     match kind {
@@ -113,13 +152,14 @@ impl Yard {
     }
 
     fn wafers(&mut self) {
-        self.drum(Vec3::Y * 0.055, 0.128, 0.15, GRAPHITE);
-        self.drum(Vec3::Y * 0.118, 0.106, 0.063, BRASS);
-        self.mount(Vec3::Y * 0.153, Quat::from_rotation_z(FRAC_PI_2), |y| {
-            y.drum(Vec3::ZERO, 0.063, 0.375, SILVER);
+        // The rear bearing sits above the two-axis drive. The blanket clears
+        // the incoming shaft even on an end-mounted data rack.
+        self.mount(Vec3::ZERO, Quat::from_rotation_x(FRAC_PI_2), |y| {
+            y.drum(Vec3::Y * 0.045, 0.078, 0.16, STEEL);
+            y.drum(Vec3::Y * 0.069, 0.087, 0.038, BRASS);
         });
-        self.mount(Vec3::Y * 0.167, Quat::IDENTITY, |y| {
-            y.solar_wing(1.397, 1.178)
+        self.mount(Vec3::new(0., -0.685, 0.134), Quat::IDENTITY, |y| {
+            y.solar_wing(1.063, 1.37)
         });
     }
 
@@ -196,11 +236,16 @@ mod tests {
                 let angle = step as f32 / 8.;
                 let q = match gear {
                     Equipment::Dish => Quat::from_rotation_y(0.78 * angle),
-                    Equipment::Solar => Quat::from_rotation_x(0.13 * angle),
+                    Equipment::Solar => Quat::from_rotation_x(-0.87 + 0.13 * angle),
                     Equipment::Radiator => Quat::IDENTITY,
                 };
                 for &v in vertices {
-                    let p = q * Vec3::from(v);
+                    let p = q * Vec3::from(v)
+                        + if gear == Equipment::Solar {
+                            Vec3::Y * PIVOT
+                        } else {
+                            Vec3::ZERO
+                        };
                     assert!(
                         p.x.abs() <= 0.9 && p.z.abs() < 0.9 && (-0.108..1.56).contains(&p.y),
                         "{gear:?} {p}"

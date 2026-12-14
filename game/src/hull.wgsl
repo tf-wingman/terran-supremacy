@@ -1,4 +1,4 @@
-#import bevy_pbr::{forward_io::VertexOutput, mesh_view_bindings::{view, globals}, shadows}
+#import bevy_pbr::{forward_io::VertexOutput, mesh_view_bindings::{view, globals, lights}, shadows}
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> tint: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var plates: texture_2d<f32>;
@@ -39,7 +39,7 @@ fn cells(pos:vec2<f32>, footprint:vec2<f32>, grazing:f32)->vec3<f32> {
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let n = normalize(in.world_normal);
     let v = normalize(view.world_position-in.world_position.xyz);
-    let sun = normalize(vec3(0.72,0.45,-0.66));
+    let sun = normalize(lights.directional_lights[0].direction_to_light);
     let t=globals.time;
     let pos=in.uv;
     let footprint=fwidth(pos);
