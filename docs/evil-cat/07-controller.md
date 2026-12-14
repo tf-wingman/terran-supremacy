@@ -62,6 +62,12 @@ For the baseline choose **Whole project → Codex → Implement**. Check the dis
 4. **Audit code** reads the project and reports findings. **Fix failures** also receives recent test, build, audit and log output. Choose the smallest service that can own the repair. Choose the project when the fix crosses folders.
 5. Use **Docker → Run tests** for a temporary deployment with fresh data. Check the output in Runs. **Build and start** publishes the user-facing website on the displayed loopback address. **Inspect logs** retrieves service output. **Stop containers** preserves the persistent data.
 
+### Read the approved implementation
+
+From Brief press Left to wrap to **Files**. Use L1 and R1 to choose Web and L3 to select an editor. Each entry shows its folder. The lower panel shows the complete path, the number of files in that scope and a short source fingerprint. Postgres owns its schema separately, so those files disappear when the scope is API.
+
+Press Cross to open the selected file. The left stick scrolls slowly and the right stick scrolls quickly. Up and Down move by twelve displayed rows. Wrapped lines keep the same source number. Use L1 or R1 to open a neighboring file in this scope. If the workspace changes, check the **Earlier source** warning, then press Cross to reload the same path. Circle goes back to the list.
+
 ### Give one agent a short instruction
 
 Use the **Brief** for behavior the product should keep. Use a run instruction for a particular investigation. For example, choose Web, press L3 until Motion appears, then choose **Codex → Fix failures**. At the confirmation screen press Square. Say “The second shot disappears after I switch projects and come back. Check that save.” Stop with Cross. Read the transcript and press Cross to attach it. The screen returns to the confirmation with the instruction, scope and model. Cross starts the worker. Square replaces the instruction. Circle backs out.

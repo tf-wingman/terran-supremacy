@@ -37,14 +37,22 @@ task. Avoid putting secrets into notes, code or logs.
    as needed. Connect services to define their dependencies.
 2. Press **Triangle** for the workbench. Select the project or a service with
    **L1 / R1**. In **Brief**, press **Cross** to record, stop and finally
-   accept a transcript. **Square** retakes a draft. **Circle** cancels.
+   accept a transcript. **Square** retakes a draft. Left and right select
+   words. Down extends a selection. **Cross** records a replacement.
+   **Circle** cancels. Use **L3** to pick a code module within a service.
 3. Move right to **Codex**. Plan a contract, implement a scope, audit the
-   files or repair failures. All actions need a separate confirmation.
+   files or repair failures. Choose **Build shared code** to prepare shared
+   interfaces before assigning individual modules. At confirmation, press
+   **Square** to add a spoken instruction just for this run.
 4. **Triangle** twice from flight jumps to **Runs**. Choose a job, read
    **Input** and **Changes**, then accept or decline the proposed files.
 5. Use **Docker** to run isolated tests, build, inspect logs and stop.
    Discard removes managed sources, patches and deployment volumes. Keep
    anything unrelated outside the managed directory.
+6. In **Files**, inspect the approved source for a project, service or
+   module. **Cross** opens a file. The sticks scroll. **L1 / R1** change
+   files. A warning appears if another user applies changes while you read.
+   Press **Cross** to reload the latest version.
 
 The launcher creates a private state directory beneath `XDG_STATE_HOME`
 (default `~/.local/state`) and a matching PostgreSQL 18 Docker volume.
