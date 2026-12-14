@@ -72,6 +72,8 @@ The orbital overview counts active jobs and outstanding reviews on each station,
 
 ### Review a large change
 
+The **Runs** tab shows each module and its action on separate lines, with the status and elapsed time alongside. Press Square to jump to the next proposal awaiting review. This skips active jobs and completed decisions, wraps to the newest proposal and leaves the decision to you.
+
 Open **Runs**, select the proposal and press Cross. Move right from the summary to **Changes**. The pinned path identifies the file as you scroll. Press Triangle here to list the patch by file, with added and removed source line counts. A long line wrapped over three display rows still counts once.
 
 Use Up and Down to select a file. Left and Right jump ten files. Cross opens the selected change. Circle leaves the list at the previous reading position. Neither action applies the patch. Review any dependencies and executable scripts alongside the implementation. Press Cross from the diff and confirm only when you want the whole proposal.

@@ -115,6 +115,13 @@ impl Panel {
     pub fn counts(&self) -> (usize, usize) {
         self.counts_for(None)
     }
+    fn next_proposal(&self, row: usize) -> Option<usize> {
+        let runs = &self.board.runs;
+        let start = (row + 1).min(runs.len());
+        (start..runs.len())
+            .chain(0..start)
+            .find(|&i| runs[i].status == Status::Proposed)
+    }
     pub fn counts_for(&self, service: Option<Id>) -> (usize, usize) {
         let mut active = 0;
         let mut waiting = 0;
@@ -274,6 +281,13 @@ impl Jobs {
             } {
                 let request = request.clone();
                 self.launch(panel, vec![request]);
+            }
+            return;
+        }
+        if panel.tab == Tab::Runs && p.square {
+            if let Some(row) = panel.next_proposal(desk.row) {
+                desk.row = row;
+                panel.error = None;
             }
             return;
         }

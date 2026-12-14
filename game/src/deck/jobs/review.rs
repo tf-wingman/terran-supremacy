@@ -306,6 +306,30 @@ mod tests {
         }
     }
     #[test]
+    fn next_proposal_skips_active_and_finished_jobs_and_wraps() {
+        let mut d = desk::Desk::default();
+        let mut jobs = Jobs::default();
+        let city = Station::workspace();
+        let pad = Pad {
+            square: true,
+            cross: true,
+            ..default()
+        };
+        d.panel.tab = Tab::Runs;
+        assert_eq!(d.panel.next_proposal(0), None);
+        d.panel.board.runs = vec![
+            report(Status::Proposed).run,
+            report(Status::Running).run,
+            report(Status::Applied).run,
+            report(Status::Proposed).run,
+        ];
+        jobs.action(&mut d, &city, &pad);
+        assert_eq!(d.row, 3);
+        jobs.action(&mut d, &city, &pad);
+        assert_eq!(d.row, 0);
+        assert!(d.panel.reader.is_none() && d.panel.pending.is_none());
+    }
+    #[test]
     fn station_badges_include_their_modules_and_exclude_project_work() {
         let mut panel = Panel::default();
         let mut module = report(Status::Running).run;

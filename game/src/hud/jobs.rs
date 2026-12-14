@@ -98,19 +98,68 @@ impl Glass {
         let p = &d.panel;
         let runs = &p.board.runs;
         let tasks = p.tasks();
-        let count = (h / 48.).floor() as usize;
+        let spacing = if p.tab == Tab::Runs { 62. } else { 48. };
+        let count = (h / spacing).floor() as usize;
         let start = (d.row + 1).saturating_sub(count);
         if p.length() == 0 {
             self.text(x + 28., y + 28., A::LEFT_CENTER, "No runs yet", 18., GREY);
         }
         for i in (start..p.length()).take(count) {
-            let (label, tag) = if p.tab == Tab::Runs {
+            let selected = i == d.row;
+            let y = y + spacing * (0.5 + (i - start) as f32);
+            if p.tab == Tab::Runs {
                 let run = &runs[i];
-                (
-                    format!("{}  /  {}", run.job.task.name(), run.scope),
+                let task = run.job.task.name();
+                let (label, detail) = if run.job.subject.is_some() {
+                    (run.scope.as_str(), task)
+                } else {
+                    (task, run.scope.as_str())
+                };
+                let color = match run.status {
+                    Status::Proposed => AMBER,
+                    Status::Failed => ROSE,
+                    Status::Running => MINT,
+                    _ => GREY,
+                };
+                if selected {
+                    self.box_at(x + 16., y - 29., 432., 58., AMBER);
+                }
+                let mute = if selected { BASE } else { GREY };
+                self.text(
+                    x + 30.,
+                    y - 10.,
+                    A::LEFT_CENTER,
+                    &shorten(label, 28),
+                    17.,
+                    if selected { BASE } else { WHITE },
+                );
+                self.text(
+                    x + 30.,
+                    y + 12.,
+                    A::LEFT_CENTER,
+                    &shorten(detail, 37),
+                    14.,
+                    mute,
+                );
+                self.text(
+                    x + 430.,
+                    y - 10.,
+                    A::RIGHT_CENTER,
                     run.status.name(),
-                )
-            } else if let Some(task) = tasks.get(i) {
+                    14.,
+                    if selected { BASE } else { color },
+                );
+                self.text(
+                    x + 430.,
+                    y + 12.,
+                    A::RIGHT_CENTER,
+                    &run.duration(),
+                    13.,
+                    mute,
+                );
+                continue;
+            }
+            let (label, tag) = if let Some(task) = tasks.get(i) {
                 (
                     task.name().to_string(),
                     if task == &Task::Discard {
@@ -128,8 +177,6 @@ impl Glass {
             } else {
                 ("Reasoning".into(), p.effort.as_str())
             };
-            let selected = i == d.row;
-            let y = y + 24. + (i - start) as f32 * 48.;
             if selected {
                 self.box_at(
                     x + 16.,
@@ -155,7 +202,7 @@ impl Glass {
                 13.,
                 if selected {
                     BASE
-                } else if tag == "PURGE" || tag == "Failed" {
+                } else if tag == "PURGE" {
                     ROSE
                 } else {
                     GREY
@@ -319,7 +366,11 @@ impl Glass {
                 ("O", "Cancel"),
             ]);
         } else if p.tab == Tab::Runs {
-            self.legend(&[("D-PAD", "Tabs and rows"), ("X", "Inspect"), ("O", "Back")]);
+            let mut legend = vec![("D-PAD", "Tabs and rows"), ("X", "Inspect"), ("O", "Back")];
+            if p.counts().1 > 0 {
+                legend.insert(2, ("S", "Next review"));
+            }
+            self.legend(&legend);
         } else {
             let mut legend = vec![
                 ("L1 R1", "Scope"),
