@@ -32,15 +32,9 @@ fn describe(run: Option<&Run>, current: &str) -> Event {
         };
     }
     let (source, state) = match run.source.as_deref() {
-        Some(s) if !s.is_empty() && s == current => ("Current version".to_owned(), MINT),
-        Some(s) if !s.is_empty() => (
-            format!(
-                "Earlier version    /    {}",
-                s.chars().take(10).collect::<String>()
-            ),
-            AMBER,
-        ),
-        _ => ("Unknown version".into(), GREY),
+        Some(s) if !s.is_empty() && s == current => ("Current version", MINT),
+        Some(s) if !s.is_empty() => ("Earlier version", AMBER),
+        _ => ("Unknown version", GREY),
     };
     Event {
         text: format!("{action}    /    {source}"),
@@ -73,15 +67,24 @@ impl Glass {
             return;
         }
         self.pane(x, y, w, 116.);
-        let hash = board.source.chars().take(10).collect::<String>();
         self.text(
             x + 25.,
             y + 23.,
             A::LEFT_CENTER,
-            &format!("APPROVED VERSION    /    {hash}"),
+            "RELEASE STATUS",
             14.,
             AMBER,
         );
+        if board.browser_trial().is_some() {
+            self.text(
+                x + w - 25.,
+                y + 23.,
+                A::RIGHT_CENTER,
+                &format!("TRIAL    /    {}", board.trial_address),
+                14.,
+                MINT,
+            );
+        }
         self.line([x + 25., y + 42.], [x + w - 25., y + 42.], 1., pale(55));
         for (i, event) in events(board).into_iter().enumerate() {
             let y = y + 62. + 28. * i as f32;
@@ -173,7 +176,7 @@ mod tests {
         };
         let [test, preview] = events(&board);
         assert_eq!(test.color, AMBER);
-        assert!(test.text.contains("Earlier version"));
+        assert_eq!(test.text, "Passed    /    Earlier version");
         assert_eq!(preview.color, MINT);
         board.runs.insert(0, run(Task::Build, source));
         board.runs[0].status = Status::Failed;

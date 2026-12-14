@@ -379,12 +379,12 @@ impl Glass {
             };
             let dest = if task.agent() {
                 format!("{}   /   {}", p.model, p.effort)
+            } else if task.browser_trial() {
+                p.board.trial_address.clone()
+            } else if task.disposable() {
+                "Isolated checks".into()
             } else {
-                if task.browser_trial() {
-                    p.board.trial_address.clone()
-                } else {
-                    p.board.address.clone()
-                }
+                p.board.address.clone()
             };
             let mut body = hint(task).to_string();
             if let Some(note) = p.pending.as_ref().and_then(|r| r.instruction.as_ref()) {
@@ -392,17 +392,13 @@ impl Glass {
             }
             if let Some(id) = p.pending.as_ref().and_then(|r| r.report_from.as_ref()) {
                 let description = runs.iter().find(|r| r.id == *id).map_or_else(
-                    || shorten(id, 13),
+                    || "Earlier report".into(),
                     |r| {
                         format!(
-                            "{}   /   {}   /   R{:03}   /   {}",
+                            "{}   /   {}   /   R{:03}",
                             shorten(&r.scope, 20),
                             r.label(),
-                            r.job.revision,
-                            r.source
-                                .as_deref()
-                                .map(|s| shorten(s, 13))
-                                .unwrap_or_else(|| "Unknown version".into())
+                            r.job.revision
                         )
                     },
                 );

@@ -106,7 +106,7 @@ impl Glass {
             .as_ref()
             .map(|id| {
                 board.runs.iter().find(|run| run.id == *id).map_or_else(
-                    || shorten(id, 13),
+                    || "Earlier report".into(),
                     |run| format!("{}   /   R{:03}", run.job.task.name(), run.job.revision),
                 )
             })
@@ -166,11 +166,7 @@ impl Glass {
                 x + 30.,
                 y + h - 31.,
                 A::LEFT_CENTER,
-                &format!(
-                    "R{:03}    /    VERSION   {}",
-                    job.revision,
-                    shorten(&board.source, 13)
-                ),
+                &format!("SPEC R{:03}    /    WORKING VERSION", job.revision),
                 13.,
                 GREY,
             );
