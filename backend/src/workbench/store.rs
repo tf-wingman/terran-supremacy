@@ -236,7 +236,8 @@ impl Store {
     pub async fn candidate_checks(&self, proposal: &str, source: &str) -> Result<String> {
         let latest = sqlx::query_scalar::<_, String>(
             "SELECT id::text FROM engineering.run WHERE workspace_id=$1::text::uuid
-             AND request->'trial'->>'proposal'=$2 AND request->>'task'='Test'
+             AND request->'trial'->>'proposal'=$2 AND request->>'task' IN
+             ('Test','TestSchema','TestApi','TestWorker','TestPublic','Browser','Images')
              AND request->>'source'=$3 AND status IN ('Succeeded','Failed')
              ORDER BY id DESC LIMIT 1",
         )
@@ -276,7 +277,7 @@ impl Store {
         use station::work::Task;
         let reviewed = self.report(report).await?.run;
         ensure!(
-            matches!(reviewed.job.task, Task::Test | Task::Review | Task::TryApp)
+            reviewed.job.task.accepts_proposal()
                 && matches!(reviewed.status, Status::Succeeded | Status::Failed)
                 && job.task == Task::Repair,
             "Choose a completed proposal review or test"
@@ -556,6 +557,27 @@ mod tests {
             ..job.clone()
         };
         let base = Tree::default();
+        for task in [Task::Browser, Task::TryApp] {
+            let trial = Trial {
+                proposal: id.clone(),
+                base: base.fingerprint(),
+            };
+            let check = Job {
+                task,
+                ..job.clone()
+            };
+            let run = store.begin(&check, &owner, "", &stamp, Some(trial)).await?;
+            store.finish(&run, Status::Failed, task.name(), &[]).await?;
+            let (_, draft) = store.revision(&run, &repair, &base).await?;
+            assert_eq!(draft, candidate);
+            assert!(store.diagnostics(Some(&run)).await?.contains(task.name()));
+            assert!(
+                store
+                    .candidate_checks(&id, &stamp)
+                    .await?
+                    .contains(Task::Browser.name())
+            );
+        }
         let (_, draft) = store.revision(&test_id, &repair, &base).await?;
         assert_eq!(candidate, draft);
         repair.subject = Some(3);

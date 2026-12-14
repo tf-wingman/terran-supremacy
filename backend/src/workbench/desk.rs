@@ -158,7 +158,7 @@ impl Desk {
                 "Proposal no longer matches this assignment"
             );
             (scope, candidate, Some(tree), Some(trial))
-        } else if matches!(job.task, Task::Test | Task::Review | Task::TryApp)
+        } else if job.task.accepts_proposal()
             && let Some(id) = &report_from
         {
             let (owner, candidate) = self.store.candidate(id, &tree).await?;

@@ -88,6 +88,12 @@ impl Task {
         )
     }
 
+    /// These actions can run against a private draft, without updating the
+    /// working tree or deploying the draft over the current application.
+    pub fn accepts_proposal(self) -> bool {
+        self.disposable() || matches!(self, Self::Review | Self::TryApp)
+    }
+
     pub fn browser_trial(self) -> bool {
         matches!(self, Self::TryApp | Self::EndTrial)
     }
@@ -168,10 +174,9 @@ impl Launch {
             return Err("Choose a proposal test or review to revise");
         }
         if let Some(id) = &self.report_from
-            && (!matches!(
-                self.job.task,
-                Task::Repair | Task::Implement | Task::Test | Task::Review | Task::TryApp
-            ) || id.len() != 36
+            && ((!self.job.task.accepts_proposal()
+                && !matches!(self.job.task, Task::Repair | Task::Implement))
+                || id.len() != 36
                 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
         {
             return Err("Choose a completed report that supports this action");
@@ -332,6 +337,12 @@ impl Run {
                 Task::Review => "Review proposal",
                 Task::Repair => "Revise proposal",
                 Task::TryApp => "Try proposal",
+                Task::Browser => "Browser on proposal",
+                Task::TestWorker => "Worker on proposal",
+                Task::TestApi => "API on proposal",
+                Task::TestPublic => "Workflows on proposal",
+                Task::TestSchema => "Schema on proposal",
+                Task::Images => "Images on proposal",
                 _ => "Test proposal",
             }
         } else {
@@ -546,6 +557,35 @@ mod tests {
                 assert!(!reader.alongside(preview));
                 assert!(!preview.alongside(reader));
             }
+        }
+    }
+
+    #[test]
+    fn targeted_checks_can_use_a_proposal_but_lifecycle_actions_cannot() {
+        use Task::*;
+        let mut request = Launch {
+            job: Job {
+                revision: 1,
+                task: Test,
+                subject: None,
+                module: None,
+                route: None,
+                model: String::new(),
+                effort: String::new(),
+            },
+            report_from: Some("a".repeat(36)),
+            revise: false,
+            instruction: None,
+        };
+        for task in [
+            Test, Browser, TestApi, TestWorker, TestPublic, TestSchema, Images, Review, TryApp,
+        ] {
+            request.job.task = task;
+            assert!(request.validate().is_ok() && task.accepts_proposal());
+        }
+        for task in [Build, Upgrade, Discard, Logs, Stop, EndTrial] {
+            request.job.task = task;
+            assert!(request.validate().is_err() && !task.accepts_proposal());
         }
     }
 
