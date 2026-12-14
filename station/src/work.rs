@@ -3,6 +3,9 @@ use crate::{Id, Station, project::Role};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// Independent service and module jobs share the workbench slots.
+pub const MAX_ACTIVE: usize = 5;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Task {
     Contract,

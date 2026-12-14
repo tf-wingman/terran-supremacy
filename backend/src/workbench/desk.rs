@@ -93,7 +93,10 @@ impl Desk {
         }
         let assignment = city.assignment(&job).map_err(anyhow::Error::msg)?;
         let mut active = self.active.lock().await;
-        ensure!(active.len() < 5, "All five worker slots are busy");
+        ensure!(
+            active.len() < station::work::MAX_ACTIVE,
+            "All worker slots are busy"
+        );
         for other in active.values() {
             ensure!(
                 assignment.independent(&other.scope),
