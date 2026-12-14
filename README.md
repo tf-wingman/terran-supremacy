@@ -43,10 +43,19 @@ task. Avoid putting secrets into notes, code or logs.
 3. Move right to **Codex**. Plan a contract, implement a scope, audit the
    files or repair failures. Choose **Build shared code** to prepare shared
    interfaces before assigning individual modules. At confirmation, press
-   **Square** to add a spoken instruction just for this run.
+   **Square** to add a spoken instruction just for this run. For a tricky
+   name, select the misheard words and use **Triangle** to spell the name
+   with the radio alphabet.
 4. **Triangle** twice from flight jumps to **Runs**. Choose a job, read
    **Input** and **Changes**, then accept or decline the proposed files.
+   **Triangle** on a completed research, audit or Docker summary attaches
+   it to an implementation or repair. Check the scope, choose a service
+   with **L1 / R1** or use **L3** to split the assignment among agents.
 5. Use **Docker** to run isolated tests, build, inspect logs and stop.
+   Compare **Full tests** and **Last deployment** against the approved
+   files. These rows show the latest events in recent run history. A
+   successful start records the version that passed startup checks.
+   Use **Inspect logs** to investigate a later failure.
    Discard removes managed sources, patches and deployment volumes. Keep
    anything unrelated outside the managed directory.
 6. In **Files**, inspect the approved source for a project, service or
