@@ -3,6 +3,16 @@ use crate::{Edit, Id, Kind, Link, Point, Relation, Sky, Station};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// A rule belongs to exactly one part of the architecture. Module names are
+/// unique inside a service. Its peers can have modules with the same name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RuleScope {
+    Project,
+    Service(Id),
+    Module(Id, String),
+    Route(Link),
+}
+
 /// Stable roles bind the diagram to a process and its writable source area.
 /// Renaming a service never renames or moves its files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -87,6 +97,41 @@ impl Station {
             .as_ref()
             .and_then(|p| p.routes.iter().find(|r| r.link == link))
             .map_or(&[], |r| r.requirements.as_slice())
+    }
+
+    pub(super) fn revise(
+        &mut self,
+        scope: RuleScope,
+        index: usize,
+        text: String,
+    ) -> Result<(), &'static str> {
+        if !crate::valid_text(&text, 500) {
+            return Err("Notes must be 1 to 500 characters");
+        }
+        let notes = match scope {
+            RuleScope::Project => self.requirements_mut(None)?,
+            RuleScope::Service(id) => self.requirements_mut(Some(id))?,
+            RuleScope::Module(id, name) => {
+                let node = self.require(id)?;
+                let i = node.module_index(&name)?;
+                &mut node.modules[i].requirements
+            }
+            RuleScope::Route(link) => {
+                let project = self.project.as_mut().ok_or("No project open")?;
+                let route = project
+                    .routes
+                    .iter_mut()
+                    .find(|r| r.link == link)
+                    .ok_or("Route no longer exists")?;
+                &mut route.requirements
+            }
+        };
+        let original = notes.get_mut(index).ok_or("Requirement no longer exists")?;
+        if original == text.trim() {
+            return Err("Requirement is unchanged");
+        }
+        *original = text.trim().into();
+        Ok(())
     }
 
     pub(super) fn record_route(&mut self, link: Link, text: String) -> Result<(), &'static str> {
@@ -193,6 +238,62 @@ impl Station {
 mod tests {
     use super::*;
     use crate::{Command, Edit, Kind};
+
+    #[test]
+    fn revise_one_rule_in_place_with_a_single_revision_at_any_level() {
+        let mut s = Station::workspace();
+        s.edit(Edit::Dock(Role::Web)).unwrap();
+        s.edit(Edit::Dock(Role::Api)).unwrap();
+        let link = s.links[0];
+        s.edit(Edit::AddModule(
+            1,
+            crate::Module {
+                name: "Inbox".into(),
+                equipment: crate::Equipment::Dish,
+                requirements: vec![],
+            },
+        ))
+        .unwrap();
+        s.edit(Edit::ModuleNote(1, "Inbox".into(), "Read".into()))
+            .unwrap();
+        s.edit(Edit::Requirement(None, "Welcome".into())).unwrap();
+        s.edit(Edit::Requirement(None, "Finish".into())).unwrap();
+        s.edit(Edit::Requirement(Some(2), "Save".into())).unwrap();
+        s.edit(Edit::RouteNote(link, "Fetch".into())).unwrap();
+        for (scope, text) in [
+            (RuleScope::Project, "Begin"),
+            (RuleScope::Service(2), "Save once"),
+            (RuleScope::Module(1, "Inbox".into()), "Mark read"),
+            (RuleScope::Route(link), "Fetch on demand"),
+        ] {
+            let revision = s.revision;
+            let original = s.clone();
+            for (at, index, value) in [
+                (revision - 1, 0, text),
+                (revision, 1_000, text),
+                (revision, 0, "  "),
+                (revision, 0, &"x".repeat(501)),
+            ] {
+                let edit = Edit::Revise(scope.clone(), index, value.into());
+                assert!(s.apply(Command { revision: at, edit }).is_err());
+                assert_eq!(s, original);
+            }
+            s.apply(Command {
+                revision,
+                edit: Edit::Revise(scope.clone(), 0, format!(" {text} ")),
+            })
+            .unwrap();
+            assert_eq!(s.revision, revision + 1);
+            assert!(s.edit(Edit::Revise(scope, 0, text.into())).is_err());
+        }
+        assert_eq!(
+            s.project.as_ref().unwrap().requirements,
+            ["Begin", "Finish"]
+        );
+        assert_eq!(s.get(2).unwrap().notes, ["Save once"]);
+        assert_eq!(s.get(1).unwrap().modules[0].requirements, ["Mark read"]);
+        assert_eq!(s.route_notes(link), ["Fetch on demand"]);
+    }
 
     #[test]
     fn directed_requirements_follow_a_route_until_it_is_removed() {

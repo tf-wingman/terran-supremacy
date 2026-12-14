@@ -166,6 +166,7 @@ pub enum Edit {
     ForgetModuleNote(Id, String, usize),
     RouteNote(Link, String),
     ForgetRouteNote(Link, usize),
+    Revise(project::RuleScope, usize, String),
     Add(Kind, String, Point),
     Attach(Kind, String, Point, Attachment),
     Move(Id, Point),
@@ -419,6 +420,7 @@ impl Station {
                 }
                 self.name = name.trim().into();
             }
+            Edit::Revise(scope, index, text) => return self.revise(scope, index, text),
             Edit::Note(id, note) => return self.edit(Edit::Requirement(Some(id), note)),
             Edit::RouteNote(link, note) => return self.record_route(link, note),
             Edit::ForgetRouteNote(link, index) => return self.forget_route(link, index),
