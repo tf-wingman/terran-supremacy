@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use station::{
     Attachment, Edit, Equipment, Id, Kind, Link, Module, Relation, Sky, Station,
     brief::{Action, Report, Request, Runtime},
+    project::Role,
 };
 use std::{
     f32::consts::TAU,
@@ -85,6 +86,7 @@ impl Placement {
 
 #[derive(Clone, Copy)]
 pub enum Choice {
+    Dock(Role),
     Back,
     Open(Page),
     Focus(Id),
@@ -240,7 +242,19 @@ impl Deck {
                 push("Recent reports", "", Open(Page::Archive));
             }
             Page::Build => {
-                push("Add service", "", Open(Page::Catalog));
+                if let Some(project) = &s.project {
+                    for role in Role::ALL {
+                        if !project.services.contains_key(&role) {
+                            push(
+                                &format!("Dock {}", role.name()),
+                                role.service().1,
+                                Dock(role),
+                            );
+                        }
+                    }
+                } else {
+                    push("Add service", "", Open(Page::Catalog));
+                }
                 if let Some(n) = selected {
                     push(
                         "Modules",
@@ -666,6 +680,13 @@ impl Controls<'_, '_> {
         let current = rig.selected.and_then(|id| s.get(id));
         let mut change = None;
         match choice {
+            Dock(role) => {
+                if sync.submit(s, Edit::Dock(role)) {
+                    rig.selected = Some(s.next_structure_id());
+                    rig.home();
+                    deck.close();
+                }
+            }
             Back => deck.back(),
             Open(page) => {
                 if page == Page::Archive && sync.online {
@@ -955,6 +976,23 @@ impl Plugin for DeckPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_blank_project_offers_each_runnable_service_once() {
+        let mut city = Station::workspace();
+        let mut d = Deck::default();
+        d.open(Page::Build, &city);
+        let rows = d.rows(&city, &Flight::default());
+        assert_eq!(rows.len(), 5);
+        assert!(matches!(rows[0].2, Choice::Dock(Role::Api)));
+        city.apply(station::Command {
+            revision: 0,
+            edit: Edit::Dock(Role::Api),
+        })
+        .unwrap();
+        let rows = d.rows(&city, &Flight::default());
+        assert!(matches!(rows[0].2, Choice::Dock(Role::Web)));
+        assert!(!rows.iter().any(|r| matches!(r.2, Choice::Dock(Role::Api))));
+    }
     #[test]
     fn radial_selection_requires_intent() {
         let mut d = Deck::default();

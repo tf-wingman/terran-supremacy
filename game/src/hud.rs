@@ -525,9 +525,19 @@ impl Glass {
             )
         } else {
             (
-                "FREE FLIGHT".into(),
+                if s.project.is_some() {
+                    "PROJECT  /  DOCKER"
+                } else {
+                    "FREE FLIGHT"
+                }
+                .into(),
                 s.name.as_str(),
-                "L1 / R1    ACQUIRE TARGET".into(),
+                if s.project.is_some() && s.structures.is_empty() {
+                    "SQUARE   /   DOCK A SERVICE"
+                } else {
+                    "L1 / R1    ACQUIRE TARGET"
+                }
+                .into(),
             )
         };
         self.box_at(35., y - 35., 2., 73., AMBER);
@@ -540,6 +550,36 @@ impl Glass {
             self.circle(x, y, 1.7, WHITE);
         }
         self.compass(s, f);
+        if s.project.is_some() && s.structures.is_empty() {
+            let y = self.h * 0.48;
+            self.box_at(39., y - 69., 451., 146., ink(206));
+            self.box_at(39., y - 69., 3., 146., GOLD);
+            self.text(
+                64.,
+                y - 43.,
+                A::LEFT_CENTER,
+                "01    /    SOFTWARE ARCHITECTURE",
+                13.,
+                AMBER,
+            );
+            self.text(
+                63.,
+                y - 5.,
+                A::LEFT_CENTER,
+                "Dock your first service",
+                32.,
+                WHITE,
+            );
+            self.ps(75., y + 39., "S");
+            self.text(
+                98.,
+                y + 39.,
+                A::LEFT_CENTER,
+                "Choose Web, API, Postgres, Redis or Worker",
+                17.,
+                WHITE,
+            );
+        }
         self.legend(&[
             ("L1 R1", "Target"),
             ("X", "Inspect"),
