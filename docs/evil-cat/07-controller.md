@@ -18,6 +18,10 @@ At **Review transcript**, tap D-pad Right to select the first word or Left to st
 
 Read the complete result before accepting. Changing a selection, recording, deleting and undoing are draft operations. The correction uses the old phrase's ending punctuation. Capitalization still comes from the recognizer, so double-check identifiers. The same controls work for one-run instructions.
 
+When the recognizer struggles with an identifier, select the wrong words and press **Triangle → Spell name**. The panel shows the radio alphabet. Say “capital Quebec, Whiskey, Echo, November, three” for `Qwen3` or “caps Oscar, November, November, X-ray” for `ONNX`. Stop with Cross. An unknown word gives you a chance to retry. Circle restores the original text.
+
+Spelling starts in lowercase. “Capital” affects one letter. “Caps” and “lowercase” switch case for the rest of the name. Say “dot”, “dash” and “underscore” for separators. Check the corrected draft before accepting. At the transcript review, Triangle now means Undo. Radio words have no special meaning in normal dictation.
+
 ### Map responsibilities to structures
 
 Use L1 or R1 to select a service. Look at its name and source folder. Select **Install module**, speak a short name and accept it after review. The same motion grows the object and adds a responsibility to its software description. Equipment can be refitted independently.
@@ -81,6 +85,8 @@ The orbital overview counts active jobs and outstanding reviews on each station,
 
 The research stays advisory. It is attached only when you select it. Add any permanent requirements to the Brief. For an implementation without research, choose **Implement** directly and use the same split controls.
 
+**Read the write scope at confirmation.** For an implementation or repair, the whole project gives a single agent access to propose changes in every service and in shared files. Use L1 or R1 to narrow the job to a service while keeping the selected report, model and spoken instruction. Check the displayed folder. L3 offers a split if several owners should work independently. A job prepared for an individual module stays there.
+
 ### Split one audit across owners
 
 Open **Whole project → Runs**. Read a finished audit or Docker report. On its Summary press Triangle to attach that specific report to **Fix failures**. Check the source fingerprint. If other work has landed, ask the workers to verify each finding against the current files.
@@ -96,7 +102,7 @@ Each request starts independently. A busy owner or a changed source can prevent 
 
 The **Runs** tab shows each module and its action on separate lines, with the status and elapsed time alongside. Press Square to jump to the next proposal awaiting review. This skips active jobs and completed decisions, wraps to the newest proposal and leaves the decision to you.
 
-Open **Runs**, select the proposal and press Cross. Move right from the summary to **Changes**. The pinned path identifies the file as you scroll. Press Triangle here to list the patch by file, with added and removed source line counts. A long line wrapped over three display rows still counts once.
+Open **Runs**, select the proposal and press Cross. In **Summary**, L1 and R1 jump between report headings when available. Move right to **Changes**. The shoulders now move between files. The pinned path identifies the file as you scroll. Press Triangle here to list the patch by file, with added and removed source line counts. A long line wrapped over three display rows still counts once.
 
 Use Up and Down to select a file. Left and Right jump ten files. Cross opens the selected change. Circle leaves the list at the previous reading position. Neither action applies the patch. Review any dependencies and executable scripts alongside the implementation. Press Cross from the diff and confirm only when you want the whole proposal.
 
@@ -110,13 +116,15 @@ Use **Docker → Check images** to build the approved sources without starting t
 
 One disposable check can run beside the five agents. It checks the approved source at launch. If you apply changes while the tests are running, the report will show **Earlier input**. Test the current source again before release.
 
+Image builds can download dependencies. The disposable services use a private Docker network without a route to the internet. Bundle all runtime assets during the build. For a large public model, have the first build print its SHA-256 digests and stop before loading the files. Check them independently against the intended release. Attach the build report to a Worker repair and say “Pin only the two verified checksums in this report.” Check both values again in Changes. No one needs to dictate 64 hexadecimal characters.
+
 With only the data services running, the IDE runs `backend/unit.py` and `worker/check.py` if supplied. This prevents a live queue consumer from taking jobs out of a test. The IDE removes the test data, starts all services on fresh volumes, then runs `backend/check.py` through the Web service. Package the scripts at their source paths under `/app` in the corresponding images. Each script must exit with a failure status on a failed check. The first error stops the sequence. Inspect the run before requesting a repair.
 
 ### Upgrade an existing project database
 
 Applying a new schema file changes the approved source. An initialized PostgreSQL volume still has its earlier schema. For an upgrade, give Postgres a clear instruction to preserve the first migration, add the next revision, update the canonical schema and supply `backend/db/upgrade.psql`. The script must use its own transaction, check the installed history under lock, accept an already-current database and stop on an unknown revision. Review that script and all included migrations in Files. Coordinate the application changes that depend on the new columns.
 
-1. Run the disposable suite. Terran compares the clean installation with ordered migrations. With an upgrade script, it also starts at the first migration, runs the script twice and tries it on a current database. Check the SQL fixtures, application tests and source fingerprint.
+1. Run the disposable suite. Terran compares the clean installation with ordered migrations. With an upgrade script, it also starts at the first migration, runs the script twice and tries it on a current database. It restores a dump of the baseline to exercise the path the live rehearsal will take. Check the SQL fixtures, application tests and source fingerprint.
 2. Finish active work in the preview. Select **Docker → Upgrade and start**. Confirm with Square. Terran builds the replacement images before it stops the application. It saves a private PostgreSQL dump, restores it into a temporary database and applies the project script to that copy. A schema mismatch stops the operation before the script runs on the original database.
 3. After a successful rehearsal, Terran applies the script to the project database and compares that schema too. It starts the services and checks the web and API endpoints. Verify both an existing document and a new edit.
 
