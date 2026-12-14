@@ -134,7 +134,7 @@ impl Panel {
         use Task::*;
         match self.tab {
             Tab::Codex => &[Contract, Implement, Review, Repair, Shared],
-            Tab::Docker => &[Build, Test, Logs, Stop, Discard],
+            Tab::Docker => &[Build, Test, Logs, Stop, Images, Discard],
             _ => &[],
         }
     }
@@ -337,6 +337,9 @@ mod tests {
         let job = panel.pending.take().unwrap().job;
         assert_eq!(job.subject, None);
         assert!(job.model.is_empty());
+        assert_eq!(job.task, Task::Images);
+        panel.select(5, 8, Some(2));
+        let job = panel.pending.take().unwrap().job;
         assert_eq!(job.task, Task::Discard);
     }
 
@@ -346,7 +349,7 @@ mod tests {
         d.panel.tab = Tab::Docker;
         let mut jobs = Jobs::default();
         let mut s = Station::workspace();
-        d.panel.select(4, s.revision, None);
+        d.panel.select(5, s.revision, None);
         let p = Pad {
             cross: true,
             ..default()

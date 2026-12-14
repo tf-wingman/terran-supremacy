@@ -14,6 +14,7 @@ pub enum Task {
     Repair,
     Shared,
     Build,
+    Images,
     Test,
     Logs,
     Stop,
@@ -29,6 +30,7 @@ impl Task {
             Self::Repair => "Fix failures",
             Self::Shared => "Build shared code",
             Self::Build => "Build and start",
+            Self::Images => "Check images",
             Self::Test => "Run tests",
             Self::Logs => "Inspect logs",
             Self::Stop => "Stop containers",
@@ -46,7 +48,7 @@ impl Task {
     /// These operations own a separate Compose project, with a private,
     /// immutable staging directory and no preview ports or volumes.
     pub fn disposable(self) -> bool {
-        self == Self::Test
+        matches!(self, Self::Test | Self::Images)
     }
 
     pub fn alongside(self, other: Self) -> bool {
@@ -341,17 +343,20 @@ mod tests {
             Task::Review,
         ] {
             assert!(Task::Test.alongside(other));
+            assert!(Task::Images.alongside(other));
             assert!(other.alongside(Task::Test));
             assert!(!other.alongside(Task::Discard));
         }
         for other in [
             Task::Test,
+            Task::Images,
             Task::Build,
             Task::Logs,
             Task::Stop,
             Task::Discard,
         ] {
             assert!(!Task::Test.alongside(other));
+            assert!(!Task::Images.alongside(other));
         }
     }
     use crate::{Edit, Equipment, Module};

@@ -25,6 +25,9 @@ fn hint(task: Task) -> &'static str {
         Task::Test => {
             "Build a disposable copy with fresh databases. Run the application checks and remove the test containers."
         }
+        Task::Images => {
+            "Build the approved Docker images without starting services. Catch dependency and compiler errors while agents work. The current preview stays online."
+        }
         Task::Logs => "Read the latest container output for this application.",
         Task::Stop => "Stop this project's containers. Keep files, images and persistent volumes.",
         Task::Discard => {

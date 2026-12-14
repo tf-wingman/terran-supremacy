@@ -136,7 +136,7 @@ impl Compose<'_> {
         let out = child.stdout.take().unwrap();
         let err = child.stderr.take().unwrap();
         let (status, stdout, stderr) = timeout(Duration::from_secs(1000), async {
-            let stages = (args[0] == "up").then_some(self.progress);
+            let stages = matches!(args[0], "up" | "build").then_some(self.progress);
             tokio::try_join!(child.wait(), tail(out, stages), tail(err, stages))
         })
         .await
@@ -186,10 +186,14 @@ impl Compose<'_> {
             .await
     }
 
-    async fn test(&self, tree: &Tree, spec: &serde_json::Value) -> Result<String> {
+    async fn check(&self, task: Task, tree: &Tree, spec: &serde_json::Value) -> Result<String> {
         self.call(&["down", "--volumes", "--remove-orphans"])
             .await?;
         let result = async {
+            if task == Task::Images {
+                self.call(&["build"]).await?;
+                return Ok("Docker images built. No services started.".to_owned());
+            }
             let mut report = if spec["services"].get("postgres").is_some() {
                 self.check_schema().await?
             } else {
@@ -212,15 +216,18 @@ impl Compose<'_> {
                     .with_context(|| format!("Failed {service} checks in {script}"))?;
                 report.push_str(&format!("\n{service} / {script}\n{output}"));
             }
-            Ok::<_, anyhow::Error>(report)
+            Ok::<_, anyhow::Error>(format!("Checks passed on a fresh Docker stack\n{report}"))
         }
         .await;
         let cleanup = self
             .call(&["down", "--volumes", "--remove-orphans", "--rmi", "local"])
             .await;
-        let output = result?;
-        cleanup.context("Tests passed but test stack cleanup failed")?;
-        Ok(format!("Checks passed on a fresh Docker stack\n{output}"))
+        match (result, cleanup) {
+            (Ok(output), Ok(_)) => Ok(output),
+            (Ok(_), Err(err)) => Err(err.context("Checks passed but cleanup failed")),
+            (Err(err), Ok(_)) => Err(err),
+            (Err(err), Err(clean)) => bail!("Cleanup failed: {clean:#}\nCheck failed: {err:#}"),
+        }
     }
 }
 
@@ -265,7 +272,7 @@ impl Stack {
             std::env::var("DOCKER_HOST").is_ok_and(|v| v.starts_with("unix://")),
             "Set DOCKER_HOST to a local Docker socket"
         );
-        let test = task == Task::Test;
+        let test = task.disposable();
         let lifecycle = matches!(task, Task::Stop | Task::Discard | Task::Logs);
         let spec = if lifecycle {
             // Include all possible services so teardown still works after a graph edit.
@@ -299,7 +306,7 @@ impl Stack {
                 self.verify_web().await?;
                 Ok(format!("Running at {}\n{ps}", self.address()))
             }
-            Task::Test => docker.test(tree, &spec).await,
+            Task::Images | Task::Test => docker.check(task, tree, &spec).await,
             Task::Logs => docker.call(&["logs", "--tail", "70"]).await,
             Task::Stop => {
                 docker.call(&["down", "--remove-orphans"]).await?;
