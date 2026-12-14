@@ -115,6 +115,10 @@ impl Reader {
             Task::Research if run.status == Status::Succeeded => Task::Implement,
             Task::Images
             | Task::Test
+            | Task::TestSchema
+            | Task::TestApi
+            | Task::TestWorker
+            | Task::TestPublic
             | Task::Browser
             | Task::Build
             | Task::Upgrade

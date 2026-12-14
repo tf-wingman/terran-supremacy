@@ -56,6 +56,18 @@ fn hint(task: Task) -> &'static str {
         Task::Test => {
             "Build a disposable copy with fresh databases. Run the application checks and remove the test containers."
         }
+        Task::TestSchema => {
+            "Run the database checks on a fresh PostgreSQL volume. Leave the live project and application containers alone."
+        }
+        Task::TestApi => {
+            "Run backend/unit.py with fresh data services and no live consumers. Run the full suite before deployment."
+        }
+        Task::TestWorker => {
+            "Run worker/check.py with fresh data services and no live consumers. Run the full suite before deployment."
+        }
+        Task::TestPublic => {
+            "Start the approved services on a private network and run backend/check.py through Web. Skip isolated and browser tests."
+        }
         Task::Browser => {
             "Run frontend/checks on fresh services without the other suites. The live preview stays online. Run all tests before deployment."
         }

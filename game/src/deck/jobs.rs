@@ -137,23 +137,33 @@ impl Panel {
         }
         (active, waiting)
     }
-    pub fn tasks(&self) -> &'static [Task] {
+    pub fn tasks(&self) -> Vec<Task> {
         use Task::*;
         match self.tab {
-            Tab::Codex => &[Contract, Implement, Review, Repair, Shared, Research],
+            Tab::Codex => vec![Contract, Implement, Review, Repair, Shared, Research],
             Tab::Docker => {
-                let has = |file: &str| self.board.files.iter().any(|p| p == file);
-                match (
-                    has("backend/db/upgrade.psql"),
-                    has("frontend/checks/Dockerfile"),
-                ) {
-                    (true, true) => &[Build, Test, Logs, Stop, Images, Upgrade, Browser, Discard],
-                    (true, false) => &[Build, Test, Logs, Stop, Images, Upgrade, Discard],
-                    (false, true) => &[Build, Test, Logs, Stop, Images, Browser, Discard],
-                    (false, false) => &[Build, Test, Logs, Stop, Images, Discard],
+                let mut actions = vec![Build, Test, Logs, Stop, Images];
+                for (file, task) in [
+                    ("backend/db/upgrade.psql", Upgrade),
+                    ("frontend/checks/Dockerfile", Browser),
+                    ("backend/unit.py", TestApi),
+                    ("worker/check.py", TestWorker),
+                    ("backend/check.py", TestPublic),
+                ] {
+                    if self.board.files.iter().any(|p| p == file) {
+                        actions.push(task);
+                    }
                 }
+                if self.board.files.iter().any(|p| {
+                    p.strip_prefix("backend/db/")
+                        .is_some_and(|f| f.ends_with(".sql") && !f.contains('/'))
+                }) {
+                    actions.push(TestSchema);
+                }
+                actions.push(Discard);
+                actions
             }
-            _ => &[],
+            _ => Vec::new(),
         }
     }
     pub fn length(&self) -> usize {
@@ -377,6 +387,33 @@ mod tests {
         assert_eq!(job.task, Task::Discard);
     }
 
+    #[test]
+    fn list_only_supported_docker_suites_and_keep_purge_last() {
+        use Task::*;
+        let mut panel = Panel {
+            tab: Tab::Docker,
+            ..Default::default()
+        };
+        panel.board.files = [
+            "frontend/checks/Dockerfile",
+            "backend/unit.py",
+            "worker/check.py",
+            "backend/check.py",
+            "backend/db/tests/fixture.sql",
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(
+            panel.tasks()[5..],
+            [Browser, TestApi, TestWorker, TestPublic, Discard]
+        );
+        panel.board.files.push("backend/db/product.sql".into());
+        assert_eq!(panel.tasks()[9..], [TestSchema, Discard]);
+        panel.select(7, 4, Some(1));
+        let job = panel.pending.unwrap().job;
+        assert_eq!(job.task, TestWorker);
+        assert!(job.subject.is_none() && job.module.is_none());
+    }
     #[test]
     fn browser_checks_follow_the_approved_test_image() {
         let mut d = desk::Desk::default();

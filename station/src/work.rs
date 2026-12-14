@@ -17,6 +17,10 @@ pub enum Task {
     Build,
     Images,
     Test,
+    TestSchema,
+    TestApi,
+    TestWorker,
+    TestPublic,
     Browser,
     Upgrade,
     Logs,
@@ -36,6 +40,10 @@ impl Task {
             Self::Build => "Build and start",
             Self::Images => "Check images",
             Self::Test => "Run tests",
+            Self::TestSchema => "Test schema only",
+            Self::TestApi => "Test API only",
+            Self::TestWorker => "Test Worker only",
+            Self::TestPublic => "Test public workflows",
             Self::Browser => "Test browser only",
             Self::Upgrade => "Upgrade and start",
             Self::Logs => "Inspect logs",
@@ -63,7 +71,16 @@ impl Task {
     /// These operations own a separate Compose project, with a private,
     /// immutable staging directory and no preview ports or volumes.
     pub fn disposable(self) -> bool {
-        matches!(self, Self::Test | Self::Browser | Self::Images)
+        matches!(
+            self,
+            Self::Test
+                | Self::TestSchema
+                | Self::TestApi
+                | Self::TestWorker
+                | Self::TestPublic
+                | Self::Browser
+                | Self::Images
+        )
     }
 
     pub fn alongside(self, other: Self) -> bool {
@@ -404,6 +421,15 @@ mod tests {
             assert!(Task::Images.alongside(other));
             assert!(Task::Browser.alongside(other));
             assert!(other.alongside(Task::Test));
+            for task in [
+                Task::TestSchema,
+                Task::TestApi,
+                Task::TestWorker,
+                Task::TestPublic,
+            ] {
+                assert!(task.alongside(other));
+                assert!(!task.alongside(Task::Test));
+            }
             assert!(!other.alongside(Task::Discard));
             assert!(!other.alongside(Task::Upgrade));
         }

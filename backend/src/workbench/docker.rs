@@ -261,7 +261,7 @@ impl Compose<'_> {
         self.call(&["ps", "--all"]).await
     }
 
-    async fn check_schema(&self) -> Result<String> {
+    async fn start_postgres(&self) -> Result<()> {
         self.call(&[
             "up",
             "--build",
@@ -271,6 +271,11 @@ impl Compose<'_> {
             "postgres",
         ])
         .await?;
+        Ok(())
+    }
+
+    async fn check_schema(&self) -> Result<String> {
+        self.start_postgres().await?;
         self.call(&["exec", "-T", "postgres", "sh", "-c", CHECK_SCHEMA])
             .await
     }
@@ -332,14 +337,41 @@ impl Compose<'_> {
                     suite_summary("browser", &output)
                 ));
             }
-            let mut report = if spec["services"].get("postgres").is_some() {
+            let postgres = spec["services"].get("postgres").is_some();
+            if task == Task::TestSchema {
+                ensure!(postgres, "Dock Postgres before checking the schema");
+                return self.check_schema().await;
+            }
+            let mut report = if postgres && task == Task::Test {
                 let schema = self.check_schema().await?;
                 passed.push("SQL".into());
                 schema
             } else {
                 String::new()
             };
-            let units = local_suites(tree, spec["services"].get("worker").is_some());
+            let mut units = local_suites(tree, spec["services"].get("worker").is_some());
+            if task == Task::TestPublic {
+                ensure!(
+                    tree.read("backend/check.py").is_some(),
+                    "Apply backend/check.py before running public workflows"
+                );
+                units.clear();
+            }
+            let only = match task {
+                Task::TestApi => Some("api"),
+                Task::TestWorker => Some("worker"),
+                _ => None,
+            };
+            if let Some(target) = only {
+                units.retain(|&(service, _)| service == target);
+                ensure!(
+                    !units.is_empty(),
+                    "No {target} suite is available in this build"
+                );
+                if postgres {
+                    self.start_postgres().await?;
+                }
+            }
             if !units.is_empty() && spec["services"].get("redis").is_some() {
                 self.call(&["up", "--wait", "--wait-timeout", "90", "redis"])
                     .await?;
@@ -369,6 +401,12 @@ impl Compose<'_> {
                     .with_context(|| format!("Failed {service} checks in {script}"))?;
                 passed.push(suite_summary(service, &output));
                 report.push_str(&format!("\n{service} / {script}\n{output}"));
+            }
+            if only.is_some() {
+                return Ok(format!(
+                    "Isolated checks passed on fresh data\n{}\n{report}",
+                    passed.join("  /  ")
+                ));
             }
             if !units.is_empty() {
                 self.call(&["down", "--volumes", "--remove-orphans"])
@@ -521,7 +559,7 @@ impl Stack {
                 .with_context(|| format!("{details}Application startup failed"))?;
                 Ok(format!("Running at {}\n{details}{ps}", self.address()))
             }
-            Task::Images | Task::Test | Task::Browser => docker.check(task, tree, &spec).await,
+            task if task.disposable() => docker.check(task, tree, &spec).await,
             Task::Logs => docker.call(&["logs", "--tail", "70"]).await,
             Task::Stop => {
                 docker.call(&["down", "--remove-orphans"]).await?;
@@ -759,6 +797,27 @@ print('Ran 1 test')
         assert_eq!(report.matches("Passed ").count(), 4);
         assert!(report.contains("browser (1 test)"));
         assert!(!report.contains("exporting to image"));
+        let api = stack
+            .execute(Task::TestApi, &city, &tree, &root, &tx)
+            .await?;
+        assert!(api.contains("Passed backend/unit.py"));
+        assert_eq!(api.matches("Passed ").count(), 1);
+        let public = stack
+            .execute(Task::TestPublic, &city, &tree, &root, &tx)
+            .await?;
+        assert!(public.contains("Passed backend/check.py"));
+        assert_eq!(public.matches("Passed ").count(), 1);
+        tree.set("worker/check.py", Some("from pathlib import Path\nassert not Path('/media/fixture').exists()\nassert not Path('/media/live').exists()\nprint('Passed isolated Worker')".into()))?;
+        let worker = stack
+            .execute(Task::TestWorker, &city, &tree, &root, &tx)
+            .await?;
+        assert!(worker.contains("Passed isolated Worker"));
+        assert_eq!(worker.matches("Passed ").count(), 1);
+        tree.set("worker/check.py", None)?;
+        let missing = stack
+            .execute(Task::TestWorker, &city, &tree, &root, &tx)
+            .await;
+        assert!(format!("{:#}", missing.unwrap_err()).contains("No worker suite"));
         let fast = stack
             .execute(Task::Browser, &city, &tree, &root, &tx)
             .await?;
@@ -809,9 +868,13 @@ print('Ran 1 test')
             progress: &tx,
         };
         let clean = ["down", "--volumes", "--remove-orphans", "--rmi", "local"];
-        let report = docker.check_schema().await;
-        docker.call(&clean).await?;
-        let report = report?;
+        let report = docker
+            .check(
+                Task::TestSchema,
+                &Tree::default(),
+                &stack.spec(&city, true)?,
+            )
+            .await?;
         assert_eq!(report.matches("tests/insert.sql").count(), 2);
         let db = root.join("backend/db");
         std::fs::write(
