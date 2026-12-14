@@ -92,8 +92,8 @@ routes and modules from the diagram.
 
 | Service | Technologies | Physical expansion per internal module |
 | --- | --- | --- |
-| Frontend | TypeScript, Slint, Electron | A boarding pier between the two terminal concourses |
-| Backend | Rust, Python, TypeScript, Go | A new section in the rotating wheel and a larger fixed docking track |
+| Frontend | TypeScript, Slint, Electron | A laboratory bay on the truss between the two observation nodes |
+| Backend | Rust, Python, TypeScript, Go | A pressure vessel and a matching transfer span on a larger ring |
 | Database | PostgreSQL, Redis, SQLite | Another storage level with an exterior bay on alternating sides |
 
 Modules have no independent position or routes. For example, adding **Search**
@@ -131,9 +131,8 @@ menu shows the last 24 reports.
 The longer-term design includes free-form speech, spoken responses, model
 selection, persistent agent conversations, code implementation and managed
 project databases. The terminal client is deferred. The current build uses
-preset notes and call signs and produces design documents. A Postgres station
-in the station represents an architectural choice and never provisions or
-changes a project database.
+preset notes and call signs and produces design documents. Placing a Postgres
+station records an architectural choice. It leaves project databases untouched.
 
 See `DIRECTIVES/SPECS/STACKS.MD` for the target stack and
 `game/src/assets/CREDITS.md` for asset licenses. The original design

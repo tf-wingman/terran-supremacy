@@ -119,12 +119,44 @@ has a software name and a cosmetic fitting. Only its owning service has a
 graph ID. `station/src/brief.rs` passes module names to report generation and
 keeps fittings, meshes and game coordinates out of agent context.
 
-The three station builders live in `game/src/shipyard/`. Frontend concourses
-move apart to make room for each pier. A backend has six permanent sections
-plus one sector per module. Its rotating sections and equipment share a
-moving frame, while city traffic uses the stationary outer track. The data
-station lengthens by one deck per module. Ports, animated traffic and
-construction previews use the same route calculation.
+Each station in `game/src/shipyard/` has permanent utilities and room to grow.
+
+- A frontend extends the truss between two observation nodes. Each new
+  laboratory bay adds 1.82 units of span. Its power wings move out with it.
+- A backend has eight utility sectors and one pressure vessel per software
+  module. Each addition increases the radius by 0.31 units. The two decks
+  stay bolted together. A bridge docks at a port on the lower truss. The
+  workshop turns the whole station to show the selected sector in isolation.
+- A database extends its vertical spine by 1.28 units for each rack. Racks
+  alternate sides, with coolant manifolds on the spine and radiators behind it.
+
+The route builder supplies the same docking points to previews and saved
+bridges. Signal lights travel toward the dependency. The capsules travel
+both ways on rails outside the pressure tube, pausing at each end.
+
+### Physical references and limits
+
+The trusses, blanket pairs, folding joints and deployment masts take cues
+from ISS hardware. Each wing has a photovoltaic face and a separate back
+sheet. In `scene.rs` one changing light direction drives both the tracking
+shafts and the illumination. The movable cooling panels turn edge-on to that
+light. Dishes scan independently around their feed supports.
+
+The game compresses time and distances for the diagram. It checks station
+clearances and models the motion of the fittings. It does not calculate
+structural loads, power budgets, radiation exposure or orbital stability.
+The white hole is speculative.
+
+- NASA, Integrated Truss Structure
+  https://www.nasa.gov/international-space-station/integrated-truss-structure/
+- NASA, Reference Guide to the ISS, electrical power system
+  https://www.nasa.gov/wp-content/uploads/2022/06/508318main_iss_ref_guide_nov2010.pdf#page=92
+- NASA, Station Solar Arrays
+  https://www.nasa.gov/podcasts/houston-we-have-a-podcast/station-solar-arrays/
+- NASA, radiator orientation and thermal control
+  https://ntrs.nasa.gov/citations/20000032541
+- Anno 2205 Orbit, visual reference for the spacing of separate stations
+  https://store.steampowered.com/app/500370/Anno_2205_Orbit/
 
 ## Verification
 
@@ -149,5 +181,5 @@ Check the same city in both clients with **Local outline** selected.
    should be absent.
 4. Remove Accounts and confirm that the other modules and routes survive.
    Expand a frontend and a data station. Verify that the former gets a new
-   pier and the latter gains a deck. Add a service above another station
+   lab bay and the latter gains a deck. Add a service above another station
    and verify the vertical route from the other client.
