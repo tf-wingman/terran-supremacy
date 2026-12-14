@@ -58,8 +58,42 @@ pub struct Job {
     pub revision: i64,
     pub task: Task,
     pub subject: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub module: Option<String>,
     pub model: String,
     pub effort: String,
+}
+
+/// Freeze ownership at launch. A graph edit during a run must not change
+/// its write boundary or allow a new worker into the same directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    Project,
+    Service(Role),
+    Module(Role, String),
+}
+
+impl Scope {
+    pub fn independent(&self, other: &Self) -> bool {
+        use Scope::*;
+        match (self, other) {
+            (Project, _) | (_, Project) => false,
+            (Module(a, x), Module(b, y)) => a != b || x != y,
+            (Service(a), Service(b) | Module(b, _)) | (Module(b, _), Service(a)) => a != b,
+        }
+    }
+    pub fn writable(&self, task: Task, path: &str) -> bool {
+        match self {
+            Self::Project => task.writable(None, path),
+            Self::Service(role) => task.writable(Some(*role), path),
+            Self::Module(role, dir) => {
+                task.writable(Some(*role), path)
+                    && path
+                        .strip_prefix(dir)
+                        .is_some_and(|tail| tail.starts_with('/'))
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +156,27 @@ pub enum Decision {
 }
 
 impl Station {
+    pub fn assignment(&self, job: &Job) -> Result<Scope, &'static str> {
+        if job.revision != self.revision {
+            return Err("Station changed. Review and retry");
+        }
+        if job.subject.is_none() && job.module.is_none() {
+            return Ok(Scope::Project);
+        }
+        if !job.task.agent() || job.task == Task::Contract {
+            return Err("This task needs project scope");
+        }
+        let id = job.subject.ok_or("Select the module's service")?;
+        let role = self.role(id).ok_or("Select a project service")?;
+        match &job.module {
+            Some(name) => self
+                .module_directory(id, name)
+                .map(|dir| Scope::Module(role, dir))
+                .ok_or("Select an installed module with a unique source folder"),
+            None => Ok(Scope::Service(role)),
+        }
+    }
+
     /// Code modules can be developed independently. The data services keep
     /// a single schema and queue protocol under the owning team's control.
     pub fn module_directory(&self, id: Id, name: &str) -> Option<String> {
@@ -158,12 +213,7 @@ impl Station {
             .project
             .as_ref()
             .ok_or("Open a software workspace first")?;
-        if self.revision != job.revision {
-            return Err("Station changed. Review and retry");
-        }
-        if let Some(id) = job.subject {
-            self.role(id).ok_or("Select a project service")?;
-        }
+        self.assignment(job)?;
         let services: Vec<_> = self
             .structures
             .iter()
@@ -186,6 +236,7 @@ impl Station {
             "project": self.name, "requirements": project.requirements,
             "revision": self.revision, "services": services,
             "dependencies": self.links, "selectedService": job.subject,
+            "selectedModule":job.module,
         }))
     }
 }
@@ -214,6 +265,7 @@ mod tests {
             task: Task::Implement,
             revision: 0,
             subject: Some(2),
+            module: None,
             model: String::new(),
             effort: String::new(),
         };
@@ -222,6 +274,16 @@ mod tests {
         assert_eq!(view["services"][1]["modules"][0], "Accounts");
         assert_eq!(view["requirements"][0], "Private by default");
         assert!(!view.to_string().contains("Dish"));
+        job.module = Some("Accounts".into());
+        let scope = city.assignment(&job).unwrap();
+        assert!(scope.writable(Task::Implement, "backend/modules/accounts/user.py"));
+        assert!(!scope.writable(Task::Implement, "backend/modules/accounts_old/user.py"));
+        assert!(!scope.writable(Task::Repair, "backend/api.py"));
+        assert!(!scope.writable(Task::Review, "backend/modules/accounts/user.py"));
+        assert_eq!(city.design(&job).unwrap()["selectedModule"], "Accounts");
+        job.module = Some("Accounts/../".into());
+        assert!(city.design(&job).is_err());
+        job.module = None;
         job.revision += 1;
         assert!(city.design(&job).is_err());
     }
@@ -255,6 +317,16 @@ mod tests {
         assert!(s.module_directory(1, "Image-tools").is_none());
     }
 
+    #[test]
+    fn assign_only_disjoint_writes_concurrently() {
+        let a = Scope::Module(Role::Web, "frontend/src/modules/calendar".into());
+        let b = Scope::Module(Role::Web, "frontend/src/modules/search".into());
+        assert!(a.independent(&b));
+        assert!(!a.independent(&a));
+        assert!(!a.independent(&Scope::Service(Role::Web)));
+        assert!(!Scope::Project.independent(&a));
+        assert!(a.independent(&Scope::Service(Role::Api)));
+    }
     #[test]
     fn planner_and_auditor_cannot_edit_sources() {
         assert!(Task::Contract.writable(None, "CONTRACT.md"));

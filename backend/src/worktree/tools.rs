@@ -3,12 +3,12 @@
 use super::Tree;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use station::{project::Role, work::Task};
+use station::work::{Scope, Task};
 
 pub struct Editor {
     pub tree: Tree,
     pub task: Task,
-    pub role: Option<Role>,
+    pub scope: Scope,
 }
 
 fn spec(name: &str, description: &str, keys: &[&str]) -> Value {
@@ -106,7 +106,7 @@ impl Editor {
             return Ok(result);
         }
         ensure!(
-            self.task.writable(self.role, path),
+            self.scope.writable(self.task, path),
             "This path is outside your assignment"
         );
         let next = match name {
@@ -134,7 +134,7 @@ mod tests {
     fn role_checks_do_not_rely_on_the_prompt() {
         let mut e = Editor {
             tree: Tree::default(),
-            role: Some(Role::Api),
+            scope: Scope::Service(station::project::Role::Api),
             task: Task::Implement,
         };
         for path in [

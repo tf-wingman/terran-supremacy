@@ -261,6 +261,7 @@ mod tests {
         let job = Job {
             revision: 0,
             subject: None,
+            module: None,
             task: Task::Implement,
             model: model.id,
             effort: model.efforts[0].clone(),

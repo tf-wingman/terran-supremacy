@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use station::{
     Station,
-    work::{Board, Decision, Job, Model, Status, Task},
+    work::{Board, Decision, Job, Model, Scope, Status, Task},
 };
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{
@@ -15,7 +15,8 @@ use tokio::{
 };
 
 struct Active {
-    job: Job,
+    scope: Scope,
+    task: Task,
     cancel: Option<oneshot::Sender<()>>,
 }
 
@@ -86,11 +87,12 @@ impl Desk {
                 "Docker operations target the project"
             );
         }
+        let assignment = city.assignment(&job).map_err(anyhow::Error::msg)?;
         let mut active = self.active.lock().await;
         ensure!(active.len() < 5, "All five worker slots are busy");
         for other in active.values() {
             ensure!(
-                independent(&job, &other.job),
+                assignment.independent(&other.scope),
                 "This scope is busy. Choose another service"
             );
         }
@@ -102,6 +104,11 @@ impl Desk {
             .subject
             .and_then(|id| city.get(id))
             .map_or(city.name.as_str(), |n| n.name.as_str());
+        let scope = job
+            .module
+            .as_ref()
+            .map(|label| format!("{scope} / {label}"))
+            .unwrap_or_else(|| scope.to_owned());
         let prompt = if job.task.agent() {
             let diagnostics = if matches!(job.task, Task::Repair | Task::Review) {
                 self.store.diagnostics().await?
@@ -112,12 +119,13 @@ impl Desk {
         } else {
             String::new()
         };
-        let key = self.store.begin(&job, scope, &prompt).await?;
+        let key = self.store.begin(&job, &scope, &prompt).await?;
         let (tx, rx) = oneshot::channel();
         active.insert(
             key.clone(),
             Active {
-                job: job.clone(),
+                scope: assignment,
+                task: job.task,
                 cancel: Some(tx),
             },
         );
@@ -158,7 +166,7 @@ impl Desk {
                 let mut editor = Editor {
                     tree: tree.clone(),
                     task: job.task,
-                    role: job.subject.and_then(|n| city.role(n)),
+                    scope: city.assignment(&job).map_err(anyhow::Error::msg)?,
                 };
                 let answer = Worker::connect()
                     .await?
@@ -203,7 +211,7 @@ impl Desk {
                     anyhow::bail!("Run ended")
                 };
                 ensure!(
-                    run.job.task.agent(),
+                    run.task.agent(),
                     "Wait for the Docker operation to complete"
                 );
                 if let Some(tx) = run.cancel.take() {
@@ -213,7 +221,7 @@ impl Desk {
             }
             Decision::Apply => {
                 ensure!(
-                    active.values().all(|a| a.job.task.agent()),
+                    active.values().all(|a| a.task.agent()),
                     "Wait for the Docker operation to complete"
                 );
                 self.store.publish(Some(key)).await
@@ -223,38 +231,32 @@ impl Desk {
     }
 }
 
-fn independent(a: &Job, b: &Job) -> bool {
-    a.task.agent()
-        && b.task.agent()
-        && a.subject.is_some()
-        && b.subject.is_some()
-        && a.subject != b.subject
-        && a.task != Task::Contract
-        && b.task != Task::Contract
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn project_tasks_and_docker_actions_are_exclusive() {
-        let web = Job {
-            revision: 1,
-            subject: Some(5),
+        let mut city = Station::workspace();
+        city.apply(station::Command {
+            revision: 0,
+            edit: station::Edit::Dock(station::project::Role::Api),
+        })
+        .unwrap();
+        let mut job = Job {
+            revision: city.revision,
+            subject: Some(1),
+            module: None,
             task: Task::Implement,
             model: "test".into(),
             effort: "medium".into(),
         };
-        let mut api = web.clone();
-        assert!(!independent(&api, &web));
-        api.subject = Some(2);
-        assert!(independent(&api, &web));
-        api.task = Task::Contract;
-        assert!(!independent(&api, &web));
-        api.task = Task::Discard;
-        assert!(!independent(&web, &api));
-        api.task = Task::Repair;
-        api.subject = None;
-        assert!(!independent(&web, &api));
+        let api = city.assignment(&job).unwrap();
+        for task in [Task::Contract, Task::Build, Task::Discard] {
+            job.task = task;
+            job.subject = Some(1);
+            assert!(city.assignment(&job).is_err());
+            job.subject = None;
+            assert!(!api.independent(&city.assignment(&job).unwrap()));
+        }
     }
 }

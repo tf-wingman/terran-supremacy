@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use station::{
     Station,
     project::Role,
-    work::{Job, Task},
+    work::{Job, Scope, Task},
 };
 
 pub fn prompt(city: &Station, job: &Job, diagnostics: &str) -> Result<String> {
@@ -16,18 +16,24 @@ pub fn prompt(city: &Station, job: &Job, diagnostics: &str) -> Result<String> {
         !project.requirements.is_empty() || city.structures.iter().any(|s| !s.notes.is_empty()),
         "Record at least one requirement before starting Codex"
     );
-    let selected = job.subject.and_then(|id| city.role(id));
-    let focus = match selected {
-        None => "Work on the complete application across service boundaries. You own integration and may edit all project source files.".into(),
-        Some(role) => format!(
+    let focus = match city.assignment(job).map_err(anyhow::Error::msg)? {
+        Scope::Project => "Work on the complete application across service boundaries. You own integration and may edit all project source files.".to_string(),
+        Scope::Service(role) => format!(
             "Work on the {} service. Only write within {}/{}. Neighbors are developed by other workers. Read their interfaces and follow the agreed contract. State any required handoffs.",
-            role.name(),role.directory(),if role==Role::Api {" excluding backend/db/"}else{""}),
+            role.name(),
+            role.directory(),
+            if role == Role::Api { " excluding backend/db/" } else { "" }
+        ),
+        Scope::Module(role,dir) => format!(
+            "Focus on the {} module of {}. Only write within {dir}/. Follow CONTRACT.md and the shared service interfaces. Other workers own sibling modules. State any integration requirements.",
+            job.module.as_deref().unwrap(), role.name()
+        ),
     };
     let task = match job.task {
         Task::Contract => "Plan the implementation. Write ONLY CONTRACT.md. Reconcile the spoken notes into a concrete shared software contract for parallel teams. Include exact paths, verbs, payloads, responses, errors, data entities, column names, units, queue protocol, directory ownership and end-to-end checks. Choose practical defaults and document assumptions. No application code yet.".to_owned(),
         Task::Implement => format!("Implement the accepted requirements now with working source files and tests. {focus} Do not stop at a plan. Preserve working features on subsequent passes."),
         Task::Repair => format!("Investigate the attached diagnostics and accepted requirements, then fix the root causes in the project files. {focus} Preserve the strength of existing checks. Do not hide failures."),
-        Task::Review => "Inspect the actual project files against the design and deployment contract. Give prioritized findings with file paths, precise reproduction steps, user impact and proposed repairs. Do not change any files.".into(),
+        Task::Review => format!("Inspect the selected scope (service and module if provided) in the actual project files against the design and deployment contract. Give prioritized findings with file paths, precise reproduction steps, user impact and proposed repairs. Do not change any files. Active service: {:?}. Active module: {:?}.", job.subject, job.module),
         _ => anyhow::bail!("This is not a coding task")
     };
     let mut message = format!(
@@ -54,6 +60,7 @@ mod tests {
             revision: 0,
             task: Task::Implement,
             subject: None,
+            module: None,
             model: "local".into(),
             effort: "medium".into(),
         };

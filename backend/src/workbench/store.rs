@@ -247,6 +247,7 @@ mod tests {
             revision: 0,
             task: Task::Implement,
             subject: None,
+            module: None,
             model: "fixture".into(),
             effort: "medium".into(),
         };

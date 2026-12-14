@@ -131,6 +131,7 @@ impl Panel {
             }
             self.pending = Some(Job {
                 revision,
+                module: None,
                 task,
                 subject: if task.agent() && task != Task::Contract {
                     scope
