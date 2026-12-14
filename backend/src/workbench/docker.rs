@@ -898,9 +898,14 @@ print('Ran 1 test')
                 ok.contains("Verified the upgraded") && ok.contains("before.dump"),
                 "No verified backup"
             );
+            let error = docker.upgrade().await.unwrap_err();
+            let report = format!("{error:#}");
             ensure!(
-                docker.upgrade().await.is_err(),
-                "Drift must stop the upgrade"
+                report.contains("Comparing the schema on the restored copy")
+                    && report.contains("Schema mismatch")
+                    && !report.contains("on the project database")
+                    && !report.contains("frames bigint"),
+                "Expected a private rehearsal failure with a specific step"
             );
             let check = "SELECT id FROM example WHERE frames IS NULL;
                 SELECT count(*) FROM pg_database WHERE datname LIKE 'terran_%'";

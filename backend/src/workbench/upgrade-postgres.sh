@@ -24,9 +24,20 @@ schema() {
     sed -E '/^\\(un)?restrict /d' "$tmp/raw" > "$tmp/$1"
 }
 upgrade() {
-    psql -X -q -v ON_ERROR_STOP=1 -d "$1" -f upgrade.psql
+    echo "Running the project driver on $2" >&3
+    if ! psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -d "$1" -f upgrade.psql 2>"$tmp/driver"; then
+        # Only a SQLSTATE is safe to put into the persistent run report.
+        sed -nE 's/^.*ERROR:  ([0-9A-Z]{5})$/Driver failed with SQLSTATE \1/p' "$tmp/driver" >&3
+        exit 1
+    fi
+    echo "Comparing the schema on $2" >&3
     schema "$1"
-    cmp -s "$tmp/$1" "$tmp/$reference"
+    if ! cmp -s "$tmp/$1" "$tmp/$reference"; then
+        # Report locations in the expected schema, never the differing DDL.
+        echo 'Schema mismatch. Inspect the canonical schema at these dump lines.' >&3
+        diff "$tmp/$reference" "$tmp/$1" | sed -nE 's/^@@ -([0-9]+)[^@]+@@.*/Canonical dump near line \1/p' | head -8 >&3
+        exit 1
+    fi
 }
 
 # Keep a fixed set of stage markers on stdout even when a client fails.
@@ -40,6 +51,7 @@ echo 'Checking the backup and rehearsing the upgrade on a private copy' >&3
 createdb "terran_restore_$$"
 restored="terran_restore_$$"
 pg_restore --exit-on-error -d "$restored" "$archive/before.dump"
+echo 'Restored the backup. Building the canonical schema.' >&3
 createdb "terran_expected_$$"
 reference="terran_expected_$$"
 for file in ./*.sql
@@ -47,7 +59,7 @@ do
     psql -X -q -v ON_ERROR_STOP=1 -d "$reference" -f "$file"
 done
 schema "$reference"
-upgrade "$restored"
+upgrade "$restored" 'the restored copy'
 echo 'Rehearsal matched the canonical schema. Applying the reviewed upgrade.' >&3
-upgrade "$POSTGRES_DB"
+upgrade "$POSTGRES_DB" 'the project database'
 echo 'Verified the upgraded project database.' >&3
