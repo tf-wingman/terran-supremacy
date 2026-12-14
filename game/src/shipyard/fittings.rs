@@ -164,57 +164,51 @@ impl Yard {
     }
 
     fn radiator_banks(&mut self) {
-        // Liquid manifolds feed two banks of splayed heat pipes. The hot
-        // throats give way to cooler, wider fins near the tips.
-        self.panel(Vec3::Y * 0.075, Vec3::new(0.59, 0.19, 0.604), GRAPHITE);
+        // Rotary fluid union. Feed and return follow opposite faces of the
+        // spine. Each hinged panel has its own connection to both headers.
+        self.drum(Vec3::Y * 0.041, 0.138, 0.152, STEEL);
+        self.drum(Vec3::Y * 0.082, 0.141, 0.033, BRASS);
+        self.panel(Vec3::Y * 0.77, Vec3::new(0.082, 1.365, 0.067), GRAPHITE);
         for side in [-1., 1.] {
-            self.mount(
-                Vec3::new(side * 0.18, 0.095, 0.),
-                Quat::from_rotation_z(-side * 0.307),
-                |y| {
-                    y.mount(Vec3::ZERO, Quat::from_rotation_x(FRAC_PI_2), |y| {
-                        y.drum(Vec3::ZERO, 0.106, 1.225, STEEL);
-                        y.drum(Vec3::ZERO, 0.073, 1.259, BRASS);
-                    });
-                    for k in [-1., 1.] {
-                        let foot = Vec3::Z * k * 0.4;
-                        let tip = foot + Vec3::Y * 1.312;
-                        y.beam(foot, tip, 0.068, 0.068, BRASS);
-                        y.beam(
-                            foot + Vec3::X * side * 0.086,
-                            tip + Vec3::X * side * 0.086,
-                            0.049,
-                            0.052,
-                            SILVER,
-                        );
-                        y.panel(tip, Vec3::splat(0.085), WARM);
-                    }
-                    for row in 0..9 {
-                        let t = row as f32 / 8.;
-                        let p = Vec3::Y * (0.152 + 1.069 * t);
-                        let length = 1.21 - 0.23 * t;
-                        let thermal = [1., 0.12 + 0.20 * t, 0.014, -4.];
-                        y.panel(
-                            p,
-                            Vec3::new(0.213, 0.097, length),
-                            if row == 8 { CERAMIC } else { STEEL },
-                        );
-                        y.panel(
-                            p - Vec3::Y * 0.048,
-                            Vec3::new(0.156, 0.058, length - 0.065),
-                            thermal,
-                        );
-                        for sign in [-1., 1.] {
-                            y.panel(
-                                p + Vec3::Z * sign * length * 0.5,
-                                Vec3::new(0.198, 0.063, 0.022),
-                                if row % 4 == 0 { BRASS } else { GRAPHITE },
-                            );
-                        }
-                    }
-                },
-            );
+            let riser = Vec3::new(0., 0.74, 0.048 * side);
+            self.drum(riser, 0.018, 1.36, SILVER);
+            self.drum(riser + Vec3::Y * 0.632, 0.024, 0.066, BRASS);
+            for i in 0..4 {
+                let p = Vec3::new(side * 0.409, 0.301 + i as f32 * 0.317, 0.);
+                self.panel(p, Vec3::new(0.657, 0.303, 0.028), [0.82, 0.84, 0.86, -4.]);
+                for edge in [-1., 1.] {
+                    self.panel(
+                        p + Vec3::Y * (edge * 0.147),
+                        Vec3::new(0.674, 0.012, 0.038),
+                        SILVER,
+                    );
+                    self.panel(
+                        p + Vec3::X * (edge * 0.333),
+                        Vec3::new(0.016, 0.297, 0.038),
+                        STEEL,
+                    );
+                    let joint = Vec3::new(0., p.y + edge * 0.095, edge * 0.046);
+                    self.beam(
+                        joint,
+                        joint + Vec3::new(0.137 * side, 0., -edge * 0.031),
+                        0.018,
+                        0.02,
+                        BRASS,
+                    );
+                }
+                self.panel(
+                    p - Vec3::X * (side * 0.356),
+                    Vec3::new(0.081, 0.082, 0.065),
+                    STEEL,
+                );
+                self.panel(
+                    p + Vec3::X * (side * 0.348),
+                    Vec3::new(0.02, 0.071, 0.041),
+                    BRASS,
+                );
+            }
         }
+        self.panel(Vec3::Y * 1.441, Vec3::new(0.144, 0.042, 0.11), CERAMIC);
     }
 }
 
@@ -237,7 +231,7 @@ mod tests {
                 let q = match gear {
                     Equipment::Dish => Quat::from_rotation_y(0.78 * angle),
                     Equipment::Solar => Quat::from_rotation_x(-0.87 + 0.13 * angle),
-                    Equipment::Radiator => Quat::IDENTITY,
+                    Equipment::Radiator => Quat::from_rotation_y(PI * angle),
                 };
                 for &v in vertices {
                     let p = q * Vec3::from(v)

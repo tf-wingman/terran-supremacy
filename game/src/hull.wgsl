@@ -75,9 +75,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let circuit=conductor(pos*vec2(6.4,8.),footprint*vec2(6.4,8.),vec2(0.022));
         lit=mix(paint,vec3(0.022,0.019,0.027),circuit)*light+glint*0.19;
     } else if finish< -3.5 {
-        let hot = 1.-smoothstep(0.13,1.27,pos.y);
-        let cycle = 0.73+0.27*sin(t*1.87-pos.y*4.);
-        lit = paint*(0.18+hot*cycle*3.4)+glint*0.22;
+        let lines=conductor(pos*vec2(3.1,29.),footprint*vec2(3.1,29.),vec2(0.015,0.034));
+        lit=paint*(light+vec3(0.058,0.068,0.082))*(1.-0.39*lines)+glint*0.14;
     } else if finish< -2.5 {
         let phase=fract(pos.y*0.18-t*0.68);
         let pulse=pow(phase,10.);

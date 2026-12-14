@@ -109,11 +109,39 @@ struct Fleet {
 enum Motion {
     SpaceDome,
     Sun,
-    SolarDrive { on_ring: bool },
     Habitat,
-    Fitting(Equipment, Quat, f32),
+    Fitting(Drive),
     Transit(Route, usize),
 }
+struct Drive {
+    gear: Equipment,
+    base: Quat,
+    on_ring: bool,
+    phase: f32,
+}
+
+impl Drive {
+    fn point(&self, ring: Quat, sun: Quat, t: f32) -> Quat {
+        let local = if self.on_ring {
+            ring.inverse() * sun
+        } else {
+            sun
+        };
+        match self.gear {
+            Equipment::Solar => local,
+            Equipment::Radiator => {
+                // Rotate about the fluid union. A panel in the local XY
+                // plane rejects heat broadside while presenting its edge to the Sun.
+                let light = self.base.inverse() * local * Vec3::Z;
+                self.base * Quat::from_rotation_y((-light.z).atan2(light.x))
+            }
+            Equipment::Dish => {
+                self.base * Quat::from_rotation_y(0.78 * (t * 0.7 + self.phase).sin())
+            }
+        }
+    }
+}
+
 #[derive(Component)]
 enum Built {
     Structure(Id),
@@ -171,25 +199,29 @@ impl Fleet {
         for (i, module) in modules.iter().enumerate() {
             let pose = socket(modules.len(), i);
             let gear = module.equipment;
-            if gear == Equipment::Solar {
-                frame.with_child((Socket(i), Mesh3d(self.mast.clone()), paint.clone(), pose));
-                frame.with_child((
-                    Motion::SolarDrive {
-                        on_ring: kind == Kind::Backend,
-                    },
+            let drive = Drive {
+                gear,
+                base: pose.rotation,
+                on_ring: kind == Kind::Backend,
+                phase: i as f32 * 2.36,
+            };
+            frame.with_children(|frame| {
+                let gear_pose = if gear == Equipment::Solar {
+                    frame.spawn((Socket(i), Mesh3d(self.mast.clone()), paint.clone(), pose));
+                    Transform::from_translation(pose.transform_point(Vec3::Y * shipyard::PIVOT))
+                } else {
+                    pose
+                };
+                let mut gear_entity = frame.spawn((
+                    Motion::Fitting(drive),
                     Mesh3d(self.fittings[gear as usize].clone()),
                     paint.clone(),
-                    Transform::from_translation(pose.transform_point(Vec3::Y * shipyard::PIVOT)),
+                    gear_pose,
                 ));
-                continue;
-            }
-            frame.with_child((
-                Socket(i),
-                Motion::Fitting(gear, pose.rotation, i as f32 * 2.36),
-                Mesh3d(self.fittings[gear as usize].clone()),
-                paint.clone(),
-                pose,
-            ));
+                if gear != Equipment::Solar {
+                    gear_entity.insert(Socket(i));
+                }
+            });
         }
     }
 }
@@ -539,21 +571,8 @@ fn animate(
         match motion {
             Motion::SpaceDome => pose.translation = camera.translation,
             Motion::Sun => pose.rotation = sun,
-            Motion::SolarDrive { on_ring } => {
-                pose.rotation = if *on_ring {
-                    (tilt * aim).inverse() * sun
-                } else {
-                    sun
-                }
-            }
             Motion::Habitat => pose.rotation = tilt * aim,
-            Motion::Fitting(equipment, base, phase) => {
-                pose.rotation = *base
-                    * match equipment {
-                        Equipment::Dish => Quat::from_rotation_y(0.78 * (t * 0.7 + phase).sin()),
-                        Equipment::Radiator | Equipment::Solar => continue,
-                    };
-            }
+            Motion::Fitting(drive) => pose.rotation = drive.point(tilt * aim, sun, t),
             Motion::Transit(route, index) => *pose = route.fly(t, *index),
         }
     }
@@ -562,6 +581,34 @@ fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solar_faces_and_radiator_edges_track_the_same_sun() {
+        for i in 0..96 {
+            let t = i as f32 * 3.1;
+            let sun = solar_attitude(t);
+            let wheel = Quat::from_rotation_x(station::RING_TILT) * Quat::from_rotation_y(t * 0.13);
+            for (on_ring, base) in [
+                (true, shipyard::ring_socket(7, i % 7)),
+                (false, shipyard::wing_socket(3, i % 3)),
+                (false, shipyard::vault_socket(4, i % 4)),
+            ] {
+                for gear in [Equipment::Solar, Equipment::Radiator] {
+                    let drive = Drive {
+                        gear,
+                        base: base.rotation,
+                        on_ring,
+                        phase: 0.,
+                    };
+                    let frame = if on_ring { wheel } else { Quat::IDENTITY };
+                    let normal = frame * drive.point(wheel, sun, t) * Vec3::Z;
+                    let incidence = normal.dot(sun * Vec3::Z);
+                    let expected = if gear == Equipment::Solar { 1. } else { 0. };
+                    assert!((incidence - expected).abs() < 0.00001);
+                }
+            }
+        }
+    }
 
     #[test]
     fn reticle_selects_the_owning_service_through_the_wheel_and_over_its_rim() {
