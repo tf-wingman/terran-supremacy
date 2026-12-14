@@ -78,12 +78,6 @@ impl Material for Space {
 struct Hull {
     #[uniform(0)]
     tint: Vec4,
-    #[texture(1)]
-    #[sampler(2)]
-    ceramic: Handle<Image>,
-    #[texture(3)]
-    #[sampler(4)]
-    machinery: Handle<Image>,
 }
 impl Material for Hull {
     fn fragment_shader() -> ShaderRef {
@@ -234,8 +228,6 @@ impl Plugin for ScenePlugin {
         embedded_asset!(app, "sky.wgsl");
         embedded_asset!(app, "assets/nebula.jpg");
         embedded_asset!(app, "hull.wgsl");
-        embedded_asset!(app, "assets/ceramic.jpg");
-        embedded_asset!(app, "assets/machinery.jpg");
         app.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
         embedded_asset!(app, "assets/2k_earth_daymap.jpg");
         app.init_resource::<City>()
@@ -328,13 +320,7 @@ fn setup(
         }
         .build(),
     ));
-    let ceramic = server.load("embedded://terran/assets/ceramic.jpg");
-    let machinery = server.load("embedded://terran/assets/machinery.jpg");
-    let surface = |tint| Hull {
-        tint,
-        ceramic: ceramic.clone(),
-        machinery: machinery.clone(),
-    };
+    let surface = |tint| Hull { tint };
     let paint = paints.add(surface(Vec4::ZERO));
     commands.insert_resource(Fleet {
         models: default(),

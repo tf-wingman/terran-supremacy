@@ -2,7 +2,7 @@
 //! mast from its canister, +Z faces the Sun. Only the active surface has cells.
 use super::*;
 
-const HARNESS: Paint = [0.68, 0.24, 0.035, 0.];
+const HARNESS: Paint = [0.68, 0.24, 0.035, -6.];
 const BACKSHEET: Paint = [0.27, 0.083, 0.014, -5.];
 
 impl Yard {

@@ -1,10 +1,6 @@
 #import bevy_pbr::{forward_io::VertexOutput, mesh_view_bindings::{view, globals, lights}, shadows}
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> tint: vec4<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1) var plates: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(2) var panel_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(3) var hardware: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(4) var tech_sampler: sampler;
 
 fn random(p:vec2<f32>)->f32 {
     let v=fract(p.xyx*vec3(0.1143,0.133,0.125));
@@ -35,65 +31,83 @@ fn cells(pos:vec2<f32>, footprint:vec2<f32>, grazing:f32)->vec3<f32> {
     return mix(mix(silicon,vec3(0.23,0.15,0.059),max(isolation,corners)),vec3(0.4,0.47,0.54),bus);
 }
 
+// Faceted, creased thermal film. Use surface-space coordinates so folds
+// stay attached to a rotating part, fading out before they alias.
+fn wrinkle(p:vec2<f32>)->f32 {
+    let a=floor(p);
+    let f=fract(p);
+    let u=mix(random(a),random(a+vec2(1.,0.)),f.x);
+    let w=mix(random(a+vec2(0.,1.)),random(a+1.),f.x);
+    return abs(mix(u,w,f.y)*2.-1.);
+}
+
+fn film(pos:vec2<f32>,fw:vec2<f32>)->f32 {
+    let p=pos*vec2(15.,8.);
+    let broad=wrinkle(p);
+    let fine=wrinkle(vec2(p.x+p.y,p.x-p.y)*1.73+3.*broad);
+    let detail=1.-smoothstep(0.008,0.056,max(fw.x,fw.y));
+    return mix(0.44,0.46*broad+0.38*fine+0.16*wrinkle(p*5.),detail);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let n = normalize(in.world_normal);
-    let v = normalize(view.world_position-in.world_position.xyz);
-    let sun = normalize(lights.directional_lights[0].direction_to_light);
-    let t=globals.time;
+    let n=normalize(in.world_normal);
+    let v=normalize(view.world_position-in.world_position.xyz);
+    let sun=normalize(lights.directional_lights[0].direction_to_light);
     let pos=in.uv;
-    let footprint=fwidth(pos);
-    let uv=fract(pos*0.392+0.502);
-    let plate=textureSampleLevel(plates,panel_sampler,uv,0.).rgb;
-    let tech=textureSampleLevel(hardware,tech_sampler,fract(pos*0.51+0.73),0.).rgb;
+    let footprint=max(fwidth(pos),vec2(0.00001));
     let paint=in.color.rgb;
     let finish=in.color.a;
+    let t=globals.time;
+
     let shadow=shadows::fetch_directional_shadow(0u,in.world_position,n,(view.view_from_world*in.world_position).z);
-    let key = max(0.,dot(n,sun))*shadow;
-    let reflected=reflect(-v,n);
-    let grazing=pow(1.-clamp(dot(n,v),0.,1.),4.);
-    let diffuse=max(0.,dot(n,normalize(vec3(-0.66,0.4,0.36))));
-    let ambient=vec3(0.021,0.029,0.049)+vec3(0.093,0.17,0.31)*diffuse;
-    let light=ambient+key*vec3(4.4,2.87,1.72);
-    let highlight=pow(max(0.,dot(reflected,sun)),36.)*shadow;
-    let cobalt=pow(max(0.,dot(reflected,normalize(vec3(-0.8,0.2,-0.4)))),12.);
-    let machined=paint.r<0.21 && paint.b<0.31;
-    let glint=vec3(2.4,1.72,1.11)*highlight+vec3(0.09,0.23,0.41)*cobalt+grazing*vec3(0.14,0.2,0.31);
-    let ceramic=paint*(plate*1.26+0.07);
-    let metal=paint*(tech*9.+0.34);
-    let alloy=select(ceramic,metal,machined);
-    var lit=alloy*light + glint*(0.19+plate.g)*select(1.,0.38,machined);
-    let window = vec3(1.,0.49,0.14);
-    if machined {lit+= max(vec3(0.),tech-0.14)*tech*2.;}
+    let direct=max(0.,dot(n,sun))*shadow;
+    let reflection=reflect(-v,n);
+    let fresnel=pow(1.-clamp(dot(n,v),0.,1.),4.);
+    // Hard sunlight, blue orbital bounce and a narrower reflection off metal.
+    let sky=normalize(vec3(-0.65,0.33,-0.69));
+    let bounce=0.5+0.5*dot(n,sky);
+    let indirect=vec3(0.041,0.055,0.094)+vec3(0.147,0.216,0.314)*bounce*bounce;
+    let light=indirect+direct*vec3(1.84,1.61,1.34);
+    let highlight=clamp(dot(reflection,sun),0.,1.);
+    let reflected_sun=vec3(5.,4.65,4.1)*pow(highlight,89.)*shadow;
+    let distant=vec3(0.27,0.45,0.81)*pow(max(0.,dot(reflection,sky)),12.);
+    let rim=fresnel*vec3(0.13,0.18,0.27);
+    let glint=reflected_sun+distant+rim;
+    var lit=paint*light+glint*0.085;
+
     if finish>0. {
         var power=finish;
         if paint.r>0.9 && paint.g<0.09 {
-            power*=0.035+1.4*pow(max(0.,sin(t*3.5+floor(pos.x))),18.);
+            power*=0.047+1.4*pow(max(0.,sin(t*3.5+floor(pos.x))),20.);
         }
         lit=paint*power;
+    } else if finish< -7.5 {
+        let satin=pow(highlight,18.)*shadow;
+        lit=paint*(light*0.69+0.84*satin+glint*1.46)+rim*0.36;
+    } else if finish< -6.5 {
+        let stitch=conductor(vec2(pos.x+pos.y,pos.x-pos.y)*4.4,footprint*6.,vec2(0.017));
+        lit=paint*light*(0.96-0.21*stitch)+glint*0.055;
+    } else if finish< -5.5 {
+        let folds=film(pos,footprint);
+        let flare=pow(max(0.,1.-abs(folds-0.4+0.16*highlight)),18.);
+        let sheen=(0.1+flare*1.18)*(0.1+direct);
+        lit=paint*(light*(0.29+folds)+glint+sheen)+vec3(1.,0.72,0.3)*sheen*0.23;
     } else if finish< -4.5 {
         let circuit=conductor(pos*vec2(6.4,8.),footprint*vec2(6.4,8.),vec2(0.022));
         lit=mix(paint,vec3(0.022,0.019,0.027),circuit)*light+glint*0.19;
     } else if finish< -3.5 {
         let lines=conductor(pos*vec2(3.1,29.),footprint*vec2(3.1,29.),vec2(0.015,0.034));
-        lit=paint*(light+vec3(0.058,0.068,0.082))*(1.-0.39*lines)+glint*0.14;
+        lit=paint*(light+0.125)*(1.-0.39*lines)+glint*0.14;
     } else if finish< -2.5 {
         let phase=fract(pos.y*0.18-t*0.68);
-        let pulse=pow(phase,10.);
-        lit=paint*(1.5+6.*pulse)+vec3(1.8)*pow(phase,38.);
-    } else if finish< -0.5 && finish> -1.5 {
-        // Occupied cabin walls, with persistent and switching lights.
-        let q=pos*vec2(16.,21.);
-        let cell=floor(q);
-        let seed=random(cell);
-        let mask=step(0.24,fract(q.x))*step(0.37,fract(q.y));
-        let power=smoothstep(0.38,0.58,seed+0.16*sin(seed*85.+t*0.73));
-        let color=select(window,vec3(0.39,0.82,1.),seed>0.89);
-        lit=glint*0.33+paint*light+color*mask*power*(0.8+seed);
-    } else if finish< -1.5 && finish> -2.5 {
-        let cell=cells(pos,footprint,grazing);
-        lit=cell*(0.38+light*vec3(0.52,0.76,1.29))+glint*0.4;
+        lit=paint*(0.22+4.*pow(phase,10.))+vec3(1.5)*pow(phase,38.);
+    } else if finish< -1.5 {
+        let cell=cells(pos,footprint,fresnel);
+        lit=cell*(0.26+light*vec3(0.41,0.68,1.18))+glint*0.12+rim;
+    } else if finish< -0.5 {
+        lit=paint*(0.47+0.32*light)+glint+vec3(0.055,0.133,0.184)*pow(bounce,4.);
     }
     let scan=0.52+0.23*sin(15.*in.world_position.y-t*3.);
-    return vec4(mix(lit,tint.rgb*(scan+grazing+key),tint.a),1.);
+    return vec4(mix(lit,tint.rgb*(scan+fresnel+direct),tint.a),1.);
 }

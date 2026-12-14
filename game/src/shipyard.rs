@@ -22,14 +22,14 @@ use station::{Kind, Relation};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 type Paint = [f32; 4];
-// RGB is linear albedo, W controls emission in hull.wgsl.
-const CERAMIC: Paint = [0.57, 0.50, 0.39, 0.];
-const SILVER: Paint = [0.26, 0.25, 0.24, 0.];
-const STEEL: Paint = [0.11, 0.16, 0.24, 0.];
-const GRAPHITE: Paint = [0.029, 0.047, 0.083, 0.];
+// RGB is linear albedo, positive W emits light. Negative W selects a finish in hull.wgsl.
+const CERAMIC: Paint = [0.68, 0.665, 0.633, -7.];
+const SILVER: Paint = [0.445, 0.467, 0.51, -8.];
+const STEEL: Paint = [0.122, 0.15, 0.19, -8.];
+const GRAPHITE: Paint = [0.02, 0.03, 0.051, 0.];
 const GLASS: Paint = [0.014, 0.065, 0.12, -1.];
 const PHOTOVOLTAIC: Paint = [0., 0., 0., -2.];
-const BRASS: Paint = [1.0, 0.63, 0.058, 0.];
+const BRASS: Paint = [0.989, 0.54, 0.049, -8.];
 const ICE: Paint = [0.055, 0.91, 0.95, 3.4];
 const WARM: Paint = [1., 0.62, 0.084, 4.];
 const BLUE: Paint = [0.02, 0.46, 0.62, 2.6];
