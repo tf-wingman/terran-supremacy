@@ -782,8 +782,9 @@ print('Ran 1 test')
         let report = docker.check_schema().await;
         docker.call(&clean).await?;
         let report = report?;
-        assert_eq!(report.matches("tests/insert.sql").count(), 3);
+        assert_eq!(report.matches("tests/insert.sql").count(), 4);
         assert!(report.contains("Upgrade from the baseline"));
+        assert!(report.contains("Upgrade on a restored baseline"));
         assert!(report.contains("Verified tests/upgrade.psql"));
         assert!(report.contains("Verified refusal without changes / tests/reject/rows.sql"));
         // Any other failure, including a prefix of the error, must fail the check.

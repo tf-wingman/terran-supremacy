@@ -68,12 +68,17 @@ then
     then
         createdb terran_upgrade
         psql -X -q -v ON_ERROR_STOP=1 -d terran_upgrade -f "$first"
+        # A plain SQL install can differ from a restored dump. Exercise
+        # the same restore path as an upgrade before stopping a preview.
+        createdb terran_restored
+        pg_dump -Fc -d terran_upgrade -f /tmp/baseline.dump
+        pg_restore --exit-on-error -d terran_restored /tmp/baseline.dump
         # Reopening an up-to-date project must leave its schema intact.
-        for db in terran_upgrade terran_upgrade terran_fresh
+        for db in terran_upgrade terran_upgrade terran_fresh terran_restored
         do
             psql -X -q -v ON_ERROR_STOP=1 -d "$db" -f upgrade.psql
         done
-        set -- "$@" terran_upgrade
+        set -- "$@" terran_upgrade terran_restored
     fi
     for db in "$@"
     do
@@ -87,6 +92,8 @@ then
     then
         diff -u /tmp/terran_fresh.sql /tmp/terran_upgrade.sql
         echo 'Upgrade from the baseline and repeat application match a fresh schema'
+        diff -u /tmp/terran_fresh.sql /tmp/terran_restored.sql
+        echo 'Upgrade on a restored baseline matches a fresh schema'
         if test -f tests/upgrade.psql; then
             createdb terran_fixture
             psql -X -q -v ON_ERROR_STOP=1 -d terran_fixture -f tests/upgrade.psql
