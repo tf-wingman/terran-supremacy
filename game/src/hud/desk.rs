@@ -21,7 +21,7 @@ impl Glass {
         let (camera, pose) = *data.camera;
         let left = d.panel.tab.diagram_left() - 34.;
         let mut occupied = vec![Rect::from_min_max(pos2(0., 0.), pos2(left, self.h))];
-        if d.panel.tab != Tab::Spec {
+        if d.panel.tab != Tab::Spec || d.panel.playtest.is_some() {
             let bottom = if d.panel.pending.is_some() || d.voice.is_some() {
                 420.
             } else {

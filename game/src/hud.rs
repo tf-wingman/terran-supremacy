@@ -141,9 +141,9 @@ fn marker_slot(anchor: Pos2, width: f32, screen: egui::Vec2, taken: &[Rect]) -> 
         .iter()
         .flat_map(|r| [r.right() + 7., r.left() - width - 7.])
         .filter(|l| (l - x).abs() <= 224.);
-    for dy in [20., 49.] {
+    for dy in [20., 49., -44., -73.] {
         let top = anchor.y + dy;
-        if top + 24. >= screen.y - 69. {
+        if top < 90. || top + 24. >= screen.y - 69. {
             continue;
         }
         let free = offsets.clone().chain(edges.clone()).filter_map(|left| {
@@ -438,9 +438,13 @@ impl Glass {
             1.45,
         );
         self.circle(x, y, 1.8, c);
+        let above = top < y;
         self.line(
-            [x, y + r + 2.],
-            [x.clamp(l + 5., l + w - 5.), top],
+            [x, y + if above { -r - 2. } else { r + 2. }],
+            [
+                x.clamp(l + 5., l + w - 5.),
+                if above { slot.bottom() } else { top },
+            ],
             1.,
             pale(190),
         );
@@ -1194,6 +1198,13 @@ mod tests {
         n.name = "Receipts".into();
         assert_eq!(name_tag(n), "Receipts");
     }
+    #[test]
+    fn marker_can_sit_above_the_browser_verdict_when_both_sides_are_blocked() {
+        let panel = Rect::from_min_size(pos2(992., 615.), vec2(661., 315.));
+        let slot = marker_slot(pos2(1397., 608.), 106., vec2(1653., 930.), &[panel]).unwrap();
+        assert!(slot.bottom() < 608. && !slot.intersects(panel));
+    }
+
     #[test]
     fn wide_service_badge_moves_past_the_activity_panel() {
         let panel = Rect::from_min_size(pos2(612., 772.), vec2(496., 81.));

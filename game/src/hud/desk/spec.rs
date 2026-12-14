@@ -175,8 +175,8 @@ impl Glass {
             }
             self.line([x + 24., y + 99.], [x + w - 24., y + 99.], 1., pale(55));
             for (i, (label, n, tint)) in [
-                ("work", pass, MINT),
-                ("issues", issues, ROSE),
+                ("working", pass, MINT),
+                (if issues == 1 { "issue" } else { "issues" }, issues, ROSE),
                 ("unchecked", left, GREY),
             ]
             .into_iter()
@@ -195,13 +195,28 @@ impl Glass {
                 match result {
                     Some(Verdict::Issue)=>"Triangle prepares a repair. Add what happened by voice before you send it.",
                     Some(Verdict::Works)=>"Saved for this deployment. Press Cross again to clear your verdict.",
+                    None if rule.is_none()=>"R3 jumps to the next unchecked requirement.",
                     None=>"Try the selected behavior in your browser. Your verdict stays with this deployment."
                 },16.,WHITE,0.);
             let mut buttons = vec![
                 ("D-PAD", "Rule / site"),
                 ("L1 R1", "Section"),
-                ("X", "Works"),
-                ("S", "Issue"),
+                (
+                    "X",
+                    if result == Some(Verdict::Works) {
+                        "Clear"
+                    } else {
+                        "Works"
+                    },
+                ),
+                (
+                    "S",
+                    if result == Some(Verdict::Issue) {
+                        "Clear"
+                    } else {
+                        "Issue"
+                    },
+                ),
                 ("L3", "Next issue"),
                 ("R3", "Unchecked"),
             ];
