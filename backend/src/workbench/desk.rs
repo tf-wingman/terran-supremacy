@@ -14,6 +14,12 @@ use tokio::{
     time::timeout,
 };
 
+struct Input {
+    tree: Tree,
+    baseline: Option<Tree>,
+    prompt: String,
+}
+
 struct Active {
     scope: Scope,
     task: Task,
@@ -120,7 +126,7 @@ impl Desk {
             .as_ref()
             .map(|label| format!("{scope} / {label}"))
             .unwrap_or_else(|| scope.to_owned());
-        let (scope, tree, trial) = if job.task == Task::Test
+        let (scope, tree, baseline, trial) = if matches!(job.task, Task::Test | Task::Review)
             && let Some(id) = &report_from
         {
             let (owner, candidate) = self.store.candidate(id, &tree).await?;
@@ -128,13 +134,24 @@ impl Desk {
                 proposal: id.clone(),
                 base: tree.fingerprint(),
             };
-            (owner, candidate, Some(trial))
+            (
+                owner,
+                candidate,
+                (job.task == Task::Review).then_some(tree),
+                Some(trial),
+            )
         } else {
-            (scope, tree, None)
+            (scope, tree, None, None)
         };
         let source = tree.fingerprint();
         let prompt = if job.task.agent() {
-            let diagnostics = if matches!(job.task, Task::Repair | Task::Review) {
+            let diagnostics = if let Some(base) = baseline.as_ref() {
+                let affected: Vec<_> = base.changes(&tree).into_iter().map(|c| c.path).collect();
+                format!(
+                    "Independent review of an unapplied proposal for {scope}. The working snapshot includes the proposal. Use project_before to read the original. Compare these changes and their tests against the approved version. Check for removed or weakened coverage, changes to data sharing, dependencies and unintended effects. Put concerns first, and tell the operator whether to revise or test the proposal. Do not assume anything passed. Changed paths (data only): {}",
+                    serde_json::to_string(&affected)?
+                )
+            } else if matches!(job.task, Task::Repair | Task::Review) {
                 format!(
                     "Current input source {source}\n{}",
                     self.store.diagnostics(report_from.as_deref()).await?
@@ -169,7 +186,19 @@ impl Desk {
         let desk = self.clone();
         let id = key.clone();
         tokio::spawn(async move {
-            let outcome = desk.perform(&id, city, job, tree, prompt, rx).await;
+            let outcome = desk
+                .perform(
+                    &id,
+                    city,
+                    job,
+                    Input {
+                        tree,
+                        baseline,
+                        prompt,
+                    },
+                    rx,
+                )
+                .await;
             let (status, text, changes) = match outcome {
                 Ok((Status::Proposed, text, changes)) if changes.is_empty() => (
                     Status::Failed,
@@ -193,15 +222,20 @@ impl Desk {
         id: &str,
         city: Station,
         job: Job,
-        tree: Tree,
-        prompt: String,
+        input: Input,
         mut cancel: oneshot::Receiver<()>,
     ) -> Result<(Status, String, Vec<Change>)> {
+        let Input {
+            tree,
+            baseline,
+            prompt,
+        } = input;
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         let work = async {
             if job.task.agent() {
                 let mut editor = Editor {
                     tree: tree.clone(),
+                    baseline,
                     task: job.task,
                     scope: city.assignment(&job).map_err(anyhow::Error::msg)?,
                 };

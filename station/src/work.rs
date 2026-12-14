@@ -145,8 +145,10 @@ pub struct Launch {
 impl Launch {
     pub fn validate(&self) -> Result<(), &'static str> {
         if let Some(id) = &self.report_from
-            && (!matches!(self.job.task, Task::Repair | Task::Implement | Task::Test)
-                || id.len() != 36
+            && (!matches!(
+                self.job.task,
+                Task::Repair | Task::Implement | Task::Test | Task::Review
+            ) || id.len() != 36
                 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
         {
             return Err("Choose a completed report that supports this action");
@@ -296,7 +298,11 @@ impl Phase {
 impl Run {
     pub fn label(&self) -> &'static str {
         if self.trial.is_some() {
-            "Test proposal"
+            if self.job.task == Task::Review {
+                "Review proposal"
+            } else {
+                "Test proposal"
+            }
         } else {
             self.job.task.name()
         }
@@ -639,7 +645,7 @@ mod tests {
         .unwrap();
         assert!(r.validate().is_ok() && r.instruction.is_none());
         r.report_from = Some("00000000-0000-0000-0000-000000000001".into());
-        assert!(r.validate().is_err());
+        assert!(r.validate().is_ok());
         r.job.task = Task::Repair;
         assert!(r.validate().is_ok());
         let old: Launch = serde_json::from_value(json!({

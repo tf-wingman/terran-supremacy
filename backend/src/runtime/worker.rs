@@ -151,11 +151,11 @@ impl Worker {
         Ok(models)
     }
 
-    async fn start(&mut self, job: &Job) -> Result<String> {
+    async fn start(&mut self, job: &Job, comparing: bool) -> Result<String> {
         let session = self.rpc.call(3, "thread/start",json!({
             "model":job.model, "allowProviderModelFallback":false,
             "cwd":"/work","ephemeral":true,"approvalPolicy":"never","sandbox":"read-only",
-            "environments":[], "dynamicTools":definitions(job.task),
+            "environments":[], "dynamicTools":definitions(job.task, comparing),
             "developerInstructions":"Work only through the supplied project tools in the private change set. There is no host shell. Use project_files first and read the contract when present. Never request privileges, access other sources, or embed secrets. Deployment and testing are separate operator actions. Do not claim tests ran. Respond using the supplied schema. Your card is for the operator. Give up to six concrete behavior findings, most serious first. Choose teams that must act next. Mark unchanged or added checks accurately. If a check is loosened, bypassed or removed without equivalent replacement, report Weakened and explain why in the handoff. A proposed change is never a passed test. Keep the full technical report, evidence, limitations, alternatives and handoffs for other agents in the private handoff field, up to 11000 characters."
         })).await?;
         ensure!(
@@ -175,7 +175,7 @@ impl Worker {
         editor: &mut Editor,
         progress: UnboundedSender<String>,
     ) -> Result<String> {
-        let thread = self.start(job).await?;
+        let thread = self.start(job, editor.baseline.is_some()).await?;
         let turn = self
             .rpc
             .call(
@@ -253,6 +253,6 @@ mod tests {
             model: model.id,
             effort: model.efforts[0].clone(),
         };
-        assert!(!worker.start(&job).await.unwrap().is_empty());
+        assert!(!worker.start(&job, false).await.unwrap().is_empty());
     }
 }

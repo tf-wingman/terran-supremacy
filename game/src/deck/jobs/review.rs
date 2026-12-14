@@ -45,6 +45,9 @@ impl Reader {
             return;
         };
         let state = board.runs.iter().find_map(|run| {
+            if run.job.task != Task::Test {
+                return None;
+            }
             let trial = run.trial.as_ref()?;
             if trial.proposal != r.run.id {
                 return None;
@@ -459,6 +462,7 @@ mod tests {
         let mut r = Reader::default();
         r.open(report(Status::Proposed));
         let mut test = report(Status::Succeeded).run;
+        test.job.task = Task::Test;
         test.trial = Some(station::work::Trial {
             proposal: "run".into(),
             base: "start".into(),

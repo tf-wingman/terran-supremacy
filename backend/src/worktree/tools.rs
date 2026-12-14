@@ -7,6 +7,7 @@ use station::work::{Scope, Task};
 
 pub struct Editor {
     pub tree: Tree,
+    pub baseline: Option<Tree>,
     pub task: Task,
     pub scope: Scope,
 }
@@ -24,7 +25,7 @@ fn spec(name: &str, description: &str, keys: &[&str]) -> Value {
         "inputSchema":{"type":"object","properties":props,"required":keys,"additionalProperties":false}})
 }
 
-pub fn definitions(task: Task) -> Vec<Value> {
+pub fn definitions(task: Task, comparing: bool) -> Vec<Value> {
     let mut tools = vec![
         spec(
             "project_files",
@@ -42,6 +43,13 @@ pub fn definitions(task: Task) -> Vec<Value> {
             &["text"],
         ),
     ];
+    if task == Task::Review && comparing {
+        tools.push(spec(
+            "project_before",
+            "Read the approved version before the proposal, starting at a one-based line.",
+            &["path", "line"],
+        ));
+    }
     if !task.read_only_agent() {
         tools.extend([
             spec("project_write", "Create or replace a complete UTF-8 source file in the assigned area. Directories are implicit.", &["path","content"]),
@@ -69,7 +77,7 @@ impl Editor {
             "project_files" => "List files",
             "project_search" => "Search source",
             "project_write" => "Write",
-            "project_read" => "Read",
+            "project_read" | "project_before" => "Read",
             "project_edit" => "Edit",
             "project_remove" => "Remove",
             _ => "Project action",
@@ -120,10 +128,23 @@ impl Editor {
                 .read(path)
                 .context("File not found. Check project_files")
         };
-        if name == "project_read" {
+        if matches!(name, "project_read" | "project_before") {
+            let contents = if name == "project_before" {
+                ensure!(
+                    self.task == Task::Review,
+                    "Only a reviewer can compare versions"
+                );
+                self.baseline
+                    .as_ref()
+                    .context("No comparison requested")?
+                    .read(path)
+                    .context("Absent from approved version")?
+            } else {
+                read()?
+            };
             let start = args["line"].as_u64().unwrap_or(1).saturating_sub(1) as usize;
             let mut result = String::new();
-            for (i, line) in read()?.lines().enumerate().skip(start) {
+            for (i, line) in contents.lines().enumerate().skip(start) {
                 if result.len() + line.len() > 32_000 && !result.is_empty() {
                     result.push_str(&format!("... continue reading at line {}", i + 1));
                     break;
@@ -162,6 +183,7 @@ mod tests {
     fn show_missing_reads_separately_and_omit_untrusted_arguments() {
         let e = Editor {
             tree: Tree::default(),
+            baseline: None,
             scope: Scope::Project,
             task: Task::Contract,
         };
@@ -184,9 +206,34 @@ mod tests {
         );
     }
     #[test]
+    fn a_review_can_compare_two_snapshots_without_writing_either() {
+        let mut before = Tree::default();
+        before.set("item", Some("before".into())).unwrap();
+        let mut editor = Editor {
+            tree: before.clone(),
+            baseline: Some(before),
+            task: Task::Review,
+            scope: Scope::Project,
+        };
+        editor.tree.set("item", Some("after".into())).unwrap();
+        let args = json!({"path":"item","line":1});
+        assert_eq!(editor.execute("project_before", &args).unwrap(), "before\n");
+        assert_eq!(editor.execute("project_read", &args).unwrap(), "after\n");
+        assert!(editor.execute("project_remove", &args).is_err());
+        assert_eq!(definitions(Task::Review, true).len(), 4);
+        editor.task = Task::Implement;
+        assert!(editor.execute("project_before", &args).is_err());
+        assert!(
+            definitions(Task::Implement, true)
+                .iter()
+                .all(|v| v["name"] != "project_before")
+        );
+    }
+    #[test]
     fn role_checks_do_not_rely_on_the_prompt() {
         let mut e = Editor {
             tree: Tree::default(),
+            baseline: None,
             scope: Scope::Service(station::project::Role::Api),
             task: Task::Implement,
         };
@@ -224,7 +271,7 @@ mod tests {
         );
         for task in [Task::Review, Task::Research] {
             e.task = task;
-            assert_eq!(definitions(task).len(), 3);
+            assert_eq!(definitions(task, false).len(), 3);
             for tool in ["project_write", "project_edit", "project_remove"] {
                 assert!(
                     e.execute(
