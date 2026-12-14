@@ -64,6 +64,9 @@ cargo build --locked --workspace --release
 TERRAN_BIN_DIR="${CARGO_TARGET_DIR:-target}/release" TERRAN_MAXIMIZED=1 scripts/play
 ```
 
+Use `TERRAN_FULLSCREEN=1` in place of `TERRAN_MAXIMIZED=1` for borderless
+fullscreen. Fullscreen takes precedence when both are set.
+
 ## Browser
 
 Install the matching wasm-bindgen CLI once. Rebuild the web packages after

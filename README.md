@@ -15,6 +15,9 @@ described in `notes.md`, start the desktop game from the repository root.
 scripts/play
 ```
 
+To start in borderless fullscreen, run `TERRAN_FULLSCREEN=1 scripts/play`.
+Use **Options → Toggle fullscreen** to switch back to a window.
+
 For the browser, build with `scripts/web`, run the station service and open
 http://127.0.0.1:7410/ in a browser. Press a controller button with the tab in focus.
 The launcher selects hardware WebGPU when available and falls back to WebGL 2.
