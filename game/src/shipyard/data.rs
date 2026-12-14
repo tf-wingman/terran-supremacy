@@ -1,6 +1,8 @@
 //! Data stations grow along a shielded vertical backplane. Each new floor
 //! bolts one removable rack to the spine, alternating sides for access.
+mod inspection;
 use super::*;
+pub use inspection::inspection_boom;
 use station::DECK_PITCH;
 
 const RACK_END: f32 = 2.167;
@@ -96,7 +98,7 @@ pub(super) fn archive(y: &mut Yard, count: usize) {
 }
 
 /// One guideway per occupied side. Each runs only between its own decks.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct InspectionRail {
     top: Vec3,
     stops: usize,

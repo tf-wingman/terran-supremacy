@@ -96,6 +96,7 @@ struct Fleet {
     mast: Handle<Mesh>,
     wings: [Handle<Mesh>; 2],
     vault_wing: Handle<Mesh>,
+    inspection: [Handle<Mesh>; 2],
     fittings: [Handle<Mesh>; 3],
     spans: [Handle<Mesh>; 4],
     rings: std::collections::HashMap<usize, Handle<Mesh>>,
@@ -111,6 +112,7 @@ enum Motion {
     Habitat,
     Fitting(Drive),
     Transit(shipyard::ShuttleRun),
+    Inspect(shipyard::InspectionRail, bool),
 }
 struct Drive {
     gear: Equipment,
@@ -222,6 +224,17 @@ impl Fleet {
                         paint.clone(),
                         Transform::from_translation(axis(count, side)),
                     ));
+                }
+                if kind == Kind::Database {
+                    for rail in shipyard::inspection_rails(count) {
+                        for (i, segment) in self.inspection.iter().enumerate() {
+                            base.with_child((
+                                Motion::Inspect(rail, i == 1),
+                                Mesh3d(segment.clone()),
+                                paint.clone(),
+                            ));
+                        }
+                    }
                 }
                 self.equip(base, modules, &paint, kind);
             }
@@ -393,6 +406,7 @@ fn setup(
         joint: meshes.add(shipyard::joint()),
         mast: meshes.add(shipyard::mast()),
         vault_wing: meshes.add(shipyard::vault_wing()),
+        inspection: [false, true].map(|lower| meshes.add(shipyard::inspection_boom(lower))),
         wings: [true, false].map(|compact| meshes.add(shipyard::power_wings(compact))),
         fittings: Equipment::ALL.map(|gear| meshes.add(shipyard::fitting(gear))),
         // Reuse a unit corridor for each route type while the sticks are moving.
@@ -639,6 +653,7 @@ fn animate(
             Motion::Habitat => pose.rotation = tilt * aim * tilt.inverse(),
             Motion::Fitting(drive) => pose.rotation = drive.point(tilt * aim, sun, t),
             Motion::Transit(run) => *pose = run.pose(t),
+            Motion::Inspect(rail, lower) => *pose = rail.pose(t, *lower),
         }
     }
 }

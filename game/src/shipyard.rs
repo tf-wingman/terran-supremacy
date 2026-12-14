@@ -15,7 +15,9 @@ use bevy::{
     prelude::*,
 };
 pub use bridge::{Lane, ShuttleRun, joint};
-pub use data::{vault_axis, vault_socket, vault_wing};
+pub use data::{
+    InspectionRail, inspection_boom, inspection_rails, vault_axis, vault_socket, vault_wing,
+};
 pub use fittings::{PIVOT, fitting, mast};
 pub use frontend::{power_axis, power_length, power_wings, wing_socket};
 pub use routes::{Dock, Route, shuttle};
