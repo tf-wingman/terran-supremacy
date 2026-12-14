@@ -14,6 +14,23 @@ use tokio::{
 
 const TAIL: usize = 16_384;
 const CHECK_SCHEMA: &str = include_str!("check-schema.sh");
+const BROWSER_IMAGE: &str = "frontend/checks/Dockerfile";
+
+// Keep test browsers out of the serving images. Sharing the disposable
+// web container's network gives the test runner a localhost origin for
+// secure-context browser APIs without publishing another port.
+fn add_browser_suite(spec: &mut serde_json::Value, task: Task, tree: &Tree) {
+    if task == Task::Test && tree.read(BROWSER_IMAGE).is_some() {
+        spec["services"]["browser"] = serde_json::json!({
+            "profiles": ["checks"],
+            "build":{"context":".","dockerfile":BROWSER_IMAGE},
+            "network_mode":"service:web",
+            "environment":{"WEB_URL":"http://127.0.0.1:8080"},
+            "security_opt":["no-new-privileges:true"],"cap_drop":["ALL"],
+            "pids_limit":256,"mem_limit":"2g","shm_size":"384m"
+        });
+    }
+}
 
 // Show the current stage even on the compact flight HUD. Command flags
 // otherwise hide the script name at the far end of a Compose invocation.
@@ -23,6 +40,7 @@ fn stage_label(args: &[&str]) -> &'static str {
         ["run", .., "/app/backend/unit.py"] => "Run isolated API tests",
         ["run", .., "/app/worker/check.py"] => "Run isolated worker tests",
         ["exec", .., "/app/backend/check.py"] => "Test public workflows through Web",
+        ["run", .., "browser"] => "Test browser workflows",
         ["up", .., "postgres"] => "Initialize PostgreSQL",
         ["up", .., "redis"] => "Start Redis for local checks",
         ["up", ..] => "Build and start the services",
@@ -59,6 +77,7 @@ fn suite_summary(service: &str, output: &str) -> String {
         matches!(words.next()?, "test" | "tests").then_some(total)
     });
     match count {
+        Some(1) => format!("{service} (1 test)"),
         Some(n) => format!("{service} ({n} tests)"),
         None => service.to_owned(),
     }
@@ -71,7 +90,7 @@ fn build_step(line: &str) -> Option<String> {
     let (stage, action) = line.split_once("] ")?;
     let mut fields = stage.split_whitespace();
     let role = fields.next()?;
-    if !matches!(role, "api" | "web" | "postgres" | "worker") {
+    if !matches!(role, "api" | "web" | "postgres" | "worker" | "browser") {
         return None;
     }
     let (n, total) = fields.next_back()?.split_once('/')?;
@@ -141,6 +160,11 @@ impl Compose<'_> {
             if let Some(value) = std::env::var_os(name) {
                 cmd.env(name, value);
             }
+        }
+        // The optional service is dormant on up. Include it in teardown
+        // even if the test failed before its one-shot container exited.
+        if args[0] == "down" {
+            cmd.env("COMPOSE_PROFILES", "checks");
         }
         cmd.env("COMPOSE_PARALLEL_LIMIT", "3")
             .args([
@@ -283,6 +307,22 @@ impl Compose<'_> {
                 .context("Failed public checks in /app/backend/check.py")?;
             report.push_str(&format!("\nPublic workflows\n{public}"));
             passed.push("public workflows".into());
+            if spec["services"].get("browser").is_some() {
+                let output = self
+                    .call(&[
+                        "run",
+                        "--rm",
+                        "--build",
+                        "--no-deps",
+                        "--interactive=false",
+                        "-T",
+                        "browser",
+                    ])
+                    .await
+                    .context("Failed browser workflows in frontend/checks")?;
+                passed.push(suite_summary("browser", &output));
+                report.push_str(&format!("\nBrowser workflows\n{output}"));
+            }
             Ok::<_, anyhow::Error>(format!(
                 "Checks passed on a fresh Docker stack\n{}\n{report}",
                 passed.join("  /  ")
@@ -353,7 +393,7 @@ impl Stack {
         );
         let test = task.disposable();
         let lifecycle = matches!(task, Task::Stop | Task::Discard | Task::Logs);
-        let spec = if lifecycle {
+        let mut spec = if lifecycle {
             // Include all possible services so teardown still works after a graph edit.
             let mut all = Station::workspace();
             for role in station::project::Role::ALL {
@@ -367,6 +407,7 @@ impl Stack {
         } else {
             self.spec(city, test)?
         };
+        add_browser_suite(&mut spec, task, tree);
         let stage = tree.stage(root)?;
         let mut docker = Compose {
             stack: self,
@@ -408,7 +449,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn browser_checks_are_opt_in_and_never_part_of_a_deployment() -> Result<()> {
+        let mut tree = Tree::default();
+        let mut spec = serde_json::json!({"services":{"web":{}}});
+        add_browser_suite(&mut spec, Task::Test, &tree);
+        assert!(spec["services"].get("browser").is_none());
+        tree.set(BROWSER_IMAGE, Some("FROM scratch\n".into()))?;
+        for task in [
+            Task::Build,
+            Task::Images,
+            Task::Logs,
+            Task::Stop,
+            Task::Discard,
+        ] {
+            add_browser_suite(&mut spec, task, &tree);
+            assert!(spec["services"].get("browser").is_none());
+        }
+        add_browser_suite(&mut spec, Task::Test, &tree);
+        let service = &spec["services"]["browser"];
+        assert_eq!(service["network_mode"], "service:web");
+        assert_eq!(service["profiles"][0], "checks");
+        assert_eq!(service["environment"].as_object().unwrap().len(), 1);
+        assert!(service.get("ports").is_none() && service.get("volumes").is_none());
+        assert_eq!(
+            stage_label(&["run", "--rm", "browser"]),
+            "Test browser workflows"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn summary_copies_only_the_final_numeric_test_count() {
+        assert_eq!(suite_summary("browser", "Ran 1 test"), "browser (1 test)");
         assert_eq!(
             suite_summary("api", "Ran bad tests\nprivate context"),
             "api"
@@ -520,6 +592,20 @@ mod tests {
         ] {
             tree.set(file, Some(format!("from pathlib import Path\nlive=Path('/media/live')\nfixture=Path('/media/fixture')\n{script}\nprint('Passed {file}')\n")))?;
         }
+        tree.set(BROWSER_IMAGE,Some("FROM python:3.13-slim\nCOPY frontend/checks/probe.py /probe.py\nUSER 10001\nCMD [\"python\", \"/probe.py\"]\n".into()))?;
+        tree.set(
+            "frontend/checks/probe.py",
+            Some(
+                r#"import os, urllib.request
+assert 'DATABASE_URL' not in os.environ
+assert not os.path.exists('/media/live')
+assert urllib.request.urlopen(os.environ['WEB_URL'] + '/api/health',timeout=4).read() == b'ok'
+print('Passed browser fixture')
+print('Ran 1 test')
+"#
+                .into(),
+            ),
+        )?;
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let root = tmp.path().join("project");
         let build = stack
@@ -527,7 +613,8 @@ mod tests {
             .await?;
         assert!(build.contains("No services started"));
         let report = stack.execute(Task::Test, &city, &tree, &root, &tx).await?;
-        assert_eq!(report.matches("Passed ").count(), 3);
+        assert_eq!(report.matches("Passed ").count(), 4);
+        assert!(report.contains("browser (1 test)"));
         Ok(())
     }
 
