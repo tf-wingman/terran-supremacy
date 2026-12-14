@@ -233,6 +233,24 @@ impl Store {
             .join("\n\n"))
     }
 
+    pub async fn candidate_checks(&self, proposal: &str, source: &str) -> Result<String> {
+        let latest = sqlx::query_scalar::<_, String>(
+            "SELECT id::text FROM engineering.run WHERE workspace_id=$1::text::uuid
+             AND request->'trial'->>'proposal'=$2 AND request->>'task'='Test'
+             AND request->>'source'=$3 AND status IN ('Succeeded','Failed')
+             ORDER BY id DESC LIMIT 1",
+        )
+        .bind(&self.id)
+        .bind(proposal)
+        .bind(source)
+        .fetch_optional(&self.db)
+        .await?;
+        match latest {
+            Some(check) => self.diagnostics(Some(&check)).await,
+            None => Ok(String::new()),
+        }
+    }
+
     /// Materialize a pending proposal only in memory. This uses exactly the
     /// conflict detection and bounds used by publish, without touching disk.
     pub async fn candidate(&self, key: &str, approved: &Tree) -> Result<(String, Tree)> {
@@ -480,6 +498,10 @@ mod tests {
                 &[],
             )
             .await?;
+        let stamp = candidate.fingerprint();
+        assert!(store.candidate_checks(&id, &stamp).await?.contains("SQL"));
+        assert!(store.candidate_checks(&test_id, &stamp).await?.is_empty());
+        assert!(store.candidate_checks(&id, "earlier").await?.is_empty());
         store.publish(Some(&id)).await?;
         assert!(store.candidate(&id, &Tree::default()).await.is_err());
         assert!(store.publish(Some(&id)).await.is_err());
