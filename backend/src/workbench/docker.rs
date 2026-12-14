@@ -15,6 +15,27 @@ use tokio::{
 const TAIL: usize = 16_384;
 const CHECK_SCHEMA: &str = include_str!("check-schema.sh");
 
+// Show the current stage even on the compact flight HUD. Command flags
+// otherwise hide the script name at the far end of a Compose invocation.
+fn stage_label(args: &[&str]) -> &'static str {
+    match args {
+        ["exec", .., CHECK_SCHEMA] => "Compare schemas and run SQL tests",
+        ["run", .., "/app/backend/unit.py"] => "Run isolated API tests",
+        ["run", .., "/app/worker/check.py"] => "Run isolated worker tests",
+        ["exec", .., "/app/backend/check.py"] => "Test public workflows through Web",
+        ["up", .., "postgres"] => "Initialize PostgreSQL",
+        ["up", .., "redis"] => "Start Redis for local checks",
+        ["up", ..] => "Build and start the services",
+        ["build", ..] => "Check service images",
+        ["down", .., "local"] => "Remove deployment volumes and images",
+        ["down", .., "--remove-orphans"] if args.contains(&"--volumes") => "Reset test data",
+        ["down", ..] => "Stop containers",
+        ["logs", ..] => "Read container logs",
+        ["ps", ..] => "Check services",
+        _ => "Working",
+    }
+}
+
 // Test hooks are fixed paths in the approved images. An optional hook present
 // in source but missing from its final image must fail, not silently disappear.
 fn local_suites(tree: &Tree, worker: bool) -> Vec<(&'static str, &'static str)> {
@@ -91,11 +112,7 @@ struct Compose<'a> {
 
 impl Compose<'_> {
     async fn call(&self, args: &[&str]) -> Result<String> {
-        let label = if args.last() == Some(&CHECK_SCHEMA) {
-            "Check schema, migrations and SQL tests".to_string()
-        } else {
-            args.join(" ")
-        };
+        let label = stage_label(args);
         let _ = self.progress.send(format!("Docker  /  {label}"));
         let mut cmd = Command::new("docker");
         cmd.env_clear();
@@ -356,6 +373,23 @@ impl Stack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flight_status_distinguishes_local_and_public_checks_without_echoing_arguments() {
+        assert_eq!(
+            stage_label(&["run", "--rm", "api", "python", "/app/backend/unit.py"]),
+            "Run isolated API tests"
+        );
+        assert_eq!(
+            stage_label(&["run", "worker", "/app/worker/check.py"]),
+            "Run isolated worker tests"
+        );
+        assert_eq!(
+            stage_label(&["exec", "-T", "api", "python", "/app/backend/check.py"]),
+            "Test public workflows through Web"
+        );
+        assert_eq!(stage_label(&["exec", "-T", "unrecognized"]), "Working");
+    }
 
     #[test]
     fn local_checks_precede_required_public_workflows() {
