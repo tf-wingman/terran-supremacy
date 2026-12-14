@@ -101,6 +101,16 @@ One disposable check can run beside the five agents. It checks the approved sour
 
 With only the data services running, the IDE runs `backend/unit.py` and `worker/check.py` if supplied. This prevents a live queue consumer from taking jobs out of a test. The IDE removes the test data, starts all services on fresh volumes, then runs `backend/check.py` through the Web service. Package the scripts at their source paths under `/app` in the corresponding images. Each script must exit with a failure status on a failed check. The first error stops the sequence. Inspect the run before requesting a repair.
 
+### Upgrade an existing project database
+
+Applying a new schema file changes the approved source. An initialized PostgreSQL volume still has its earlier schema. For an upgrade, give Postgres a clear instruction to preserve the first migration, add the next revision, update the canonical schema and supply `backend/db/upgrade.psql`. The script must use its own transaction, check the installed history under lock, accept an already-current database and stop on an unknown revision. Review that script and all included migrations in Files. Coordinate the application changes that depend on the new columns.
+
+1. Run the disposable suite. Terran compares the clean installation with ordered migrations. With an upgrade script, it also starts at the first migration, runs the script twice and tries it on a current database. Check the SQL fixtures, application tests and source fingerprint.
+2. Finish active work in the preview. Select **Docker → Upgrade and start**. Confirm with Square. Terran builds the replacement images before it stops the application. It saves a private PostgreSQL dump, restores it into a temporary database and applies the project script to that copy. A schema mismatch stops the operation before the script runs on the original database.
+3. After a successful rehearsal, Terran applies the script to the project database and compares that schema too. It starts the services and checks the web and API endpoints. Verify both an existing document and a new edit.
+
+The run report gives the dump path inside the project's Postgres volume. The backup covers PostgreSQL only. The original media volume remains attached to the project. Keep an independent backup for durable data. Discard deletes the managed volumes, including these dumps. If a step fails after shutdown, inspect the last completed step before resuming. A committed migration stays committed if a later application health check fails.
+
 ### Test the browser on the same build
 
 Assign Web an instruction such as “Add a disposable browser test for sharing a deck and opening it again after I start another draft.” Review the proposed `frontend/checks/Dockerfile` and test sources. The build context starts at the project root. Install the test browser in this image and supply a non-root default command. The runner should open the environment variable `WEB_URL`, use synthetic data, exit with an error on failure and print a count such as `Ran 5 tests`. Keep credentials and private content out of output.
