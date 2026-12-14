@@ -1,6 +1,8 @@
 //! A new software project starts without sample services or sample requirements.
+mod specification;
 use crate::{Edit, Id, Kind, Link, Point, Relation, Sky, Station};
 use serde::{Deserialize, Serialize};
+pub use specification::{Section, Specification};
 use std::collections::BTreeMap;
 
 /// A rule belongs to exactly one part of the architecture. Module names are
