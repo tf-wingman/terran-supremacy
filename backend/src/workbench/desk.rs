@@ -134,7 +134,7 @@ impl Desk {
             );
         }
         let tree = self.store.tree().await?;
-        if !matches!(job.task, Task::Logs | Task::Stop) {
+        if !matches!(job.task, Task::Logs | Task::Stop | Task::EndTrial) {
             tree.verify(&self.store.root)?;
         }
         let scope = job
@@ -158,7 +158,7 @@ impl Desk {
                 "Proposal no longer matches this assignment"
             );
             (scope, candidate, Some(tree), Some(trial))
-        } else if matches!(job.task, Task::Test | Task::Review)
+        } else if matches!(job.task, Task::Test | Task::Review | Task::TryApp)
             && let Some(id) = &report_from
         {
             let (owner, candidate) = self.store.candidate(id, &tree).await?;

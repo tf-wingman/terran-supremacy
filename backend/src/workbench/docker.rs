@@ -516,6 +516,61 @@ impl Stack {
         Ok(())
     }
 
+    // Teardown includes volumes for services removed since the last launch.
+    fn cleanup_spec(&self) -> Result<serde_json::Value> {
+        let mut all = Station::workspace();
+        for role in station::project::Role::ALL {
+            all.apply(station::Command {
+                revision: all.revision,
+                edit: station::Edit::Dock(role),
+            })
+            .map_err(anyhow::Error::msg)?;
+        }
+        self.spec(&all, false)
+    }
+
+    async fn browser_trial(
+        &self,
+        task: Task,
+        city: &Station,
+        tree: &Tree,
+        root: &Path,
+        progress: &UnboundedSender<String>,
+    ) -> Result<String> {
+        let trial = self.trial();
+        let spec = if task == Task::TryApp {
+            Some(trial.spec(city, false)?)
+        } else {
+            None
+        };
+        let stage = tree.stage(root)?;
+        let mut docker = Compose {
+            stack: &trial,
+            dir: stage.path(),
+            spec: serde_json::to_vec(&trial.cleanup_spec()?)?,
+            name: trial.name.clone(),
+            progress,
+        };
+        // Replace only the previous browser trial. Live and automated test
+        // containers, images, credentials and volumes are independent.
+        let stop = ["down", "--volumes", "--remove-orphans"];
+        docker.call(&stop).await?;
+        let Some(spec) = spec else {
+            return Ok("Browser trial and trial data removed.".into());
+        };
+        docker.spec = serde_json::to_vec(&spec)?;
+        let started = async {
+            docker.start().await?;
+            trial.verify_web().await
+        }
+        .await;
+        if let Err(error) = started {
+            docker.call(&stop).await.context("Trial cleanup failed")?;
+            return Err(error).context("Browser trial failed to start");
+        }
+        Ok(format!("Browser trial ready at {}", trial.address()))
+    }
+
     pub async fn execute(
         &self,
         task: Task,
@@ -528,19 +583,13 @@ impl Stack {
             std::env::var("DOCKER_HOST").is_ok_and(|v| v.starts_with("unix://")),
             "Set DOCKER_HOST to a local Docker socket"
         );
+        if task.browser_trial() {
+            return self.browser_trial(task, city, tree, root, progress).await;
+        }
         let test = task.disposable();
         let lifecycle = matches!(task, Task::Stop | Task::Discard | Task::Logs);
         let mut spec = if lifecycle {
-            // Include all possible services so teardown still works after a graph edit.
-            let mut all = Station::workspace();
-            for role in station::project::Role::ALL {
-                all.apply(station::Command {
-                    revision: all.revision,
-                    edit: station::Edit::Dock(role),
-                })
-                .map_err(anyhow::Error::msg)?;
-            }
-            self.spec(&all, false)?
+            self.cleanup_spec()?
         } else {
             self.spec(city, test)?
         };
@@ -595,6 +644,8 @@ impl Stack {
                 let down = ["down", "--volumes", "--remove-orphans", "--rmi", "local"];
                 docker.call(&down).await?;
                 docker.name.push_str("_qa");
+                docker.call(&down).await?;
+                docker.name = self.trial().name;
                 docker.call(&down).await?;
                 Ok("Build and its Docker volumes discarded. Architecture and requirements retained.".into())
             }
@@ -761,6 +812,74 @@ mod tests {
         assert!(rx.try_recv().is_err());
         assert!(build_step("#1 [1/2] RUN command", Some("private")).is_none());
         assert!(build_step("#2 [stage-1 4/7] RUN command", None).is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "Builds two isolated Python fixtures on the configured Docker daemon."]
+    async fn browser_trial_uses_private_fresh_storage_beside_live() -> Result<()> {
+        use station::project::Role::*;
+        let tmp = tempfile::tempdir()?;
+        let stack = Stack {
+            host: std::net::Ipv4Addr::LOCALHOST,
+            name: format!("terran_trial_fixture_{}", std::process::id()),
+            key: "fixture".into(),
+            port: std::net::TcpListener::bind(("127.0.0.1", 0))?
+                .local_addr()?
+                .port(),
+        };
+        let mut city = Station::workspace();
+        let mut tree = Tree::default();
+        for (role, command) in [
+            (
+                Api,
+                "test ! -e /media/stale && touch /media/stale && python -m http.server 8000",
+            ),
+            (Web, "python -m http.server 8080"),
+        ] {
+            city.apply(station::Command {
+                revision: city.revision,
+                edit: station::Edit::Dock(role),
+            })
+            .unwrap();
+            tree.set(
+                &format!("{}/Dockerfile", role.directory()),
+                Some(format!(
+                    "FROM python:3.13-slim\nWORKDIR /app\nCOPY . .\nCMD {command}\n"
+                )),
+            )?;
+        }
+        tree.set("api/health", Some("ok".into()))?;
+        tree.set("index.html", Some("first".into()))?;
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let root = tmp.path().join("fixture");
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(4))
+            .build()?;
+        let live = stack.address();
+        let trial = stack.trial().address();
+        let result = async {
+            stack.execute(Task::Build, &city, &tree, &root, &tx).await?;
+            for content in ["candidate", "another"] {
+                tree.set("index.html", Some(content.into()))?;
+                stack
+                    .execute(Task::TryApp, &city, &tree, &root, &tx)
+                    .await?;
+                ensure!(client.get(&trial).send().await?.text().await? == content);
+                ensure!(client.get(&live).send().await?.text().await? == "first");
+            }
+            stack
+                .execute(Task::EndTrial, &city, &tree, &root, &tx)
+                .await?;
+            ensure!(client.get(&trial).send().await.is_err());
+            ensure!(client.get(&live).send().await?.text().await? == "first");
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
+        let cleanup = stack.execute(Task::Discard, &city, &tree, &root, &tx).await;
+        result?;
+        cleanup?;
+        Ok(())
     }
 
     #[tokio::test]

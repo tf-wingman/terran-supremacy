@@ -16,6 +16,8 @@ pub enum Task {
     Shared,
     Research,
     Build,
+    TryApp,
+    EndTrial,
     Images,
     Test,
     TestSchema,
@@ -39,6 +41,8 @@ impl Task {
             Self::Shared => "Build foundation",
             Self::Research => "Research options",
             Self::Build => "Build and start",
+            Self::TryApp => "Try in browser",
+            Self::EndTrial => "End browser trial",
             Self::Images => "Check images",
             Self::Test => "Run tests",
             Self::TestSchema => "Test schema only",
@@ -84,7 +88,17 @@ impl Task {
         )
     }
 
+    pub fn browser_trial(self) -> bool {
+        matches!(self, Self::TryApp | Self::EndTrial)
+    }
+
     pub fn alongside(self, other: Self) -> bool {
+        // Browser trials, automated checks and live deployments have separate
+        // identities. Keep deployment and cleanup exclusive with new trials.
+        if self.browser_trial() || other.browser_trial() {
+            let sibling = if self.browser_trial() { other } else { self };
+            return sibling.agent() || sibling.disposable();
+        }
         // An audit or research job reads a private copy of its starting tree.
         // It consumes a worker slot but never owns a writable directory.
         (self.disposable() && other.agent())
@@ -156,7 +170,7 @@ impl Launch {
         if let Some(id) = &self.report_from
             && (!matches!(
                 self.job.task,
-                Task::Repair | Task::Implement | Task::Test | Task::Review
+                Task::Repair | Task::Implement | Task::Test | Task::Review | Task::TryApp
             ) || id.len() != 36
                 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
         {
@@ -317,6 +331,7 @@ impl Run {
             match self.job.task {
                 Task::Review => "Review proposal",
                 Task::Repair => "Revise proposal",
+                Task::TryApp => "Try proposal",
                 _ => "Test proposal",
             }
         } else {
@@ -524,7 +539,24 @@ mod tests {
     }
 
     #[test]
-    fn a_disposable_stack_can_run_beside_agents_but_never_another_docker_task() {
+    fn browser_trials_can_run_beside_checks_and_agents_but_cannot_replace_one_another() {
+        for a in [Task::TryApp, Task::EndTrial] {
+            for b in [Task::Test, Task::Browser, Task::Implement, Task::Review] {
+                assert!(a.alongside(b) && b.alongside(a));
+            }
+            for b in [
+                Task::TryApp,
+                Task::EndTrial,
+                Task::Discard,
+                Task::Upgrade,
+                Task::Build,
+            ] {
+                assert!(!a.alongside(b) && !b.alongside(a));
+            }
+        }
+    }
+    #[test]
+    fn a_disposable_stack_can_run_beside_agents_but_never_another_check() {
         for other in [
             Task::Implement,
             Task::Shared,

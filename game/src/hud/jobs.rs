@@ -47,6 +47,12 @@ fn hint(task: Task) -> &'static str {
         Task::Repair => {
             "Use recent test and runtime diagnostics to propose a repair in this scope."
         }
+        Task::TryApp => {
+            "Start a separate copy with fresh data. This replaces any previous browser trial. The live app stays online."
+        }
+        Task::EndTrial => {
+            "Stop the separate trial and erase only its temporary data. The live app and approved work are unchanged."
+        }
         Task::Build => {
             "Build the approved version with Docker and start the connected services. Only the web application is published."
         }

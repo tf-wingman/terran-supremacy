@@ -216,7 +216,7 @@ impl Store {
         let rows = sqlx::query_as::<_, (String,String)>(
             "SELECT concat(request->>'task',' / R',revision,' / ',status,' / source ',coalesce(request->>'source','unknown'),' / run ',id),right(message,CASE WHEN $2::text IS NULL THEN 6500 ELSE 16384 END) FROM engineering.run
             WHERE workspace_id=$1::text::uuid AND request->>'task' IN
-              ('Build','Images','Test','TestSchema','TestApi','TestWorker','TestPublic','Browser','Review','Logs','Upgrade')
+              ('Build','Images','Test','TestSchema','TestApi','TestWorker','TestPublic','Browser','Review','Logs','Upgrade','TryApp')
             AND (($2::text IS NULL AND NOT (request ? 'trial')) OR id::text=$2)
             AND finished_at IS NOT NULL AND created_at > COALESCE(
                 (SELECT max(created_at) FROM engineering.run WHERE workspace_id=$1::text::uuid AND request->>'task'='Discard' AND status='Succeeded'), '-infinity')
@@ -276,7 +276,7 @@ impl Store {
         use station::work::Task;
         let reviewed = self.report(report).await?.run;
         ensure!(
-            matches!(reviewed.job.task, Task::Test | Task::Review)
+            matches!(reviewed.job.task, Task::Test | Task::Review | Task::TryApp)
                 && matches!(reviewed.status, Status::Succeeded | Status::Failed)
                 && job.task == Task::Repair,
             "Choose a completed proposal review or test"

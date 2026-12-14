@@ -30,6 +30,8 @@ pub(crate) fn outcome(r: &Run) -> &'static str {
             TestWorker => "The background processing checks passed.",
             TestPublic => "The public workflows passed.",
             Browser => "The browser checks passed.",
+            TryApp => "The browser trial started on fresh data. The live app is unchanged.",
+            EndTrial => "The trial ended and its temporary data was removed.",
             Build | Upgrade => "The preview started and responded.",
             Images => "The services built successfully. The preview is unchanged.",
             Stop => "The preview stopped. Project data was kept.",
