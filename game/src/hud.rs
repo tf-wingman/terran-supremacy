@@ -381,6 +381,8 @@ impl Glass {
             (0., 29.),
             (64., 0.),
             (-64., 0.),
+            (104., 0.),
+            (-104., 0.),
         ] {
             let l = (x + dx - w / 2.).clamp(8., self.w - w - 8.);
             let top = y + 20. + dy;
@@ -963,6 +965,10 @@ fn draw(
         Page::Flight => {
             if f.labels {
                 let mut taken = Vec::new();
+                if city.project.is_some() && !deck.desk.panel.board.runs.is_empty() {
+                    let (x, y, w) = ui.activity_origin();
+                    taken.push(ui.rect(x - 3., y - 3., w + 6., 81.));
+                }
                 for n in city
                     .structures
                     .iter()

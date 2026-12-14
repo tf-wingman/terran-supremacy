@@ -31,6 +31,11 @@ fn hint(task: Task) -> &'static str {
 }
 
 impl Glass {
+    pub(super) fn activity_origin(&self) -> (f32, f32, f32) {
+        let w = 490.;
+        ((self.w - w) * 0.5 + 31., self.h - 155., w)
+    }
+
     pub(super) fn activity(&self, p: &crate::deck::jobs::Panel) {
         let Some(latest) = p.board.runs.first() else {
             return;
@@ -68,9 +73,7 @@ impl Glass {
                 current.job.revision
             )
         };
-        let w = 490.;
-        let x = (self.w - w) * 0.5 + 31.;
-        let y = self.h - 155.;
+        let (x, y, w) = self.activity_origin();
         self.box_at(x, y, w, 75., ink(223));
         self.box_at(x, y, 2., 75., color);
         self.circle(x + 18., y + 18., 3., color);
