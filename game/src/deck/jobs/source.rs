@@ -144,6 +144,10 @@ impl Jobs {
             }
         } else {
             d.move_row(p, indices.len());
+            if p.trigger != 0 {
+                d.row = folder_jump(&d.panel.board.files, &indices, d.row, p.trigger);
+                return;
+            }
             if p.cross
                 && let Some(&i) = indices.get(d.row)
             {
@@ -153,9 +157,34 @@ impl Jobs {
     }
 }
 
+// Navigate runs of siblings in the visible list. The board stays in its
+// original order so a jump never changes the source index sent to the server.
+fn folder_jump(files: &[String], indices: &[usize], row: usize, step: i32) -> usize {
+    let folder = |i: usize| files[indices[i]].rsplit_once('/').map(|(path, _)| path);
+    let starts = (0..indices.len())
+        .filter(|&i| i == 0 || folder(i) != folder(i - 1))
+        .collect::<Vec<_>>();
+    if starts.len() < 2 {
+        return row;
+    }
+    let group = starts.partition_point(|&i| i <= row) - 1;
+    starts[(group as i32 + step).rem_euclid(starts.len() as i32) as usize]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn triggers_wrap_between_visible_folders_even_from_the_middle_of_a_group() {
+        let files = ["a", "b", "data/sql", "server/a", "server/b", "web/index"].map(str::to_owned);
+        let visible = [0, 1, 3, 4, 5];
+        assert_eq!(folder_jump(&files, &visible, 1, 1), 2);
+        assert_eq!(folder_jump(&files, &visible, 3, -1), 0);
+        assert_eq!(folder_jump(&files, &visible, 4, 1), 0);
+        assert_eq!(folder_jump(&files, &visible, 0, -1), 4);
+        assert_eq!(folder_jump(&files, &[3, 4], 1, 1), 1);
+        assert_eq!(folder_jump(&files, &[], 0, -1), 0);
+    }
     #[test]
     fn retains_ordered_file_numbers_and_keeps_data_out_of_the_api() {
         let mut s = Station::workspace();

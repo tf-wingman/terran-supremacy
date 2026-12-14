@@ -6,7 +6,10 @@ impl Glass {
         let indices = d.file_indices(s);
         let board = &d.panel.board;
         let count = (h / 56.).floor() as usize;
-        let start = (d.row + 1).saturating_sub(count);
+        let start = d
+            .row
+            .saturating_sub(count / 2)
+            .min(indices.len().saturating_sub(count));
         if indices.is_empty() {
             self.text(
                 x + 26.,
@@ -51,8 +54,9 @@ impl Glass {
             y + 30.,
             A::LEFT_CENTER,
             &format!(
-                "APPLIED SOURCE    /    {}    /    {} FILES",
+                "APPLIED SOURCE    /    {}    /    {} OF {} FILES",
                 shorten(&board.source, 13),
+                (d.row + 1).min(indices.len()),
                 indices.len()
             ),
             14.,
@@ -71,6 +75,7 @@ impl Glass {
         );
         let mut buttons = vec![
             ("L1 R1", "Scope"),
+            ("L2 R2", "Folder"),
             ("D-PAD", "Tabs and rows"),
             ("X", "Read"),
             ("O", "Back"),
