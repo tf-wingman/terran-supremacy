@@ -114,3 +114,15 @@ The full run on 324 approved files took 592 seconds, including image builds. It 
 In a disposable Chromium session the original voice preset was still available. The operator restored the same 67-character prompt, rendered it three times and downloaded three distinct 48 kHz mono PCM files. An independent decoder measured 4.325, 4.575 and 4.975 seconds. The wallet moved from 15.500 to 14.000 test credits with no outstanding hold. Playing the exports into Terran's virtual microphone recovered “platform eight” as “Platform 8” in all three new takes. The older preset gave “Glad for mate.” This is a comparison on a single line with one recognizer.
 
 Two details still needed work. All three gallery rows said `natural-1.wav` and omitted the speaker. Restoring the second row did recover Bella. In Slides, the new comparison clearly separated the local and project titles and notes. Canceling and reloading preserved the original deck. A title change appeared under “Slide order” even though each deck had one slide.
+
+### Revising behavior from the diagram alone
+
+For the writing assistant, the operator switched to a stricter trial. From this point the operator used the controller, the voice transcript, the station's product summaries and the visible web app. A second agent could inspect a draft and return a private handoff to the next team. The operator saw only affected services, product behavior and check results. The previous experiments above included technical inspection and measurements.
+
+The first Worker repair passed 68 API checks and 83 background checks on a private copy. Startup still failed. The operator asked a second agent if the change had weakened the checks or altered the meaning of the writing. The reviewer flagged a risk to accuracy and startup compatibility. A separate Web review raised questions about undo, private selections and a response arriving late.
+
+This exposed a gap in Terran. Sending the review to a repair team gave the team the approved version without the reviewed changes. Now Triangle on a proposal review gives the original team its draft and the selected report. The proposal remains private and can be tested until the player decides. Accepting a revision retires earlier drafts in that chain. Rejecting it leaves the earlier ones available.
+
+The Web and Worker teams revised in parallel. The operator caught a mistranscription of “share” as “cheer” and repeated the sentence. The revised Web proposal reported a remaining consent risk involving the API. Both revisions were accepted into the working version for combined checks. This left the running preview alone.
+
+The operator selected the link from Web to API and dictated a single rule. “For Engage project rewrites, send only words I select and confirm. Ask again if the selection or project changes.” Viewing the same link from API showed the rule once. Its implementation was assigned with a short request to test a project switch during confirmation. Both stations showed the active assignment. The link gives that agent access to the two endpoints only.
