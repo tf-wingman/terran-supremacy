@@ -953,10 +953,11 @@ fn draw(
                 ui.fade(ui.h - 137., 137., ink(218), ink(250));
                 let new = g.kind.name();
                 let relation = if let Some(id) = g.moving {
+                    let n = city.touching(id).count();
+                    let routes = if n == 1 { "route" } else { "routes" };
                     format!(
-                        "Moving {}   /   {} retained routes",
-                        city.get(id).map_or(new, |n| &n.name),
-                        city.touching(id).count()
+                        "Moving {}   /   {n} {routes} retained",
+                        city.get(id).map_or(new, |n| &n.name)
                     )
                 } else if let Some(a) = g.attachment {
                     let existing = city.get(a.anchor).map_or("Missing structure", |n| &n.name);
