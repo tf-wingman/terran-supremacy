@@ -26,6 +26,14 @@ Use L1 or R1 to select a service. Look at its name and source folder. Select **I
 
 Use project requirements for behavior that spans several services. Put layout constraints on Web, transaction boundaries on API and data invariants on Postgres. All services get the full context. The role limits where a proposed file can go. A module such as Model Registry stays inside its service and has no independent deployment.
 
+### Assign one module
+
+While focused on Web, API or Worker, press **L3** in Brief or Codex. Each press moves to the next independently addressable module and then back to the complete service. Selecting another service clears the module selection. A note recorded with a module selected stays with that module. Use short distinct names. “Image editor” and “Image-editor” would resolve to the same folder, so neither can be assigned independently.
+
+With Studio selected on Web, **Codex → Implement** can write inside `frontend/src/modules/studio/`. The worker can read shared contracts and neighboring source. A second worker can change Motion at the same time. A service-wide Web task has to wait for both to finish. A project-wide contract, build or test requires an idle workbench. The data services keep one authoritative schema and one delivery protocol.
+
+Press Triangle twice from flight to check the active runs. **Input** shows exactly which service and module were selected. Each new run also records a SHA-256 fingerprint of its starting source tree. **Earlier input** means the managed files have changed since that run. It is normal for the originating proposal to show that label after approval. Run tests again after applying other changes to establish coverage of the new tree.
+
 ### Short first pass
 
 These are examples of what to say. Slight changes in wording are expected. No prompt needs the route or database details of the reference implementation.
