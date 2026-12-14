@@ -55,6 +55,9 @@ fn stage_label(args: &[&str]) -> &'static str {
         ["up", .., "postgres"] => "Initialize PostgreSQL",
         ["up", .., "redis"] => "Start Redis for local checks",
         ["up", ..] => "Build and start the services",
+        ["build", "browser"] => "Build the browser test image",
+        ["build", "api"] => "Build the API test image",
+        ["build", "worker"] => "Build the worker test image",
         ["build", ..] => "Check service images",
         ["down", .., "local"] => "Remove deployment volumes and images",
         ["down", .., "--remove-orphans"] if args.contains(&"--volumes") => "Reset test data",
@@ -274,10 +277,14 @@ impl Compose<'_> {
     }
 
     async fn browser(&self) -> Result<String> {
+        // Compose mixes BuildKit stdout with test output on run --build.
+        // Keep the full build failure, but only attach tests after a clean build.
+        self.call(&["build", "browser"])
+            .await
+            .context("Failed to build frontend/checks")?;
         self.call(&[
             "run",
             "--rm",
-            "--build",
             "--no-deps",
             "--interactive=false",
             "-T",
@@ -320,10 +327,12 @@ impl Compose<'_> {
             // Only the data services may run during local suites. A listener or
             // a queue consumer could mutate fixtures in another transaction.
             for &(service, script) in &units {
+                self.call(&["build", service])
+                    .await
+                    .with_context(|| format!("Failed to build {service} for {script}"))?;
                 let output = self
                     .call(&[
                         "run",
-                        "--build",
                         "--rm",
                         "--no-deps",
                         "--interactive=false",
@@ -561,6 +570,15 @@ mod tests {
     #[test]
     fn flight_status_distinguishes_local_and_public_checks_without_echoing_arguments() {
         assert_eq!(
+            stage_label(&["build", "browser"]),
+            "Build the browser test image"
+        );
+        assert_eq!(
+            stage_label(&["build", "worker"]),
+            "Build the worker test image"
+        );
+        assert_eq!(stage_label(&["build", "api"]), "Build the API test image");
+        assert_eq!(
             stage_label(&["run", "--rm", "api", "python", "/app/backend/unit.py"]),
             "Run isolated API tests"
         );
@@ -682,10 +700,12 @@ print('Ran 1 test')
         let report = stack.execute(Task::Test, &city, &tree, &root, &tx).await?;
         assert_eq!(report.matches("Passed ").count(), 4);
         assert!(report.contains("browser (1 test)"));
+        assert!(!report.contains("exporting to image"));
         let fast = stack
             .execute(Task::Browser, &city, &tree, &root, &tx)
             .await?;
         assert!(fast.contains("Passed browser fixture"));
+        assert!(!fast.contains("exporting to image"));
         assert_eq!(fast.matches("Passed ").count(), 1);
         tree.set(BROWSER_IMAGE, None)?;
         let missing = stack.execute(Task::Browser, &city, &tree, &root, &tx).await;
