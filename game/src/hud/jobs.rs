@@ -324,7 +324,10 @@ impl Glass {
                 task == Task::Test && p.pending.as_ref().is_some_and(|r| r.report_from.is_some());
             let review_proposal =
                 task == Task::Review && p.pending.as_ref().is_some_and(|r| r.report_from.is_some());
-            let label = if review_proposal {
+            let revision = p.pending.as_ref().is_some_and(|r| r.revise);
+            let label = if revision {
+                "Revise this proposal?".into()
+            } else if review_proposal {
                 "Review this proposal?".into()
             } else if test_proposal {
                 "Test this proposal?".into()
@@ -374,7 +377,9 @@ impl Glass {
                     },
                 );
                 if p.pending.as_ref().is_some_and(|r| r.instruction.is_none()) {
-                    body = if review_proposal {
+                    body = if revision {
+                        "Give the original team its draft and this report. The team can propose a replacement. Your preview stays live."
+                    } else if review_proposal {
                         "An independent agent compares the proposed behavior and checks with the approved version. This is read-only."
                     } else if test_proposal {
                         "Run all scheduled checks on a disposable copy with this proposal. Keep the approved version and the preview unchanged."

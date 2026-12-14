@@ -244,6 +244,23 @@ impl Jobs {
                 task = Task::Review;
             }
             let id = id.to_owned();
+            // A proposal review belongs to its originating team even when
+            // opened from a different service's workbench.
+            let revision = reader
+                .report
+                .as_ref()
+                .filter(|_| task == Task::Repair)
+                .and_then(|r| r.run.trial.as_ref())
+                .and_then(|trial| panel.board.runs.iter().find(|r| r.id == trial.proposal))
+                .filter(|r| {
+                    r.status == Status::Proposed
+                        && matches!(r.job.task, Task::Implement | Task::Repair)
+                })
+                .map(|r| r.job.clone());
+            if let Some(parent) = &revision {
+                d.scope = parent.subject;
+                panel.module = parent.module.clone();
+            }
             panel.reader = None;
             panel.error = None;
             panel.tab = if task == Task::Test {
@@ -261,6 +278,7 @@ impl Jobs {
             }
             if let Some(request) = &mut panel.pending {
                 request.report_from = Some(id);
+                request.revise = revision.is_some();
             }
             return;
         }
@@ -422,6 +440,58 @@ mod tests {
         assert!(r.input(&x, 0.).is_none());
         assert!(matches!(r.input(&x, 0.), Some(Decision::Apply)));
     }
+    #[test]
+    fn following_a_proposal_review_prepares_a_revision_for_the_original_team() {
+        let mut s = Station::workspace();
+        s.apply(station::Command {
+            revision: 0,
+            edit: station::Edit::Dock(Role::Web),
+        })
+        .unwrap();
+        let mut jobs = Jobs::default();
+        for (state, revising) in [(Status::Proposed, true), (Status::Applied, false)] {
+            let mut d = desk::Desk::default();
+            let mut previous = report(state).run;
+            previous.job.subject = Some(1);
+            let mut review = report(Status::Succeeded);
+            review.run.id = "review".into();
+            review.run.job.task = Task::Review;
+            review.run.trial = Some(station::work::Trial {
+                proposal: previous.id.clone(),
+                base: "base".into(),
+            });
+            let mut reader = Reader::default();
+            reader.open(review);
+            assert!(reader.lines.iter().all(|l| !l.contains("This test")));
+            d.panel.update(Board {
+                models: vec![Model {
+                    id: "demo".into(),
+                    efforts: vec!["medium".into()],
+                }],
+                runs: vec![previous],
+                ..default()
+            });
+            d.panel.reader = Some(reader);
+            jobs.read(
+                &mut d,
+                &s,
+                &Pad {
+                    connected: true,
+                    triangle: true,
+                    ..default()
+                },
+                0.,
+            );
+            let request = d.panel.pending.as_ref().unwrap();
+            assert_eq!(request.job.task, Task::Repair);
+            assert_eq!(request.job.subject, revising.then_some(1));
+            assert_eq!(request.report_from.as_deref(), Some("review"));
+            assert_eq!(request.revise, revising);
+            assert_eq!(d.can_retarget(&s), !revising);
+            assert!(jobs.launched.is_none());
+        }
+    }
+
     #[test]
     fn preparing_a_repair_keeps_the_chosen_module_and_requires_confirmation() {
         let mut d = desk::Desk::default();

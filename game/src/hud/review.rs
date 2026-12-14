@@ -54,6 +54,8 @@ impl Glass {
             let matches = source == current;
             let tag = if run.trial.is_some() && run.job.task == Task::Review {
                 "PROPOSAL REVIEW"
+            } else if run.trial.is_some() && run.job.task == Task::Repair {
+                "REVISION"
             } else if run.trial.is_some() {
                 "PROPOSAL TEST"
             } else if matches {
@@ -129,6 +131,8 @@ impl Glass {
                     "Test proposal"
                 } else if task == Task::Implement {
                     "Use research"
+                } else if run.trial.is_some() {
+                    "Use report"
                 } else {
                     "Prepare repair"
                 },

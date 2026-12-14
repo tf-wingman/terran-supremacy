@@ -116,17 +116,17 @@ pub(super) fn render(
             Status::Proposed => {
                 "Triangle tests a copy. L3 asks another agent to review. Move right to decide."
             }
+            Status::Succeeded if run.trial.is_some() && run.job.task == Task::Review => {
+                "Triangle sends this assessment to the original team if the proposal is pending."
+            }
             Status::Succeeded if run.trial.is_some() => {
-                "Return to the proposal to decide. This test cannot publish or approve it."
+                "Return to the proposal to decide. The approved version is unchanged."
             }
             Status::Failed if run.job.task.agent() => {
                 "Check the assignment and try a smaller scope."
             }
             Status::Failed => {
                 "Choose the service to investigate. Triangle attaches the evidence to a repair."
-            }
-            Status::Succeeded if run.trial.is_some() && run.job.task == Task::Review => {
-                "Compare the assessment with the test result before accepting."
             }
             Status::Succeeded if run.job.task == Task::Research => {
                 "Use Triangle to assign the research. Add a decision by voice."
@@ -175,6 +175,12 @@ pub(super) fn render(
             section("Dependencies", "The list of required packages may change.");
         }
         if proposal {
+            if run.trial.is_some() && run.job.task == Task::Repair {
+                section(
+                    "Revision",
+                    "Accepting this version replaces its earlier drafts. Declining keeps them available.",
+                );
+            }
             if run.impact.tests {
                 section("Coverage", "The proposal includes changes to checks.");
             }
