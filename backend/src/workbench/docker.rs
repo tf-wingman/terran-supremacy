@@ -49,6 +49,21 @@ fn local_suites(tree: &Tree, worker: bool) -> Vec<(&'static str, &'static str)> 
     steps
 }
 
+fn suite_summary(service: &str, output: &str) -> String {
+    let count = output.lines().rev().find_map(|line| {
+        let mut words = line.split_whitespace();
+        if words.next()? != "Ran" {
+            return None;
+        }
+        let total = words.next()?.parse::<u32>().ok()?;
+        matches!(words.next()?, "test" | "tests").then_some(total)
+    });
+    match count {
+        Some(n) => format!("{service} ({n} tests)"),
+        None => service.to_owned(),
+    }
+}
+
 // Never echo commands, log output or arbitrary image names into the activity HUD.
 fn build_step(line: &str) -> Option<String> {
     let (sequence, line) = line.trim().strip_prefix('#')?.split_once(" [")?;
@@ -205,13 +220,16 @@ impl Compose<'_> {
     async fn check(&self, task: Task, tree: &Tree, spec: &serde_json::Value) -> Result<String> {
         self.call(&["down", "--volumes", "--remove-orphans"])
             .await?;
+        let mut passed = Vec::<String>::new();
         let result = async {
             if task == Task::Images {
                 self.call(&["build"]).await?;
                 return Ok("Docker images built. No services started.".to_owned());
             }
             let mut report = if spec["services"].get("postgres").is_some() {
-                self.check_schema().await?
+                let schema = self.check_schema().await?;
+                passed.push("SQL".into());
+                schema
             } else {
                 String::new()
             };
@@ -241,6 +259,7 @@ impl Compose<'_> {
                     ])
                     .await
                     .with_context(|| format!("Failed {service} checks in {script}"))?;
+                passed.push(suite_summary(service, &output));
                 report.push_str(&format!("\n{service} / {script}\n{output}"));
             }
             if !units.is_empty() {
@@ -248,6 +267,7 @@ impl Compose<'_> {
                     .await?;
             }
             self.start().await?;
+            passed.push("service startup".into());
             let public = self
                 .call(&[
                     "exec",
@@ -262,9 +282,22 @@ impl Compose<'_> {
                 .await
                 .context("Failed public checks in /app/backend/check.py")?;
             report.push_str(&format!("\nPublic workflows\n{public}"));
-            Ok::<_, anyhow::Error>(format!("Checks passed on a fresh Docker stack\n{report}"))
+            passed.push("public workflows".into());
+            Ok::<_, anyhow::Error>(format!(
+                "Checks passed on a fresh Docker stack\n{}\n{report}",
+                passed.join("  /  ")
+            ))
         }
         .await;
+        // Preserve progress when the next phase fails, keeping the original
+        // diagnostics last so a repair still receives the end of the error.
+        let result = result.map_err(|e| {
+            if passed.is_empty() {
+                e
+            } else {
+                e.context(format!("Stopped after passing {}", passed.join(", ")))
+            }
+        });
         let cleanup = self
             .call(&["down", "--volumes", "--remove-orphans", "--rmi", "local"])
             .await;
@@ -373,6 +406,18 @@ impl Stack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_copies_only_the_final_numeric_test_count() {
+        assert_eq!(
+            suite_summary("api", "Ran bad tests\nprivate context"),
+            "api"
+        );
+        assert_eq!(
+            suite_summary("api", "Ran 3 tests\nRan 16 tests in 3s\nOK"),
+            "api (16 tests)"
+        );
+    }
 
     #[test]
     fn flight_status_distinguishes_local_and_public_checks_without_echoing_arguments() {
