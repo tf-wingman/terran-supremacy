@@ -69,6 +69,11 @@ in the lower-left panel.
 | R3 | Hide the HUD for cinematic flight. Press a face button to restore it |
 | Options | Background, runtime, report archive, flight manual and view settings |
 
+On desktop, press **Options**, tap **D-pad up twice** to select **Toggle
+fullscreen**, then press **Cross**. Repeat to return to a window. In Chromium
+on Linux, **F11** toggles browser fullscreen. **R3** independently hides or
+restores the HUD in either client.
+
 In menus, use the D-pad to navigate, Cross to confirm and Circle to go back.
 During placement the D-pad makes small adjustments. A red preview means the
 hulls overlap or the position is invalid. Keyboard, mouse, voice and the
