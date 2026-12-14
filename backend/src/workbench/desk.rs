@@ -90,6 +90,7 @@ impl Desk {
             trial_address: self.stack.trial().address(),
             available: super::docker::available(&tree),
             runs: self.store.history().await?,
+            observations: Vec::new(),
             models,
         })
     }

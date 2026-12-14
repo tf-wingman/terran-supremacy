@@ -3,6 +3,7 @@ use crate::{Id, Station, project::Role};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 pub mod briefing;
+pub mod playtest;
 
 /// Independent service and module jobs share the workbench slots.
 pub const MAX_ACTIVE: usize = 5;
@@ -371,6 +372,8 @@ pub struct Board {
     /// Optional actions supported by this approved version.
     #[serde(default)]
     pub available: Vec<Task>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observations: Vec<playtest::Observation>,
     pub runs: Vec<Run>,
     pub models: Vec<Model>,
 }
