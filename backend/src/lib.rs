@@ -22,6 +22,7 @@ use tower_http::services::ServeDir;
 #[derive(Clone)]
 struct Service {
     project: PathBuf,
+    slug: String,
     db: PgPool,
     changes: watch::Sender<i64>,
 }
@@ -36,18 +37,17 @@ fn internal(e: impl std::fmt::Display) -> Failure {
     )
 }
 
-async fn read(db: &PgPool) -> Result<Station, Failure> {
-    sqlx::query_scalar::<_, DbJson<Station>>(
-        "SELECT snapshot FROM orbit.station WHERE slug='meridian'",
-    )
-    .fetch_one(db)
-    .await
-    .map(|v| v.0)
-    .map_err(internal)
+async fn read(db: &PgPool, slug: &str) -> Result<Station, Failure> {
+    sqlx::query_scalar::<_, DbJson<Station>>("SELECT snapshot FROM orbit.station WHERE slug=$1")
+        .bind(slug)
+        .fetch_one(db)
+        .await
+        .map(|v| v.0)
+        .map_err(internal)
 }
 
 async fn snapshot(State(s): State<Service>) -> Result<Json<Station>, Failure> {
-    Ok(Json(read(&s.db).await?))
+    Ok(Json(read(&s.db, &s.slug).await?))
 }
 
 async fn edit(
@@ -56,8 +56,9 @@ async fn edit(
 ) -> Result<Json<Station>, Failure> {
     let mut tx = s.db.begin().await.map_err(internal)?;
     let mut city = sqlx::query_scalar::<_, DbJson<Station>>(
-        "SELECT snapshot FROM orbit.station WHERE slug='meridian' FOR UPDATE",
+        "SELECT snapshot FROM orbit.station WHERE slug=$1 FOR UPDATE",
     )
+    .bind(&s.slug)
     .fetch_one(&mut *tx)
     .await
     .map_err(internal)?
@@ -70,13 +71,14 @@ async fn edit(
     sqlx::query(
         "WITH updated AS (
         UPDATE orbit.station SET snapshot=$1, revision=$2, updated_at=now()
-        WHERE slug='meridian' RETURNING id,revision
+        WHERE slug=$4 RETURNING id,revision
     ) INSERT INTO orbit.construction(station_id,revision,command)
         SELECT id,revision,$3 FROM updated",
     )
     .bind(DbJson(&city))
     .bind(city.revision)
     .bind(DbJson(&command))
+    .bind(&s.slug)
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
@@ -92,7 +94,9 @@ async fn live(State(s): State<Service>, ws: WebSocketUpgrade) -> Response {
 async fn stream(s: Service, mut socket: WebSocket) {
     let mut changes = s.changes.subscribe();
     loop {
-        let Ok(city) = read(&s.db).await else { break };
+        let Ok(city) = read(&s.db, &s.slug).await else {
+            break;
+        };
         let Ok(payload) = serde_json::to_string(&city) else {
             break;
         };
@@ -152,8 +156,15 @@ pub async fn run() -> anyhow::Result<()> {
     };
     let db = PgPool::connect_with(options).await?;
     sqlx::migrate!().run(&db).await?;
-    sqlx::query("INSERT INTO orbit.station(slug,snapshot) VALUES('meridian',$1) ON CONFLICT(slug) DO NOTHING")
-        .bind(DbJson(Station::default())).execute(&db).await?;
+    let slug = env::var("TERRAN_STATION").unwrap_or_else(|_| "meridian".into());
+    anyhow::ensure!(station::valid_text(&slug, 64), "Invalid station key");
+    sqlx::query(
+        "INSERT INTO orbit.station(slug,snapshot) VALUES($1,$2) ON CONFLICT(slug) DO NOTHING",
+    )
+    .bind(&slug)
+    .bind(DbJson(Station::default()))
+    .execute(&db)
+    .await?;
     let project = env::var_os("TERRAN_PROJECT").map(PathBuf::from).unwrap_or(
         PathBuf::from(env::var("HOME")?).join(".local/share/terran-supremacy/port-meridian"),
     );
@@ -161,13 +172,14 @@ pub async fn run() -> anyhow::Result<()> {
     let s = Service {
         project: project.canonicalize()?,
         changes: watch::channel(
-            read(&db)
+            read(&db, &slug)
                 .await
                 .map_err(|(_, e)| anyhow::anyhow!(e))?
                 .revision,
         )
         .0,
         db,
+        slug,
     };
     let web = env::var_os("TERRAN_WEB")
         .map(PathBuf::from)

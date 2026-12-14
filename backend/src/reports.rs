@@ -15,7 +15,7 @@ pub(super) async fn create(
     let _slot = SLOTS
         .try_acquire()
         .map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "Both agents are busy"))?;
-    let city = read(&s.db).await?;
+    let city = read(&s.db, &s.slug).await?;
     let brief = city.brief(job).map_err(|e| (StatusCode::CONFLICT, e))?;
     let key = sqlx::query_scalar::<_, String>("SELECT uuidv7()::text")
         .fetch_one(&s.db)
@@ -49,9 +49,9 @@ pub(super) async fn create(
     let report = brief.report(text);
     let context = serde_json::json!({"design":brief.context,"request":job,"title":report.title});
     sqlx::query("INSERT INTO engineering.report(id,station_id,revision,subject,action,runtime,context,content)
-        SELECT $1::text::uuid,id,$2,$3,$4,$5,$6,$7 FROM orbit.station WHERE slug='meridian'")
+        SELECT $1::text::uuid,id,$2,$3,$4,$5,$6,$7 FROM orbit.station WHERE slug=$8")
         .bind(&key).bind(job.revision).bind(job.subject.map(i64::from)).bind(job.action.name()).bind(job.runtime.name())
-        .bind(context).bind(&report.content).execute(&s.db).await.map_err(internal)?;
+        .bind(context).bind(&report.content).bind(&s.slug).execute(&s.db).await.map_err(internal)?;
     Ok(Json((key, report)))
 }
 
@@ -67,13 +67,14 @@ fn decode((id, DbJson(request), title, content): Record) -> (String, Report) {
     )
 }
 const SELECT: &str = "SELECT r.id::text, r.context->'request', r.context->>'title', r.content
-    FROM engineering.report r JOIN orbit.station s ON r.station_id=s.id WHERE s.slug='meridian'";
+    FROM engineering.report r JOIN orbit.station s ON r.station_id=s.id WHERE s.slug=$1";
 
 pub(super) async fn archive(
     State(s): State<Service>,
 ) -> Result<Json<Vec<(String, Report)>>, Failure> {
     let records =
         sqlx::query_as::<_, Record>(&format!("{SELECT} ORDER BY r.created_at DESC LIMIT 24"))
+            .bind(&s.slug)
             .fetch_all(&s.db)
             .await
             .map_err(internal)?;
@@ -84,7 +85,8 @@ pub(super) async fn export(
     State(s): State<Service>,
     Path(id): Path<String>,
 ) -> Result<String, Failure> {
-    let row = sqlx::query_as::<_, Record>(&format!("{SELECT} AND r.id::text=$1"))
+    let row = sqlx::query_as::<_, Record>(&format!("{SELECT} AND r.id::text=$2"))
+        .bind(&s.slug)
         .bind(id)
         .fetch_optional(&s.db)
         .await
