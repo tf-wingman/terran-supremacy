@@ -447,12 +447,13 @@ impl Glass {
             let mut buttons = vec![
                 ("LEFT RIGHT", "Word"),
                 ("DOWN UP", "Extend or shrink"),
+                ("L1 R1", "5 words"),
                 ("X", "Replace"),
                 ("T", "Spell name"),
                 ("O", "Back"),
             ];
             if sel.revised(None).is_some() {
-                buttons.insert(4, ("S", "Delete"));
+                buttons.insert(5, ("S", "Delete"));
             }
             self.legend(&buttons);
         } else if review {
@@ -490,7 +491,17 @@ impl Glass {
             );
             self.legend(&[("X", "Stop recording"), ("O", "Cancel")]);
         } else if d.error.is_some() {
-            self.legend(&[("X", "Retry"), ("O", "Cancel")]);
+            self.legend(&[
+                ("X", "Retry"),
+                (
+                    "O",
+                    if d.selection.is_some() {
+                        "Back to selection"
+                    } else {
+                        "Cancel"
+                    },
+                ),
+            ]);
         } else {
             self.legend(&[("O", "Cancel")]);
         }

@@ -38,7 +38,7 @@ Record a constraint on the project when it should apply to every team. An instru
 
 ### Correct words with the controller
 
-At **Review transcript**, tap Right to start at the first word or Left for the final word. Move left or right to choose a word. Down extends the selection and Up shrinks it. **Cross** records a replacement. **Square** deletes the selected words if text would remain. **Circle** leaves the selection. Check punctuation, names and numbers before accepting.
+At **Review transcript**, tap Right to start at the first word or Left for the final word. Move left or right to choose a word. Use L1 and R1 to jump five words. Down extends the selection and Up shrinks it. **Cross** records a replacement. **Square** deletes the selected words if text would remain. **Circle** during a replacement returns to the selected words. Press it again to leave the selection. Check punctuation, names and numbers before accepting.
 
 With words selected, **Triangle** starts spelling. Say “capital Echo, Victor, India, Lima” for “Evil”. Use “caps” or “lowercase” to change case and “dot”, “dash” or “underscore” for separators. Press **Cross** to stop spelling. At transcript review, **Triangle** undoes the last correction.
 

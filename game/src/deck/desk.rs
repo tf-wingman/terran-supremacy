@@ -373,12 +373,31 @@ impl Desk {
         }
         false
     }
+    fn back_from_correction(&mut self, mic: &mut Microphone) -> bool {
+        let Some(sel) = self.selection.as_mut() else {
+            return false;
+        };
+        mic.cancel();
+        self.phase = Phase::Idle;
+        self.error = None;
+        if self.draft.is_none() {
+            self.draft = Some(sel.text().to_owned());
+            sel.spelling = false;
+        } else {
+            self.selection = None;
+        }
+        true
+    }
     fn revise(&mut self, p: &Pad, mic: &mut Microphone) -> bool {
         let Some(text) = self.draft.as_deref() else {
             return false;
         };
         if let Some(sel) = &mut self.selection {
-            sel.step(p.x, p.y);
+            if p.cycle != 0 {
+                sel.jump(p.cycle);
+            } else {
+                sel.step(p.x, p.y);
+            }
             if p.cross || p.triangle {
                 sel.spelling = p.triangle;
                 self.draft = None;
@@ -612,14 +631,7 @@ impl Controls<'_, '_> {
             }
         }
         if !p.connected || p.circle || p.options {
-            if p.connected
-                && p.circle
-                && let Some(sel) = desk.selection.take()
-            {
-                mic.cancel();
-                desk.phase = Phase::Idle;
-                desk.error = None;
-                desk.draft = Some(sel.original());
+            if p.connected && p.circle && desk.back_from_correction(mic) {
                 return;
             }
             if desk.voice.is_some() {
@@ -1083,6 +1095,44 @@ mod tests {
         assert!(d.voice.is_none() && d.draft.is_none());
         d.enter(None, &s);
         assert!(d.panel.pending.is_none() && d.notes(&s).is_empty());
+    }
+    #[test]
+    fn jump_words_and_cancel_a_bad_replacement_without_losing_the_phrase() {
+        let text = "When I press the and new button keep the draft here.";
+        let mut d = Desk {
+            draft: Some(text.into()),
+            ..default()
+        };
+        let mut mic = Microphone::default();
+        let move_by = |d: &mut Desk, mic: &mut Microphone, x, y, cycle| {
+            assert!(d.revise(
+                &Pad {
+                    x,
+                    y,
+                    cycle,
+                    ..default()
+                },
+                mic
+            ));
+        };
+        move_by(&mut d, &mut mic, -1, 0, 0);
+        move_by(&mut d, &mut mic, 0, 0, -1);
+        move_by(&mut d, &mut mic, -1, 0, 0);
+        move_by(&mut d, &mut mic, 0, 1, 0);
+        assert_eq!(d.selection.as_ref().unwrap().parts().1, "and new");
+        d.draft = None;
+        d.error = Some("Try again".into());
+        d.selection.as_mut().unwrap().spelling = true;
+        assert!(d.back_from_correction(&mut mic));
+        assert_eq!(d.draft.as_deref(), Some(text));
+        let selection = d.selection.as_ref().unwrap();
+        assert_eq!(selection.parts().1, "and new");
+        assert!(!selection.spelling && d.error.is_none());
+        move_by(&mut d, &mut mic, 0, 0, -1);
+        assert_eq!(d.selection.as_ref().unwrap().parts().1, "When");
+        assert!(d.back_from_correction(&mut mic));
+        assert!(d.selection.is_none());
+        assert!(!d.back_from_correction(&mut mic));
     }
     #[test]
     fn deleting_a_misheard_word_and_undoing_stays_in_review() {

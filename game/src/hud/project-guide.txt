@@ -15,7 +15,7 @@ Highlight a service, module or link and press Square. Speak one short requiremen
 Example for a connection
 “Send only my selected text after I confirm. Ask again if I change projects.”
 
-To correct a word, move left or right on the transcript. Down and up extend or shrink the selection. Cross records its replacement. Triangle spells a name with radio words. Square deletes the selected words. You can edit a saved rule by opening it and choosing Edit.
+To correct a word, move left or right on the transcript. L1 and R1 skip five words. Down and up extend or shrink the selection. Cross records its replacement. Triangle spells a name with radio words. Square deletes the selected words. You can edit a saved rule by opening it and choosing Edit.
 
 Read and build
 

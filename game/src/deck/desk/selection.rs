@@ -30,6 +30,17 @@ impl Selection {
             spelling: false,
         })
     }
+    pub fn jump(&mut self, direction: i32) {
+        let end = self.spans.len() - 1;
+        self.first = self
+            .first
+            .saturating_add_signed(5 * direction.signum() as isize)
+            .min(end);
+        self.last = self.first;
+    }
+    pub fn text(&self) -> &str {
+        &self.original
+    }
     pub fn step(&mut self, x: i32, y: i32) {
         if x != 0 {
             self.first = (self.first as i32 + x).rem_euclid(self.spans.len() as i32) as usize;
