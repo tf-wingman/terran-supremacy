@@ -233,6 +233,30 @@ impl Flight {
         self.pivot = Vec3::from(node.position);
         self.distance = framing(node.kind, node.modules.len(), self.rotation(), 1.6, 0.);
     }
+    /// Include the full build site when moving a grown service. Leave more
+    /// room below it for the placement status and the controller legend.
+    fn move_eye(&mut self, kind: Kind, count: usize, aspect: f32) -> Vec3 {
+        let r = self.rotation();
+        let extent = Vec3::from(kind.clearance(count));
+        let slope = (0.77_f32 * 0.5).tan();
+        let lift = 0.1;
+        let mut d = 18.0_f32;
+        for i in 0..8 {
+            let mut corner = extent;
+            for j in 0..3 {
+                if i & (1 << j) != 0 {
+                    corner[j] *= -1.;
+                }
+            }
+            let v = r.inverse() * corner;
+            d = d.max(v.x.abs() / (0.91 * aspect * slope) + v.z);
+            d = d.max((v.y / slope + 0.8 * v.z) / (0.8 - lift));
+            d = d.max((-v.y / slope + 0.59 * v.z) / (0.59 + lift));
+        }
+        self.distance = d;
+        self.pivot + r * Vec3::new(0., -lift * slope * d, d)
+    }
+
     pub fn cycle(&mut self, city: &Station, step: i32) {
         let n = city.structures.len() as i32;
         if n == 0 {
@@ -345,7 +369,15 @@ pub fn track(
         rig.light_frame(preview.sky.unwrap_or(city.0.sky));
         rig.fit(&city.0, window.width() / window.height().max(1.), lens.fov);
     }
-    let target = rig.position();
+    let target = if let Some(ghost) = preview.placement
+        && let Some(service) = ghost.moving.and_then(|id| city.0.get(id))
+    {
+        let aspect = (window.width() / window.height().max(1.)).max(0.1);
+        rig.pivot = ghost.position;
+        rig.move_eye(service.kind, service.modules.len(), aspect)
+    } else {
+        rig.position()
+    };
     pose.translation = pose.translation.lerp(target, fraction);
     pose.rotation = pose.rotation.slerp(rig.rotation(), fraction);
 }
@@ -417,6 +449,32 @@ mod tests {
             0.05,
         );
         assert!(f.locked);
+    }
+    #[test]
+    fn moving_expanded_services_keeps_their_corners_outside_the_legend() {
+        for kind in Kind::ALL {
+            let n = station::MAX_MODULES;
+            let half = Vec3::from(kind.clearance(n));
+            let mut flight = Flight::default();
+            for (yaw, pitch) in [(0., 0.2), (0.77, 0.57), (-1.91, -0.84), (2.4, 1.48)] {
+                flight.yaw = yaw;
+                flight.pitch = pitch;
+                for aspect in [1., 16. / 9., 2.34] {
+                    let eye = flight.move_eye(kind, n, aspect);
+                    for x in [-half.x, half.x] {
+                        for y in [-half.y, half.y] {
+                            for z in [-half.z, half.z] {
+                                let p = flight.rotation().inverse()
+                                    * (flight.pivot + Vec3::new(x, y, z) - eye);
+                                let image = p.truncate() / (-p.z * (0.77_f32 * 0.5).tan());
+                                assert!(p.z < 0. && image.x.abs() < 0.92 * aspect);
+                                assert!((-0.6..0.81).contains(&image.y));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn focusing_a_service_accounts_for_growth() {
