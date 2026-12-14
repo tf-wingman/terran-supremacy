@@ -325,7 +325,7 @@ impl Controls<'_, '_> {
             return;
         }
         if desk.panel.reader.is_some() {
-            self.jobs.read(&mut desk.panel, p, dt);
+            self.jobs.read(desk, s, p, dt);
             return;
         }
         if !p.connected || p.circle || p.options {

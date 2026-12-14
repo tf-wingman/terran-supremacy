@@ -80,6 +80,8 @@ Use Up and Down to select a file. Left and Right jump ten files. Cross opens the
 
 ### Run the disposable checks
 
+To repair a particular check, select the service or module to work on in **Codex**, then press Triangle to enter **Runs**. Open an image build, deployment, test, log or code audit. Press Triangle from **Summary** to attach that report to a repair. Check the displayed scope and source, add an optional spoken instruction with Square, then press Cross to dispatch. Circle backs out. The worker receives the selected diagnostic and the latest approved files. The ordinary **Fix failures** action uses the three most recent diagnostics.
+
 **Docker → Run tests** starts fresh containers and volumes separate from the preview. For PostgreSQL it installs the canonical schema and, when a migrations directory is present, builds another database from the migrations. It compares the schema dumps. Include tests for required lookup values in `backend/db/tests/*.sql`. The IDE runs each test against both installation paths. A schema dump alone cannot verify seed data.
 
 Use **Docker → Check images** to build the approved sources without starting the services. This catches compilation and dependency errors before every team has finished. The result goes to Runs and the next repair job can read it.

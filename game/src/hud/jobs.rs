@@ -301,6 +301,26 @@ impl Glass {
             if let Some(note) = p.pending.as_ref().and_then(|r| r.instruction.as_ref()) {
                 body = format!("This run only   /   {note}");
             }
+            if let Some(id) = p.pending.as_ref().and_then(|r| r.repair_from.as_ref()) {
+                let description = runs.iter().find(|r| r.id == *id).map_or_else(
+                    || shorten(id, 13),
+                    |r| {
+                        format!(
+                            "{}   /   R{:03}   /   {}",
+                            r.job.task.name(),
+                            r.job.revision,
+                            r.source
+                                .as_deref()
+                                .map(|s| shorten(s, 13))
+                                .unwrap_or_else(|| "Unknown source".into())
+                        )
+                    },
+                );
+                if p.pending.as_ref().is_some_and(|r| r.instruction.is_none()) {
+                    body = "Propose a fix using this report and the latest approved files.".into();
+                }
+                body = format!("Attached   /   {description}\n{body}");
+            }
             (
                 label,
                 format!("{}    /    {}", shorten(scope, 24), dest),

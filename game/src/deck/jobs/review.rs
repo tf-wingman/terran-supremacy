@@ -102,6 +102,18 @@ impl Reader {
                 .as_ref()
                 .is_some_and(|r| r.run.status == Status::Proposed)
     }
+    pub fn repair_target(&self) -> Option<&str> {
+        let run = &self.report.as_ref()?.run;
+        (self.tab == 0
+            && !self.loading
+            && self.confirm.is_none()
+            && matches!(run.status, Status::Failed | Status::Succeeded)
+            && matches!(
+                run.job.task,
+                Task::Images | Task::Test | Task::Build | Task::Logs | Task::Review
+            ))
+        .then_some(run.id.as_str())
+    }
     pub fn alternative(&self) -> Option<Decision> {
         let r = &self.report.as_ref()?.run;
         match r.status {
@@ -244,7 +256,8 @@ impl Review {
 }
 
 impl Jobs {
-    pub fn read(&mut self, panel: &mut Panel, p: &Pad, dt: f32) {
+    pub fn read(&mut self, d: &mut desk::Desk, s: &Station, p: &Pad, dt: f32) {
+        let panel = &mut d.panel;
         let Some(reader) = &mut panel.reader else {
             return;
         };
@@ -258,6 +271,23 @@ impl Jobs {
             if reader.confirm.take().is_none() && (p.circle || p.options) {
                 panel.reader = None;
                 self.review.details = None;
+            }
+            return;
+        }
+        if p.triangle
+            && let Some(id) = reader.repair_target().map(str::to_owned)
+        {
+            panel.reader = None;
+            panel.error = None;
+            panel.tab = Tab::Codex;
+            d.row = panel
+                .tasks()
+                .iter()
+                .position(|t| *t == Task::Repair)
+                .unwrap();
+            panel.select(d.row, s.revision, d.scope);
+            if let Some(request) = &mut panel.pending {
+                request.repair_from = Some(id);
             }
             return;
         }
@@ -414,6 +444,47 @@ mod tests {
         assert_eq!(r.lines[r.scroll as usize], "--- b");
         assert_eq!(r.current_file(), Some(1));
         assert!(r.picker.is_none() && r.confirm.is_none());
+    }
+    #[test]
+    fn preparing_a_repair_keeps_the_chosen_module_and_requires_confirmation() {
+        let mut d = desk::Desk::default();
+        let mut jobs = Jobs::default();
+        let s = Station::workspace();
+        d.scope = Some(2);
+        d.panel.module = Some("Editor".into());
+        d.panel.update(Board {
+            models: vec![Model {
+                id: "model".into(),
+                efforts: vec!["medium".into()],
+            }],
+            ..default()
+        });
+        let mut check = report(Status::Failed);
+        check.run.job.task = Task::Images;
+        check.run.id = "00000000-0000-0000-0000-000000000003".into();
+        let mut r = Reader::default();
+        r.open(check.clone());
+        d.panel.reader = Some(r);
+        jobs.read(
+            &mut d,
+            &s,
+            &Pad {
+                connected: true,
+                triangle: true,
+                cross: true,
+                ..default()
+            },
+            0.,
+        );
+        let pending = d.panel.pending.as_ref().unwrap();
+        assert_eq!(pending.job.task, Task::Repair);
+        assert_eq!(pending.job.subject, Some(2));
+        assert_eq!(pending.job.module.as_deref(), Some("Editor"));
+        assert_eq!(pending.repair_from.as_ref(), Some(&check.run.id));
+        assert!(jobs.launched.is_none() && d.panel.reader.is_none());
+        let mut r = Reader::default();
+        r.open(report(Status::Proposed));
+        assert!(r.repair_target().is_none());
     }
     #[test]
     fn docker_operations_cannot_be_canceled() {
