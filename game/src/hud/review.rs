@@ -17,7 +17,7 @@ fn paint_diff(line: &str) -> C {
 }
 
 impl Glass {
-    pub(super) fn review(&self, r: &Reader, revision: i64) {
+    pub(super) fn review(&self, r: &Reader, revision: i64, current: &str) {
         let w = 1100.;
         let h = self.h - 191.;
         let x = (self.w - w) * 0.5;
@@ -66,6 +66,23 @@ impl Glass {
             },
         );
         let visible = ((h - 130.) / 20.).floor() as usize;
+        if let Some(source) = &run.source {
+            let matches = source == current;
+            let tag = if matches {
+                "CURRENT INPUT"
+            } else {
+                "EARLIER INPUT"
+            };
+            let short: String = source.chars().take(12).collect();
+            self.text(
+                x + w - 246.,
+                y + 84.,
+                A::RIGHT_CENTER,
+                &format!("{tag}   /   {short}"),
+                14.,
+                if matches { MINT } else { GOLD },
+            );
+        }
         let start = (r.scroll as usize).min(r.lines.len().saturating_sub(visible));
         for (i, tab) in TABS.iter().enumerate() {
             let a = x + 25. + i as f32 * 130.;

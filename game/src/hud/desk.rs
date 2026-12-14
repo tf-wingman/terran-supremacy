@@ -8,7 +8,7 @@ use crate::{
 impl Glass {
     pub(super) fn desk(&self, d: &Desk, s: &Station) {
         if let Some(reader) = &d.panel.reader {
-            self.review(reader, s.revision);
+            self.review(reader, s.revision, &d.panel.board.source);
             return;
         }
         let x = 37.;

@@ -175,11 +175,29 @@ impl Glass {
                         shorten(&r.scope, 22),
                         r.status.name()
                     ),
-                    format!(
-                        "{}\n{} changed files",
-                        shorten(&r.activity, 120),
-                        r.files.len()
-                    ),
+                    {
+                        let activity = shorten(&r.activity, 100);
+                        let changes = if r.status == Status::Running {
+                            String::new()
+                        } else {
+                            format!("{} changed files   /   ", r.files.len())
+                        };
+                        let hash = r.source.as_deref().map_or_else(
+                            || "Untracked input".to_string(),
+                            |id| {
+                                format!(
+                                    "{} input   {}",
+                                    if id == p.board.source {
+                                        "Current"
+                                    } else {
+                                        "Earlier"
+                                    },
+                                    id.chars().take(12).collect::<String>()
+                                )
+                            },
+                        );
+                        format!("{activity}\n{changes}{hash}")
+                    },
                 )
             } else {
                 (
