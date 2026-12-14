@@ -12,6 +12,12 @@ In **Brief**, use **Name project** and say “Evil Cat.” Press Cross to start,
 
 Choose **Add requirement** or press Square in the brief. Speak one idea per take. Check critical words, lists, names and quantities before accepting. To remove an incorrect note, select the row, press Cross, read the complete note and press Square to confirm removal. A change elsewhere in the station cancels a pending note removal.
 
+### Correct a few words
+
+At **Review transcript**, tap D-pad Right to select the first word or Left to start from the end. Left and Right move the highlight. Down extends it by one word, Up shrinks it. Press Cross to say the replacement and Cross again to stop. Circle returns to the original transcript. Square while selecting deletes the highlighted words, provided some text would remain. Triangle undoes the most recent correction.
+
+Read the complete result before accepting. Changing a selection, recording, deleting and undoing are draft operations. The correction uses the old phrase's ending punctuation. Capitalization still comes from the recognizer, so double-check identifiers. The same controls work for one-run instructions.
+
 ### Map responsibilities to structures
 
 Use L1 or R1 to select a service. Look at its name and source folder. Select **Install module**, speak a short name and accept it after review. The same motion grows the object and adds a responsibility to its software description. Equipment can be refitted independently.

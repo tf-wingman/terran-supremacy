@@ -32,3 +32,9 @@ The starting workspace contained zero files. At revision 20 the graph had five s
 **Decision.** Discard this baseline through the IDE and retain its architecture and accepted notes. The missing workflows, local-file behavior and model architecture justify a new implementation. The next pass needs a reviewed contract, service-specific speech, distinct module responsibilities and browser checks covering the full product.
 
 **Reset check.** After the controller confirmation, the managed directory was empty. No containers, volumes, networks or locally built images for the first deployment remained. The graph and requirements survived. Old run records still described the experiment, with the patches cleared. The next trial therefore starts from the same user intent with no inherited source files.
+
+## Trial 2 • Shared contracts and editor teams
+
+**Voice friction.** The recognizer produced “tablets” for “templates” and “renovations” for credit reservations. “Starter layouts” and “credit holds” worked. A busy team needs to fix two words without losing the rest of the note.
+
+In a live desktop check at revision 80, “seeded layouts” became “seated layouts.” The operator first deleted “with audio” and restored it with Triangle. They then selected the two incorrect words with the D-pad and dictated “different layouts for each random seed.” The server still had revision 80. One press of Cross saved the corrected sentence to the Media Generation module as revision 81. The transcript kept a capital D from the second take. The operator can judge this on the combined draft before committing it.
