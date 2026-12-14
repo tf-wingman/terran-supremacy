@@ -96,17 +96,7 @@ impl Store {
             .fetch_one(&self.db)
             .await?
             .0;
-        let (prompt,message,Json(changes)) = sqlx::query_as::<_,(String,String,Json<Vec<Change>>)>(
-            "SELECT prompt,message,patch FROM engineering.run WHERE workspace_id=$1::text::uuid AND id::text=$2")
-            .bind(&self.id).bind(key).fetch_one(&self.db).await?;
-        let (diff, sections) = Change::render(&changes);
-        Ok(Report {
-            run,
-            prompt,
-            message,
-            diff,
-            sections,
-        })
+        Ok(Report { run })
     }
 
     /// Research is attached explicitly. Never turn a speculative finding into
@@ -304,14 +294,16 @@ mod tests {
             .await?;
         assert_eq!(store.history().await?[0].status, Status::Proposed);
         let report = store.report(&id).await?;
-        assert!(report.diff.contains("+example"));
-        assert_eq!(report.prompt, "Test note");
+        let public = serde_json::to_string(&report)?;
+        for private in ["example", "Test note", "diff", "prompt", "sections"] {
+            assert!(!public.contains(private), "{private}");
+        }
         assert!(!root.join("demo.txt").exists());
         store.publish(Some(&id)).await?;
         assert!(store.publish(Some(&id)).await.is_err());
         assert_eq!(std::fs::read_to_string(root.join("demo.txt"))?, "example");
         store.publish(None).await?;
-        assert!(store.report(&id).await?.diff.is_empty());
+        assert_eq!(store.report(&id).await?.run.status, Status::Applied);
         assert_eq!(store.tree().await?, Tree::default());
         assert!(!root.join("demo.txt").exists());
         assert_eq!(store.history().await?[0].status, Status::Applied);

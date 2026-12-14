@@ -247,10 +247,6 @@ mod tests {
                 activity: String::new(),
                 files: vec!["a".into(), "b".into()],
             },
-            message: "Review".into(),
-            prompt: "Input".into(),
-            sections: vec![],
-            diff: format!("--- a\n+++ a\n+{}\n--- b\n+++ b\n", "★".repeat(190)),
         }
     }
     #[test]
@@ -309,10 +305,12 @@ mod tests {
                 draft.run.job.task = task;
                 draft.run.files = vec!["frontend/SECRET.ts".into(), "backend/db/SECRET.sql".into()];
                 draft.run.activity = "SECRET".into();
-                draft.message = "SECRET".into();
-                draft.diff = "SECRET".into();
-                draft.prompt = "SECRET".into();
-                r.open(draft);
+                // A previous server may still include all of these fields.
+                let mut old = serde_json::to_value(draft).unwrap();
+                for key in ["message", "prompt", "diff", "sections"] {
+                    old[key] = "SECRET".into();
+                }
+                r.open(serde_json::from_value(old).unwrap());
                 for _ in 0..TABS.len() {
                     assert!(!r.lines.is_empty() && !r.lines.join(" ").contains("SECRET"));
                     r.input(&Pad { x: 1, ..default() }, 0.);
