@@ -1,3 +1,4 @@
+mod release;
 use super::*;
 use crate::deck::{desk::Desk, jobs::Tab};
 use station::{
@@ -399,6 +400,9 @@ impl Glass {
             / self.k;
         let height = (lines + 130.).max(228.);
         let y = self.h - height - 78.;
+        if p.tab == Tab::Docker {
+            self.release_status(&p.board, x, y - 14., w);
+        }
         self.pane(x, y, w, height);
         self.text(
             x + 25.,
