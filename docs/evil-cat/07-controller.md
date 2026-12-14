@@ -70,6 +70,17 @@ The workbench has five slots. A team busy with the shared service must finish be
 
 The orbital overview counts active jobs and outstanding reviews on each station, including its modules. The central display also counts jobs that cover the whole project. Triangle twice returns to the detailed run list.
 
+### Split one audit across owners
+
+Open **Whole project → Runs**. Read a finished audit or Docker report. On its Summary press Triangle to attach that specific report to **Fix failures**. Check the source fingerprint. If other work has landed, ask the workers to verify each finding against the current files.
+
+1. At confirmation, Square records one instruction for all selected workers. For example, say “Verify the attached audit. Fix the issues in your service and add regression tests. Leave the database migration for later.” Review the transcript and accept it with Cross.
+2. Press **L3** to split the assignment. Starting in Whole project lists service owners. Starting with Web lists the individual editors. Choose a whole service for problems that also touch shared files. A single module already has one owner.
+3. Use Up and Down to navigate. Cross toggles each owner. Choose API, Web and Worker for a defect spanning the UI, job API and queue consumer. Square shows the exact set, model and effort. Circle backs up. Circle again cancels the group.
+4. Press Cross to start the jobs. Inspect **Input** on each run to see the shared audit and the accepted speech. Each worker receives its own write scope, reads the approved files and returns a separate proposal. Inspect the handoffs before applying them. Run the disposable suite on the combined result.
+
+Each request starts independently. A busy owner or a changed source can prevent dispatch. Check Runs before retrying a failed start. No worker sees another worker's unapproved edits.
+
 ### Review a large change
 
 The **Runs** tab shows each module and its action on separate lines, with the status and elapsed time alongside. Press Square to jump to the next proposal awaiting review. This skips active jobs and completed decisions, wraps to the newest proposal and leaves the decision to you.
