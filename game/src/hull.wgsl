@@ -8,27 +8,35 @@ fn random(p:vec2<f32>)->f32 {
     return fract((h.x+h.z)*h.y);
 }
 
-// Analytic widths keep the cell interconnects from scintillating in orbit.
-fn conductor(p:vec2<f32>, footprint:vec2<f32>, width:vec2<f32>)->f32 {
-    let d=abs(fract(p+0.5)-0.5);
-    let wire=1.-smoothstep(width-0.5*footprint,width+0.5*footprint,d);
-    let filtered=mix(wire,2.*width,smoothstep(vec2(0.21),vec2(0.83),footprint));
-    return max(filtered.x,filtered.y);
+// Integrate the area of repeating bus bars covered by a pixel. The
+// unresolved cell field converges to the average amount of metal.
+fn stripe_area(p:vec2<f32>, span:vec2<f32>)->vec2<f32> {
+    return floor(p)*span+min(fract(p),span);
 }
 
-fn cells(pos:vec2<f32>, footprint:vec2<f32>, grazing:f32)->vec3<f32> {
-    let q=pos*vec2(32.,48.);
-    let fw=max(footprint*vec2(32.,48.),vec2(0.001));
-    let resolved=1.-smoothstep(0.26,0.85,max(fw.x,fw.y));
-    let wafer=fract(q)-0.5;
-    let corners=smoothstep(0.87,0.945,abs(wafer.x)+abs(wafer.y))*resolved;
+fn conductor(p:vec2<f32>, footprint:vec2<f32>, width:vec2<f32>)->f32 {
+    let fw=max(footprint,vec2(0.001));
+    let a=stripe_area(p+width+fw*0.5,2.*width);
+    let b=stripe_area(p+width-fw*0.5,2.*width);
+    let wire=clamp((a-b)/fw,vec2(0.),vec2(1.));
+    return wire.x+wire.y-wire.x*wire.y;
+}
+
+// One UV unit is one cell. Silver interconnects group strings, while
+// amber insulation shows through the chamfers of the individual cells.
+fn cells(q:vec2<f32>,fw:vec2<f32>,grazing:f32)->vec3<f32> {
+    let resolved=1.-smoothstep(0.24,0.84,max(fw.x,fw.y));
+    let wafer=abs(fract(q)-0.5);
+    let corners=smoothstep(0.87,0.96,wafer.x+wafer.y)*resolved;
     let variation=(random(floor(q))-0.5)*resolved;
-    let film=mix(vec3(0.008,0.031,0.092),vec3(0.029,0.051,0.184),0.58+variation+grazing);
-    let isolation=conductor(q,fw,vec2(0.015,0.019));
-    let bus=conductor(q/vec2(5.,6.),fw/vec2(5.,6.),vec2(0.013,0.01));
-    let contact=conductor(q*vec2(3.,1.),fw*vec2(3.,1.),vec2(0.014,0.012));
-    let silicon=mix(film,vec3(0.26,0.37,0.5),0.24*contact);
-    return mix(mix(silicon,vec3(0.23,0.15,0.059),max(isolation,corners)),vec3(0.4,0.47,0.54),bus);
+    let coat=clamp(0.43+variation*0.8+grazing,0.,1.);
+    let film=mix(vec3(0.003,0.008,0.022),vec3(0.014,0.042,0.126),coat);
+    let isolation=conductor(q,fw,vec2(0.012,0.016));
+    let bus=conductor(q/vec2(4.,6.),fw/vec2(4.,6.),vec2(0.009,0.008));
+    let contact=conductor(q*vec2(3.,1.),fw*vec2(3.,1.),vec2(0.018,0.));
+    let silicon=mix(film,vec3(0.16,0.24,0.32),0.38*contact);
+    let wafer_gap=mix(silicon,vec3(0.28,0.109,0.014),max(isolation,corners));
+    return mix(wafer_gap,vec3(0.38,0.43,0.49),bus);
 }
 
 // Faceted, creased thermal film. Use surface-space coordinates so folds
@@ -94,10 +102,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let sheen=(0.1+flare*1.18)*(0.1+direct);
         lit=paint*(light*(0.29+folds)+glint+sheen)+vec3(1.,0.72,0.3)*sheen*0.23;
     } else if finish< -4.5 {
-        let circuit=conductor(pos*vec2(6.4,8.),footprint*vec2(6.4,8.),vec2(0.022));
+        let circuit=conductor(pos/vec2(4.,6.),footprint/vec2(4.,6.),vec2(0.019));
         // Amber substrate shows through the gaps behind the dark cell strings.
         let through=max(0.,-dot(n,sun));
-        let gaps=conductor(pos*vec2(32.,48.),footprint*vec2(32.,48.),vec2(0.024,0.029));
+        let gaps=conductor(pos,footprint,vec2(0.036,0.043));
         let transmitted=paint*through*(0.16+1.08*gaps);
         lit=mix(paint*light+transmitted,vec3(0.026,0.019,0.027)*light,circuit)+glint*0.19;
     } else if finish< -3.5 {
@@ -108,7 +116,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         lit=paint*(0.22+4.*pow(phase,10.))+vec3(1.5)*pow(phase,38.);
     } else if finish< -1.5 {
         let cell=cells(pos,footprint,fresnel);
-        lit=cell*(0.26+light*vec3(0.41,0.68,1.18))+glint*0.12+rim;
+        let glass=vec3(1.,1.09,1.21)*(0.032+0.29*fresnel);
+        lit=cell*(0.14+light*vec3(0.53,0.72,1.12))+glass*(glint+rim);
     } else if finish< -0.5 {
         lit=paint*(0.47+0.32*light)+glint+vec3(0.055,0.133,0.184)*pow(bounce,4.);
     }

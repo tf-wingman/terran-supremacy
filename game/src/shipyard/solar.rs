@@ -41,6 +41,10 @@ impl Yard {
             }
         }
         let rows = (length / 0.31).round().max(2.) as usize;
+        // Each fold carries an integer number of strings. Keep cells and
+        // rear contacts in registration, including on the mirrored blanket.
+        let columns = (2. * half / 0.123).round().max(1.) * 4.;
+        let per_fold = (length / rows as f32 / 0.127).round().max(1.) * 6.;
         for side in [-1., 1.] {
             let center = Vec3::X * ((edge + gap) * 0.5 * side);
             for x in [gap, edge] {
@@ -60,8 +64,26 @@ impl Yard {
                 let y = Vec3::Y * (length / rows as f32 * 0.5 - 0.003);
                 let p = middle + Vec3::Z * thick * 0.5;
                 let q = middle - Vec3::Z * thick * 0.5;
+                let start = self.uv.len();
                 self.quad(p - x - y, p + x - y, p + x + y, p - x + y, PHOTOVOLTAIC);
                 self.quad(q + x - y, q - x - y, q - x + y, q + x + y, BACKSHEET);
+                let [u, v] = if side > 0. {
+                    [0., columns]
+                } else {
+                    [columns, 0.]
+                };
+                let t = per_fold * i as f32;
+                let top = t + per_fold;
+                self.uv[start..].copy_from_slice(&[
+                    [u, t],
+                    [v, t],
+                    [v, top],
+                    [u, top],
+                    [v, t],
+                    [u, t],
+                    [u, top],
+                    [v, top],
+                ]);
                 // Transverse hinges close the folds and carry the jumpers.
                 self.panel(middle - y, Vec3::new(half * 2., 0.009, 0.013), HARNESS);
                 for sign in [-1., 1.] {
@@ -98,5 +120,17 @@ mod tests {
             }
         }
         assert_eq!(cells, 8 * 2 * 4);
+        for (i, face) in y.colors.iter().enumerate() {
+            if *face == PHOTOVOLTAIC {
+                let [u, v] = y.uv[i];
+                assert_eq!(u % 4., 0.);
+                assert_eq!(v % 6., 0.);
+                // The next quad is wound in reverse on the other side.
+                let back = (i ^ 1) + 4;
+                assert_eq!(y.colors[back], BACKSHEET);
+                assert_eq!(y.uv[i], y.uv[back]);
+                assert_eq!(y.pos[i][..2], y.pos[back][..2]);
+            }
+        }
     }
 }
