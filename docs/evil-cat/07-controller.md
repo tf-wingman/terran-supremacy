@@ -56,6 +56,12 @@ For the baseline choose **Whole project → Codex → Implement**. Check the dis
 4. **Audit code** reads the project and reports findings. **Fix failures** also receives recent test, build, audit and log output. Choose the smallest service that can own the repair. Choose the project when the fix crosses folders.
 5. Use **Docker → Run tests** for a temporary deployment with fresh data. Check the output in Runs. **Build and start** publishes the user-facing website on the displayed loopback address. **Inspect logs** retrieves service output. **Stop containers** preserves the persistent data.
 
+### Give one agent a short instruction
+
+Use the **Brief** for behavior the product should keep. Use a run instruction for a particular investigation. For example, choose Web, press L3 until Motion appears, then choose **Codex → Fix failures**. At the confirmation screen press Square. Say “The second shot disappears after I switch projects and come back. Check that save.” Stop with Cross. Read the transcript and press Cross to attach it. The screen returns to the confirmation with the instruction, scope and model. Cross starts the worker. Square replaces the instruction. Circle backs out.
+
+The instruction stays in the run's **Input** for review. It never becomes a station requirement. Subsequent workers can still see the applied change or diagnostic results. To hand down a rule such as “save each shot's duration,” add it to Motion in the brief. Keep secrets and personal data out of both kinds of speech.
+
 ## Decide whether the trial survives
 
 Create something and try to use it in the next tool. Can a generation survive a refresh and become a shot? Does an exported file open outside the editor? Can someone change a post and return to it? Does a second project stay independent? Check a narrow laptop as well as a larger screen. Record missing behavior, confusing controls and speech errors separately.
