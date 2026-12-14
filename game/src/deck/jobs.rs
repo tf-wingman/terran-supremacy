@@ -141,6 +141,15 @@ impl Panel {
         use Task::*;
         match self.tab {
             Tab::Codex => &[Contract, Implement, Review, Repair, Shared],
+            Tab::Docker
+                if self
+                    .board
+                    .files
+                    .iter()
+                    .any(|p| p == "backend/db/upgrade.psql") =>
+            {
+                &[Build, Test, Logs, Stop, Images, Upgrade, Discard]
+            }
             Tab::Docker => &[Build, Test, Logs, Stop, Images, Discard],
             _ => &[],
         }
@@ -283,7 +292,7 @@ impl Jobs {
             if job.revision != s.revision {
                 panel.pending = None;
                 panel.error = Some("Station changed. Review again.".into());
-            } else if if job.task == Task::Discard {
+            } else if if matches!(job.task, Task::Discard | Task::Upgrade) {
                 p.square
             } else {
                 p.cross
@@ -366,6 +375,33 @@ mod tests {
         assert_eq!(job.task, Task::Discard);
     }
 
+    #[test]
+    fn a_database_driver_adds_a_separately_confirmed_upgrade() {
+        let mut d = desk::Desk::default();
+        d.panel.tab = Tab::Docker;
+        let s = Station::workspace();
+        let mut jobs = Jobs::default();
+        assert!(!d.panel.tasks().contains(&Task::Upgrade));
+        d.panel.board.files.push("backend/db/upgrade.psql".into());
+        let row = d
+            .panel
+            .tasks()
+            .iter()
+            .position(|t| *t == Task::Upgrade)
+            .unwrap();
+        d.panel.select(row, s.revision, Some(1));
+        jobs.action(
+            &mut d,
+            &s,
+            &Pad {
+                cross: true,
+                ..default()
+            },
+        );
+        let request = d.panel.pending.as_ref().unwrap();
+        assert!(jobs.launched.is_none() && request.job.subject.is_none());
+        assert_eq!(request.job.task, Task::Upgrade);
+    }
     #[test]
     fn discard_and_stale_revisions_do_not_launch_on_cross() {
         let mut d = desk::Desk::default();

@@ -16,6 +16,7 @@ pub enum Task {
     Build,
     Images,
     Test,
+    Upgrade,
     Logs,
     Stop,
     Discard,
@@ -32,6 +33,7 @@ impl Task {
             Self::Build => "Build and start",
             Self::Images => "Check images",
             Self::Test => "Run tests",
+            Self::Upgrade => "Upgrade and start",
             Self::Logs => "Inspect logs",
             Self::Stop => "Stop containers",
             Self::Discard => "Discard build",
@@ -356,6 +358,7 @@ mod tests {
             assert!(Task::Images.alongside(other));
             assert!(other.alongside(Task::Test));
             assert!(!other.alongside(Task::Discard));
+            assert!(!other.alongside(Task::Upgrade));
         }
         for other in [
             Task::Test,
@@ -363,6 +366,7 @@ mod tests {
             Task::Build,
             Task::Logs,
             Task::Stop,
+            Task::Upgrade,
             Task::Discard,
         ] {
             assert!(!Task::Test.alongside(other));

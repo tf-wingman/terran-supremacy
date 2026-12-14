@@ -14,7 +14,17 @@ use tokio::{
 
 const TAIL: usize = 16_384;
 const CHECK_SCHEMA: &str = include_str!("check-schema.sh");
+const UPGRADE: &str = include_str!("upgrade-postgres.sh");
 const BROWSER_IMAGE: &str = "frontend/checks/Dockerfile";
+
+fn add_upgrade_files(spec: &mut serde_json::Value) -> Result<()> {
+    let path = &mut spec["services"]["postgres"]["build"]["dockerfile_inline"];
+    let definition = path.as_str().context("Dock Postgres first")?;
+    *path = serde_json::json!(format!(
+        "{definition}COPY backend/db/*.sql backend/db/upgrade.psql /terran-db/\nCOPY backend/db/migrations/ /terran-db/migrations/\n"
+    ));
+    Ok(())
+}
 
 // Keep test browsers out of the serving images. Sharing the disposable
 // web container's network gives the test runner a localhost origin for
@@ -37,6 +47,7 @@ fn add_browser_suite(spec: &mut serde_json::Value, task: Task, tree: &Tree) {
 fn stage_label(args: &[&str]) -> &'static str {
     match args {
         ["exec", .., CHECK_SCHEMA] => "Compare schemas and run SQL tests",
+        ["exec", .., UPGRADE] => "Back up, rehearse and upgrade Postgres",
         ["run", .., "/app/backend/unit.py"] => "Run isolated API tests",
         ["run", .., "/app/worker/check.py"] => "Run isolated worker tests",
         ["exec", .., "/app/backend/check.py"] => "Test public workflows through Web",
@@ -241,6 +252,27 @@ impl Compose<'_> {
             .await
     }
 
+    async fn upgrade(&self) -> Result<String> {
+        // Leave the existing deployment running if the replacement cannot build.
+        self.call(&["build"]).await?;
+        self.call(&["down", "--remove-orphans"]).await?;
+        self.call(&[
+            "up",
+            "--wait",
+            "--no-deps",
+            "--wait-timeout",
+            "90",
+            "postgres",
+        ])
+        .await?;
+        let command = [
+            "exec", "-T", "--user", "postgres", "postgres", "sh", "-ec", UPGRADE,
+        ];
+        self.call(&command).await.context(
+            "Upgrade stopped. Application services remain offline. Inspect the last completed step before restarting",
+        )
+    }
+
     async fn check(&self, task: Task, tree: &Tree, spec: &serde_json::Value) -> Result<String> {
         self.call(&["down", "--volumes", "--remove-orphans"])
             .await?;
@@ -407,6 +439,9 @@ impl Stack {
         } else {
             self.spec(city, test)?
         };
+        if task == Task::Upgrade {
+            add_upgrade_files(&mut spec)?;
+        }
         add_browser_suite(&mut spec, task, tree);
         let stage = tree.stage(root)?;
         let mut docker = Compose {
@@ -421,10 +456,25 @@ impl Stack {
             progress,
         };
         match task {
-            Task::Build => {
-                let ps = docker.start().await?;
-                self.verify_web().await?;
-                Ok(format!("Running at {}\n{ps}", self.address()))
+            Task::Build | Task::Upgrade => {
+                let details = if task == Task::Upgrade {
+                    ensure!(
+                        tree.read("backend/db/upgrade.psql")
+                            .is_some_and(|s| !s.trim().is_empty()),
+                        "Review and apply backend/db/upgrade.psql before upgrading"
+                    );
+                    docker.upgrade().await? + "\n"
+                } else {
+                    String::new()
+                };
+                let ps = async {
+                    let ps = docker.start().await?;
+                    self.verify_web().await?;
+                    Ok::<_, anyhow::Error>(ps)
+                }
+                .await
+                .with_context(|| format!("{details}Application startup failed"))?;
+                Ok(format!("Running at {}\n{details}{ps}", self.address()))
             }
             Task::Images | Task::Test => docker.check(task, tree, &spec).await,
             Task::Logs => docker.call(&["logs", "--tail", "70"]).await,
@@ -458,6 +508,7 @@ mod tests {
         for task in [
             Task::Build,
             Task::Images,
+            Task::Upgrade,
             Task::Logs,
             Task::Stop,
             Task::Discard,
@@ -693,7 +744,11 @@ print('Ran 1 test')
     async fn upgrade_preserves_rows_and_rejects_a_bad_rehearsal() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let db = tmp.path().join("backend/db");
-        std::fs::create_dir_all(&db)?;
+        std::fs::create_dir_all(db.join("migrations"))?;
+        std::fs::write(
+            db.join("migrations/0002.sql"),
+            "ALTER TABLE example ADD COLUMN frames bigint;\n",
+        )?;
         std::fs::write(
             db.join("schema.sql"),
             "CREATE TABLE example (id integer, frames bigint);\n",
@@ -707,7 +762,7 @@ print('Ran 1 test')
     DELETE FROM example;
     ALTER TABLE example DROP COLUMN frames;
 \else
-    ALTER TABLE example ADD COLUMN frames bigint;
+    \ir migrations/0002.sql
 \endif
 "#,
         )?;
@@ -725,27 +780,59 @@ print('Ran 1 test')
             .unwrap();
         }
         let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut spec = stack.spec(&city, false)?;
+        spec["services"]
+            .as_object_mut()
+            .unwrap()
+            .retain(|name, _| name == "postgres");
+        add_upgrade_files(&mut spec)?;
         let docker = Compose {
             stack: &stack,
             dir: tmp.path(),
-            spec: serde_json::to_vec(&stack.spec(&city, true)?)?,
+            spec: serde_json::to_vec(&spec)?,
             name: stack.name.clone(),
             progress: &tx,
         };
-        let upgrade = include_str!("upgrade-postgres.sh");
-        let args = [
-            "exec", "-T", "--user", "postgres", "postgres", "sh", "-ec", upgrade,
-        ];
-        let outcome=async {
-            docker.call(&["up","--build","--wait","--wait-timeout","90","postgres"]).await?;
-            docker.call(&["exec","-T","postgres","psql","-X","-U","app","-c","ALTER TABLE example DROP COLUMN frames; INSERT INTO example VALUES (48020)"]).await?;
-            let ok=docker.call(&args).await?;
-            ensure!(ok.contains("Verified the upgraded") && ok.contains("before.dump"),"No verified backup");
-            ensure!(docker.call(&args).await.is_err(),"Drift must stop the upgrade");
-            let state=docker.call(&["exec","-T","postgres","psql","-XAt","-U","app","-c","SELECT id FROM example WHERE frames IS NULL; SELECT count(*) FROM pg_database WHERE datname LIKE 'terran_%'"]).await?;
-            ensure!(state.ends_with("48020\n0"),"Original data or temporary database mismatch");
+        let outcome = async {
+            docker
+                .call(&[
+                    "up",
+                    "--build",
+                    "--wait",
+                    "--wait-timeout",
+                    "90",
+                    "postgres",
+                ])
+                .await?;
+            let seed = "ALTER TABLE example DROP COLUMN frames; INSERT INTO example VALUES (48020)";
+            docker
+                .call(&[
+                    "exec", "-T", "postgres", "psql", "-X", "-U", "app", "-c", seed,
+                ])
+                .await?;
+            let ok = docker.upgrade().await?;
+            ensure!(
+                ok.contains("Verified the upgraded") && ok.contains("before.dump"),
+                "No verified backup"
+            );
+            ensure!(
+                docker.upgrade().await.is_err(),
+                "Drift must stop the upgrade"
+            );
+            let check = "SELECT id FROM example WHERE frames IS NULL;
+                SELECT count(*) FROM pg_database WHERE datname LIKE 'terran_%'";
+            let state = docker
+                .call(&[
+                    "exec", "-T", "postgres", "psql", "-XAt", "-U", "app", "-c", check,
+                ])
+                .await?;
+            ensure!(
+                state.ends_with("48020\n0"),
+                "Original data or temporary database mismatch"
+            );
             Ok(())
-        }.await;
+        }
+        .await;
         docker
             .call(&["down", "--volumes", "--remove-orphans", "--rmi", "local"])
             .await?;

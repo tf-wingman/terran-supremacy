@@ -269,7 +269,7 @@ mod tests {
             effort: "medium".into(),
         };
         let api = city.assignment(&job).unwrap();
-        for task in [Task::Contract, Task::Build, Task::Discard] {
+        for task in [Task::Contract, Task::Build, Task::Upgrade, Task::Discard] {
             job.task = task;
             job.subject = Some(1);
             assert!(city.assignment(&job).is_err());

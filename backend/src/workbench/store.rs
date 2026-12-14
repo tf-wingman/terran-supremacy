@@ -112,7 +112,7 @@ impl Store {
     pub async fn diagnostics(&self, selected: Option<&str>) -> Result<String> {
         let rows = sqlx::query_as::<_, (String,String)>(
             "SELECT concat(request->>'task',' / R',revision,' / ',status,' / source ',coalesce(request->>'source','unknown'),' / run ',id),right(message,CASE WHEN $2::text IS NULL THEN 6500 ELSE 16384 END) FROM engineering.run
-            WHERE workspace_id=$1::text::uuid AND request->>'task' IN ('Build','Images','Test','Review','Logs')
+            WHERE workspace_id=$1::text::uuid AND request->>'task' IN ('Build','Images','Test','Review','Logs','Upgrade')
             AND ($2::text IS NULL OR id::text=$2)
             AND finished_at IS NOT NULL AND created_at > COALESCE(
                 (SELECT max(created_at) FROM engineering.run WHERE workspace_id=$1::text::uuid AND request->>'task'='Discard' AND status='Succeeded'), '-infinity')

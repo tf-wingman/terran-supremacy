@@ -22,6 +22,9 @@ fn hint(task: Task) -> &'static str {
         Task::Build => {
             "Build the reviewed sources with Docker and start the connected services. Only the web application is published."
         }
+        Task::Upgrade => {
+            "Stop the preview. Back up Postgres inside its volume. Run the reviewed upgrade.psql on a restored copy, then on the project if the schemas match. Start the new build. A failed upgrade leaves the app offline. Discard removes backups."
+        }
         Task::Test => {
             "Build a disposable copy with fresh databases. Run the application checks and remove the test containers."
         }
@@ -73,7 +76,9 @@ impl Glass {
         );
         let description = if current.status == Status::Running {
             shorten(&current.activity, 56)
-        } else if current.job.task == Task::Build && current.status == Status::Succeeded {
+        } else if matches!(current.job.task, Task::Build | Task::Upgrade)
+            && current.status == Status::Succeeded
+        {
             p.board.address.clone()
         } else {
             format!(
@@ -164,6 +169,8 @@ impl Glass {
                     task.name().to_string(),
                     if task == &Task::Discard {
                         "PURGE"
+                    } else if task == &Task::Upgrade {
+                        "DATABASE"
                     } else if !task.agent() || task == &Task::Contract || d.scope.is_none() {
                         "PROJECT"
                     } else if p.module.is_some() {
@@ -273,7 +280,7 @@ impl Glass {
             .map(|request| request.job.task)
             .or_else(|| tasks.get(d.row).copied())
         {
-            warning = task == Task::Discard;
+            warning = matches!(task, Task::Discard | Task::Upgrade);
             let label = if p.pending.is_some() {
                 format!("{}?", task.name())
             } else {
@@ -384,6 +391,8 @@ impl Glass {
             self.legend(&[
                 if request.job.task == Task::Discard {
                     ("S", "Delete files and volumes")
+                } else if request.job.task == Task::Upgrade {
+                    ("S", "Back up and upgrade")
                 } else {
                     ("X", "Confirm")
                 },
