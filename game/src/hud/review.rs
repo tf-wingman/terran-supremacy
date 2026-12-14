@@ -151,6 +151,9 @@ impl Glass {
                 },
             ));
         }
+        if r.proposal_row(board).is_some() {
+            legend.push(("X", "Open proposal"));
+        }
         if r.can_apply() {
             legend.push(("X", "Apply"));
         }

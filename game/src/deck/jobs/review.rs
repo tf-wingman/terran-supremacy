@@ -73,6 +73,15 @@ impl Reader {
                 .as_ref()
                 .is_some_and(|r| r.run.status == Status::Proposed)
     }
+    /// Only switch screens. Choosing a report never authorizes its proposal.
+    pub fn proposal_row(&self, board: &Board) -> Option<usize> {
+        let run = &self.report.as_ref()?.run;
+        if self.loading || self.confirm.is_some() || !run.job.task.accepts_proposal() {
+            return None;
+        }
+        let trial = run.trial.as_ref()?;
+        board.runs.iter().position(|r| r.id == trial.proposal)
+    }
     pub fn follow_up(&self) -> Option<(Task, &str)> {
         let run = &self.report.as_ref()?.run;
         if run.status == Status::Proposed && !self.loading && self.confirm.is_none() {
@@ -235,6 +244,14 @@ impl Jobs {
                 panel.reader = None;
                 self.review.details = None;
             }
+            return;
+        }
+        if p.cross
+            && let Some(row) = reader.proposal_row(&panel.board)
+        {
+            let id = panel.board.runs[row].id.clone();
+            d.row = row;
+            self.review.show(panel, &id);
             return;
         }
         if (p.triangle || p.center || (p.detail && !panel.board.trial_address.is_empty()))
@@ -477,6 +494,34 @@ mod tests {
         assert_eq!(r.lines[r.scroll as usize], "Stored data");
         assert!(r.input(&x, 0.).is_none());
         assert!(matches!(r.input(&x, 0.), Some(Decision::Apply)));
+    }
+    #[test]
+    fn open_the_exact_proposal_behind_a_review_trial_or_test() {
+        let mut reader = Reader::default();
+        let mut board = Board::default();
+        let mut sibling = report(Status::Proposed).run;
+        sibling.id = "other".into();
+        board.runs = vec![sibling, report(Status::Proposed).run];
+        for task in [Task::Review, Task::TryApp, Task::Browser, Task::TestWorker] {
+            let mut result = report(Status::Succeeded);
+            result.run.id = "check".into();
+            result.run.job.task = task;
+            result.run.trial = Some(station::work::Trial {
+                proposal: "run".into(),
+                base: "trial".into(),
+            });
+            reader.open(result);
+            assert_eq!(reader.proposal_row(&board), Some(1));
+            assert!(!reader.can_apply());
+            board.runs.reverse();
+            assert_eq!(reader.proposal_row(&board), Some(0));
+            assert_eq!(reader.proposal_row(&Board::default()), None);
+            board.runs.reverse();
+            let mut revision = reader.report.take().unwrap();
+            revision.run.job.task = Task::Repair;
+            reader.open(revision);
+            assert_eq!(reader.proposal_row(&board), None);
+        }
     }
     #[test]
     fn following_a_proposal_review_prepares_a_revision_for_the_original_team() {
