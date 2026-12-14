@@ -78,6 +78,10 @@ pub struct RouteSpec {
 }
 
 impl Station {
+    pub fn route_name(&self, link: Link) -> String {
+        let name = |id| self.get(id).map_or("?", |s| s.name.as_str());
+        format!("{} → {}", name(link.from), name(link.to))
+    }
     pub fn route_notes(&self, link: Link) -> &[String] {
         self.project
             .as_ref()

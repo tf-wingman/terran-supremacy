@@ -33,6 +33,10 @@ pub fn prompt(
             role.directory(),
             if role == Role::Api { " excluding backend/db/" } else { "" }
         ),
+        Scope::Route(a,b) => format!(
+            "Focus on the behavior crossing the selectedRoute from {} to {}. Both ends share the matching routeRequirements. Keep the two sides compatible and test the interaction. Write only inside {}/ and {}/. Database changes in backend/db/ require Postgres as an endpoint. Leave unrelated behavior alone.",
+            a.name(), b.name(), a.directory(), b.directory()
+        ),
         Scope::Module(role,dir) => format!(
             "Focus on the {} module of {}. Only write within {dir}/. Follow CONTRACT.md and the shared service interfaces. Other workers own sibling modules. State any integration requirements.",
             job.module.as_deref().unwrap(), role.name()
@@ -46,6 +50,16 @@ pub fn prompt(
         Task::Repair => format!("Investigate the attached diagnostics and accepted requirements, then fix the root causes in the project files. {focus} Preserve the strength of existing checks. Do not hide failures."),
         Task::Review => format!("Inspect the selected scope (service and module if provided) in the actual project files against the design and deployment contract. Give prioritized findings with file paths, precise reproduction steps, user impact and proposed repairs. Do not change any files. Active service: {:?}. Active module: {:?}.", job.subject, job.module),
         _ => anyhow::bail!("This is not a coding task")
+    };
+    let task = if job.task.read_only_agent()
+        && let Some(route) = job.route
+    {
+        format!(
+            "{task} Focus your investigation on the behavior crossing {} and the corresponding routeRequirements.",
+            city.route_name(route)
+        )
+    } else {
+        task
     };
     let access = if job.task.read_only_agent() {
         "Read only. Return your findings to the operator."
@@ -94,6 +108,7 @@ mod tests {
                 revision: s.revision,
                 task: Task::Implement,
                 subject: Some(id),
+                route: None,
                 module: None,
                 model: "local".into(),
                 effort: "medium".into(),
@@ -115,6 +130,7 @@ mod tests {
             revision: 0,
             task: Task::Implement,
             subject: None,
+            route: None,
             module: None,
             model: "local".into(),
             effort: "medium".into(),

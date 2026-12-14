@@ -288,7 +288,7 @@ impl Store {
             "Use the original planning or foundation action for this proposal"
         );
         ensure!(
-            owner.subject == job.subject && owner.module == job.module,
+            owner.subject == job.subject && owner.module == job.module && owner.route == job.route,
             "Revise with the original team"
         );
         let (_, candidate) = self.candidate(&trial.proposal, approved).await?;
@@ -477,6 +477,7 @@ mod tests {
             revision: 0,
             task: Task::Implement,
             subject: None,
+            route: None,
             module: None,
             model: "fixture".into(),
             effort: "medium".into(),

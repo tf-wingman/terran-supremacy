@@ -111,6 +111,7 @@ mod tests {
                 revision: 5,
                 task,
                 subject: None,
+                route: None,
                 module: None,
                 model: String::new(),
                 effort: String::new(),

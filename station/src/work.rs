@@ -120,6 +120,8 @@ pub struct Job {
     pub task: Task,
     pub subject: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<crate::Link>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub module: Option<String>,
     pub model: String,
     pub effort: String,
@@ -178,6 +180,7 @@ impl Launch {
 pub enum Scope {
     Project,
     Service(Role),
+    Route(Role, Role),
     Module(Role, String),
 }
 
@@ -186,6 +189,9 @@ impl Scope {
         use Scope::*;
         match (self, other) {
             (Project, _) | (_, Project) => false,
+            (Route(a, b), scope) | (scope, Route(a, b)) => {
+                Service(*a).independent(scope) && Service(*b).independent(scope)
+            }
             (Module(a, x), Module(b, y)) => a != b || x != y,
             (Service(a), Service(b) | Module(b, _)) | (Module(b, _), Service(a)) => a != b,
         }
@@ -194,6 +200,9 @@ impl Scope {
         match self {
             Self::Project => task.writable(None, path),
             Self::Service(role) => task.writable(Some(*role), path),
+            Self::Route(from, to) => {
+                task.writable(Some(*from), path) || task.writable(Some(*to), path)
+            }
             Self::Module(role, dir) => {
                 task.writable(Some(*role), path)
                     && path
@@ -392,6 +401,21 @@ impl Station {
         if job.revision != self.revision {
             return Err("Station changed. Review and retry");
         }
+        if let Some(route) = job.route {
+            if !matches!(
+                job.task,
+                Task::Implement | Task::Repair | Task::Review | Task::Research
+            ) || job.module.is_some()
+                || !job
+                    .subject
+                    .is_some_and(|id| id == route.from || id == route.to)
+                || !self.links.contains(&route)
+            {
+                return Err("Choose an existing service connection");
+            }
+            let role = |id| self.role(id).ok_or("Connect two project services");
+            return Ok(Scope::Route(role(route.from)?, role(route.to)?));
+        }
         if job.subject.is_none() && job.module.is_none() {
             return Ok(Scope::Project);
         }
@@ -466,7 +490,7 @@ impl Station {
             "revision": self.revision, "services": services,
             "dependencies": self.links, "selectedService": job.subject,
             "routeRequirements": project.routes,
-            "selectedModule":job.module,
+            "selectedModule":job.module, "selectedRoute":job.route,
         }))
     }
 }
@@ -560,6 +584,7 @@ mod tests {
             task: Task::Implement,
             revision: 0,
             subject: Some(2),
+            route: None,
             module: None,
             model: String::new(),
             effort: String::new(),
@@ -633,6 +658,68 @@ mod tests {
         install(&mut s, 1, "Image-tools");
         assert!(s.module_directory(1, "Image tools").is_none());
         assert!(s.module_directory(1, "Image-tools").is_none());
+    }
+
+    #[test]
+    fn jobs_on_a_connection_reserve_only_the_two_endpoints() {
+        let mut s = Station::workspace();
+        for role in Role::ALL {
+            s.edit(crate::Edit::Dock(role)).unwrap();
+        }
+        let edge = s
+            .links
+            .iter()
+            .find(|l| s.role(l.from) == Some(Role::Web))
+            .copied()
+            .unwrap();
+        let mut job = Job {
+            task: Task::Implement,
+            revision: 0,
+            subject: Some(edge.to),
+            route: Some(edge),
+            module: None,
+            model: "fixture".into(),
+            effort: "medium".into(),
+        };
+        let scope = s.assignment(&job).unwrap();
+        assert_eq!(scope, Scope::Route(Role::Web, Role::Api));
+        assert_eq!(s.design(&job).unwrap()["selectedRoute"], json!(edge));
+        for (path, allowed) in [
+            ("frontend/page", true),
+            ("backend/search", true),
+            ("backend/db/s", false),
+            ("worker/jobs", false),
+            ("CONTRACT.md", false),
+        ] {
+            assert_eq!(scope.writable(job.task, path), allowed);
+            assert!(!scope.writable(Task::Review, path));
+        }
+        for (other, free) in [
+            (Scope::Service(Role::Web), false),
+            (Scope::Module(Role::Api, "search".into()), false),
+            (Scope::Route(Role::Api, Role::Postgres), false),
+            (Scope::Route(Role::Redis, Role::Worker), true),
+            (Scope::Project, false),
+            (Scope::Service(Role::Postgres), true),
+        ] {
+            assert_eq!(scope.independent(&other), free);
+            assert_eq!(other.independent(&scope), free);
+        }
+        job.subject = Some(edge.from);
+        assert_eq!(s.assignment(&job).unwrap(), scope);
+        job.module = Some("Other".into());
+        assert!(s.assignment(&job).is_err());
+        job.module = None;
+        for task in [Task::Shared, Task::Contract, Task::Test] {
+            job.task = task;
+            assert!(s.assignment(&job).is_err());
+        }
+        job.task = Task::Repair;
+        job.subject = None;
+        assert!(s.assignment(&job).is_err());
+        job.subject = Some(edge.from);
+        s.edit(crate::Edit::Disconnect(edge)).unwrap();
+        assert!(s.assignment(&job).is_err());
     }
 
     #[test]

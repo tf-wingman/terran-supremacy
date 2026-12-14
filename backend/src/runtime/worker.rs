@@ -248,6 +248,7 @@ mod tests {
         let job = Job {
             revision: 0,
             subject: None,
+            route: None,
             module: None,
             task: Task::Implement,
             model: model.id,

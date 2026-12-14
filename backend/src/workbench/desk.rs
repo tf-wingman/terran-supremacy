@@ -144,6 +144,7 @@ impl Desk {
             .as_ref()
             .map(|label| format!("{scope} / {label}"))
             .unwrap_or_else(|| scope.to_owned());
+        let scope = job.route.map_or(scope, |link| city.route_name(link));
         let (scope, tree, baseline, trial) = if revise {
             let id = report_from.as_deref().expect("validated request");
             let (trial, candidate) = self.store.revision(id, &job, &tree).await?;
@@ -392,6 +393,7 @@ mod tests {
         let mut job = Job {
             revision: city.revision,
             subject: Some(1),
+            route: None,
             module: None,
             task: Task::Implement,
             model: "test".into(),

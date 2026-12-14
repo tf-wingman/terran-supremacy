@@ -314,6 +314,7 @@ mod tests {
                     revision: 1,
                     task: Task::Implement,
                     subject: None,
+                    route: None,
                     module: None,
                     model: "demo".into(),
                     effort: "medium".into(),

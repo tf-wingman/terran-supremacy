@@ -50,6 +50,7 @@ impl Teams {
                     model: d.panel.model.clone(),
                     effort: d.panel.effort.clone(),
                     subject: Some(d.scope?),
+                    route: None,
                     module: None,
                     revision: s.revision,
                 },

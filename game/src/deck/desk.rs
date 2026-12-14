@@ -523,6 +523,7 @@ mod tests {
                 revision: s.revision,
                 task: Task::Repair,
                 subject: None,
+                route: None,
                 module: None,
                 model: "test".into(),
                 effort: "medium".into(),
@@ -555,6 +556,7 @@ mod tests {
             job: Job {
                 revision: s.revision,
                 subject: None,
+                route: None,
                 module: None,
                 task: Task::Review,
                 model: "test".into(),

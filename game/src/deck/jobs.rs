@@ -115,7 +115,10 @@ impl Panel {
         let mut active = 0;
         let mut waiting = 0;
         for run in &self.board.runs {
-            if service.is_some() && run.job.subject != service {
+            if let Some(id) = service
+                && run.job.subject != service
+                && !run.job.route.is_some_and(|l| id == l.from || id == l.to)
+            {
                 continue;
             }
             match run.status {
@@ -168,6 +171,7 @@ impl Panel {
                 instruction: None,
                 job: Job {
                     revision,
+                    route: None,
                     module: if task.agent() && task != Task::Contract {
                         self.module.clone()
                     } else {
