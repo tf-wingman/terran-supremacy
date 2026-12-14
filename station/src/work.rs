@@ -376,6 +376,21 @@ pub struct Board {
 }
 
 impl Board {
+    /// A pending revision is a complete alternative to the older draft.
+    /// Keep both in history until the player decides. Declining a revision
+    /// makes the preceding proposal current again.
+    pub fn newer_draft(&self, run: &Run) -> bool {
+        run.status == Status::Proposed
+            && self.runs.iter().any(|r| {
+                r.job.task == Task::Repair
+                    && r.status == Status::Proposed
+                    && r.trial.as_ref().is_some_and(|t| t.proposal == run.id)
+            })
+    }
+    pub fn needs_review(&self, run: &Run) -> bool {
+        run.status == Status::Proposed && !self.newer_draft(run)
+    }
+
     /// Only the last browser operation can own this address. A new attempt,
     /// including a failed one, may already have removed the previous copy.
     pub fn browser_trial(&self) -> Option<&Run> {

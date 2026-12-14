@@ -154,7 +154,7 @@ impl Panel {
         let start = (row + 1).min(runs.len());
         (start..runs.len())
             .chain(0..start)
-            .find(|&i| runs[i].status == Status::Proposed)
+            .find(|&i| self.board.needs_review(&runs[i]))
     }
     pub fn counts_for(&self, service: Option<Id>) -> (usize, usize) {
         let mut active = 0;
@@ -172,7 +172,7 @@ impl Panel {
             }
             match run.status {
                 Status::Running => active += 1,
-                Status::Proposed => waiting += 1,
+                Status::Proposed if !self.board.newer_draft(run) => waiting += 1,
                 _ => {}
             }
         }

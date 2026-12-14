@@ -106,7 +106,7 @@ impl Glass {
             .runs
             .iter()
             .find(|r| r.status == Status::Running)
-            .or_else(|| p.board.runs.iter().find(|r| r.status == Status::Proposed))
+            .or_else(|| p.board.runs.iter().find(|r| p.board.needs_review(r)))
             .unwrap_or(latest);
         let (status, color) = match current.status {
             Status::Running => (
@@ -171,7 +171,9 @@ impl Glass {
                 } else {
                     (task, run.scope.as_str())
                 };
+                let earlier = p.board.newer_draft(run);
                 let color = match run.status {
+                    Status::Proposed if earlier => GREY,
                     Status::Proposed => AMBER,
                     Status::Failed => ROSE,
                     Status::Running => MINT,
@@ -201,7 +203,11 @@ impl Glass {
                     x + 430.,
                     y - 10.,
                     A::RIGHT_CENTER,
-                    run.status.name(),
+                    if earlier {
+                        "Earlier draft"
+                    } else {
+                        run.status.name()
+                    },
                     14.,
                     if selected { BASE } else { color },
                 );
@@ -222,6 +228,11 @@ impl Glass {
                         "PURGE"
                     } else if task == &Task::Upgrade {
                         "DATABASE"
+                    } else if *task == Task::Review
+                        && selected
+                        && p.pending.as_ref().is_some_and(|r| r.report_from.is_some())
+                    {
+                        "PROPOSAL"
                     } else if task.browser_trial() {
                         "TRIAL"
                     } else if task.disposable() && p.choosing_check() {
@@ -304,7 +315,11 @@ impl Glass {
                         r.duration()
                     ),
                     {
-                        let activity = crate::deck::jobs::review::outcome(r);
+                        let activity = if p.board.newer_draft(r) {
+                            "The team has a newer draft. Square selects the next proposal awaiting review."
+                        } else {
+                            crate::deck::jobs::review::outcome(r)
+                        };
                         if r.job.task == Task::TryApp && r.status == Status::Succeeded {
                             if p.board
                                 .browser_trial()

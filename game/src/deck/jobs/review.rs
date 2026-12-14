@@ -356,6 +356,38 @@ mod tests {
         assert!(d.panel.reader.is_none() && d.panel.pending.is_none());
     }
     #[test]
+    fn count_and_visit_the_newest_pending_revision_for_each_proposal() {
+        let mut p = Panel::default();
+        let mut first = report(Status::Proposed).run;
+        first.id = "original".into();
+        first.job.subject = Some(7);
+        let revise = |run: &station::work::Run, id: &str| {
+            let mut next = run.clone();
+            next.job.task = Task::Repair;
+            next.id = id.into();
+            next.trial = Some(station::work::Trial {
+                proposal: run.id.clone(),
+                base: "start".into(),
+            });
+            next
+        };
+        let middle = revise(&first, "second");
+        let last = revise(&middle, "third");
+        let mut independent = report(Status::Proposed).run;
+        independent.id = "unrelated".into();
+        independent.job.subject = Some(9);
+        p.board.runs = vec![last, independent, middle, first];
+        assert_eq!(p.counts(), (0, 2));
+        assert_eq!(p.counts_for(Some(7)), (0, 1));
+        assert_eq!(p.next_proposal(1), Some(0));
+        p.board.runs[0].status = Status::Rejected;
+        assert_eq!(p.next_proposal(1), Some(2));
+        p.board.runs[2].status = Status::Failed;
+        assert_eq!(p.next_proposal(1), Some(3));
+        assert_eq!(p.counts_for(Some(9)), (0, 1));
+    }
+
+    #[test]
     fn station_badges_include_their_modules_and_exclude_project_work() {
         let mut panel = Panel::default();
         let mut module = report(Status::Running).run;

@@ -52,7 +52,9 @@ impl Glass {
         let visible = ((h - 130.) / pitch).floor() as usize;
         if let Some(source) = &run.source {
             let matches = source == &board.source;
-            let tag = if run.job.task == Task::TryApp {
+            let tag = if board.newer_draft(run) {
+                "EARLIER DRAFT"
+            } else if run.job.task == Task::TryApp {
                 if board
                     .browser_trial()
                     .is_some_and(|trial| trial.id == run.id)
@@ -166,7 +168,9 @@ impl Glass {
         if let Some(decision) = r.confirm {
             let question = match decision {
                 Decision::Apply => {
-                    if r.verification == Some(Verification::Current(Status::Failed)) {
+                    if board.newer_draft(run) {
+                        "A newer draft is waiting. Apply this earlier version anyway?"
+                    } else if r.verification == Some(Verification::Current(Status::Failed)) {
                         "The proposal test failed. Apply anyway?"
                     } else if r.verification == Some(Verification::Earlier) {
                         "The test is out of date. Apply anyway?"
