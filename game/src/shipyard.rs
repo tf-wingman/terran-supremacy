@@ -55,8 +55,15 @@ impl Yard {
         .with_inserted_indices(Indices::U32(self.indices))
     }
     fn quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, paint: Paint) {
+        self.face(&[a, b, c, d], paint)
+    }
+    // Convex polygon, wound counterclockwise from outside the hull.
+    fn face(&mut self, points: &[Vec3], paint: Paint) {
         let start = self.pos.len() as u32;
-        let n = (b - a).cross(d - a).normalize_or_zero();
+        let a = points[0];
+        let n = (points[1] - a)
+            .cross(points[points.len() - 1] - a)
+            .normalize_or_zero();
         if n == Vec3::ZERO {
             return;
         }
@@ -68,17 +75,19 @@ impl Yard {
         } else {
             2
         };
-        for p in [a, b, c, d] {
+        for p in points {
             self.uv.push(match axis {
                 0 => [p.z, p.y],
                 1 => [p.x, p.z],
                 _ => [p.x, p.y],
             });
+            self.pos.push(p.to_array());
+            self.normals.push(n.to_array());
+            self.colors.push(paint);
         }
-        self.pos.extend([a, b, c, d].map(<[f32; 3]>::from));
-        self.normals.extend([n.to_array(); 4]);
-        self.colors.extend([paint; 4]);
-        self.indices.extend([0, 1, 2, 0, 2, 3].map(|i| i + start));
+        for i in 1..points.len() as u32 - 1 {
+            self.indices.extend([start, start + i, start + i + 1]);
+        }
     }
     fn slab(&mut self, center: Vec3, size: Vec3, rotation: Quat, paint: Paint) {
         let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|v| rotation * (v * size * 0.5));
@@ -98,23 +107,41 @@ impl Yard {
         let rot = Quat::from_rotation_arc(Vec3::Z, delta.normalize_or_zero());
         self.slab((a + b) * 0.5, Vec3::new(w, h, delta.length()), rot, paint);
     }
-    /// Lathe profile, clockwise viewed in the (radius, height) plane.
-    fn lathe(&mut self, center: Vec3, profile: &[(f32, f32, Paint)], n: usize) {
-        for i in 0..n {
-            let a = i as f32 * TAU / n as f32;
-            let b = (i + 1) as f32 * TAU / n as f32;
-            for j in 0..profile.len() {
-                let (r, y, paint) = profile[j];
-                let (s, h, _) = profile[(j + 1) % profile.len()];
-                self.quad(
-                    center + polar(r, y, a),
-                    center + polar(s, h, a),
-                    center + polar(s, h, b),
-                    center + polar(r, y, b),
-                    paint,
-                );
-            }
+    /// Carry a clockwise cross section along a path. The paint at each
+    /// vertex coats the edge to its successor. Optional caps require a convex section.
+    fn sweep(
+        &mut self,
+        section: &[(f32, f32, Paint)],
+        steps: usize,
+        caps: Option<Paint>,
+        point: impl Fn(f32, f32, f32) -> Vec3,
+    ) {
+        let mut row = section
+            .iter()
+            .map(|&(r, h, _)| point(0., r, h))
+            .collect::<Vec<_>>();
+        if let Some(color) = caps {
+            row.reverse();
+            self.face(&row, color);
+            row.reverse();
         }
+        let mut next = Vec::with_capacity(row.len());
+        for i in 1..=steps {
+            let t = i as f32 / steps as f32;
+            next.extend(section.iter().map(|&(r, h, _)| point(t, r, h)));
+            for (a, &(_, _, paint)) in section.iter().enumerate() {
+                let b = (a + 1) % section.len();
+                self.quad(row[a], row[b], next[b], next[a], paint);
+            }
+            std::mem::swap(&mut next, &mut row);
+            next.clear();
+        }
+        if let Some(color) = caps {
+            self.face(&row, color);
+        }
+    }
+    fn lathe(&mut self, center: Vec3, profile: &[(f32, f32, Paint)], n: usize) {
+        self.sweep(profile, n, None, |t, r, h| center + polar(r, h, t * TAU));
     }
     fn drum(&mut self, p: Vec3, r: f32, h: f32, c: Paint) {
         self.lathe(
@@ -879,6 +906,26 @@ impl Lane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn swept_section_closes_both_ends_with_outward_normals() {
+        let mut yard = Yard::default();
+        yard.sweep(
+            &[
+                (-1., 1., GLASS),
+                (1., 1., STEEL),
+                (1., -1., STEEL),
+                (-1., -1., STEEL),
+            ],
+            3,
+            Some(CERAMIC),
+            |t, z, y| Vec3::new(t * 2. - 1., y, z),
+        );
+        assert_eq!(yard.indices.len(), 14 * 6);
+        for (&p, &n) in yard.pos.iter().zip(&yard.normals) {
+            assert!(Vec3::from(p).dot(Vec3::from(n)) > 0.99);
+        }
+    }
+
     #[test]
     fn all_classes_produce_bounded_models() {
         for kind in Kind::ALL {
