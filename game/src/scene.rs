@@ -66,6 +66,9 @@ struct Space {
     #[texture(3)]
     #[sampler(4)]
     nebula: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    weather: Handle<Image>,
 }
 
 impl Material for Space {
@@ -284,6 +287,7 @@ impl Plugin for ScenePlugin {
         embedded_asset!(app, "hull.wgsl");
         app.insert_resource(bevy::light::DirectionalLightShadowMap { size: 2048 });
         embedded_asset!(app, "assets/2k_earth_daymap.jpg");
+        embedded_asset!(app, "assets/2k_earth_clouds.jpg");
         app.init_resource::<City>()
             .init_resource::<Preview>()
             .add_plugins((
@@ -320,6 +324,7 @@ fn setup(
     let space = skies.add(Space {
         mode: Vec4::new(0., crate::flight::OVERVIEW_YAW, 0., 0.),
         map: server.load("embedded://terran/assets/2k_earth_daymap.jpg"),
+        weather: server.load("embedded://terran/assets/2k_earth_clouds.jpg"),
         nebula: server.load("embedded://terran/assets/nebula.jpg"),
     });
     let dome = Sphere::new(1800.)

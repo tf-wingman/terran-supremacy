@@ -1,10 +1,12 @@
-#import bevy_pbr::{forward_io::VertexOutput, mesh_view_bindings::{view, globals}}
+#import bevy_pbr::{forward_io::VertexOutput, mesh_view_bindings::{view, globals, lights}}
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> sky: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var earth: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var map_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(3) var nebula: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(4) var nebula_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(5) var weather_map: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(6) var weather_sampler: sampler;
 
 fn hash(p: vec2<f32>) -> f32 {
     var k = fract(p.xyx * vec3(0.1031,0.1030,0.0973));
@@ -145,18 +147,49 @@ fn singularity(q:vec2<f32>, bg:vec3<f32>, white:bool, time:f32) -> vec3<f32> {
     return light + transparency*(under+ring) + ember*exp(-max(radius-1.,0.)*1.6)*0.023*smoothstep(1.,1.31,radius);
 }
 
-fn planet(p:vec2<f32>, bg:vec3<f32>, t:f32) -> vec3<f32> {
-    let r=length(p);
-    let n=vec3(p,sqrt(max(0.,1.-r*r)));
-    let sun=normalize(vec3(-0.9,0.56,0.11));
-    let light=max(0.,dot(n,sun));
-    let uv=vec2(fract(0.59+atan2(n.x,n.z)/6.283+t*0.0006),0.5-asin(clamp(n.y,-1.,1.))/3.14159);
-    let terrain=textureSampleLevel(earth,map_sampler,uv,0.).rgb;
-    let mist=clouds(uv*vec2(97.,62.)+clouds(uv*13.)*4.);
-    let base=mix(terrain,vec3(0.95),smoothstep(0.48,0.8,mist));
-    let atmosphere=vec3(0.073,0.43,1.)*(0.17+1.3*light);
-    let day=base*(0.026+light*1.8)+vec3(0.002,0.007,0.02)+atmosphere*pow(r,7.);
-    return mix(day,bg,smoothstep(0.997,1.002,r))+atmosphere*(0.36*exp(-abs(r-1.)*23.)+1.2*exp(-abs(r-1.)*180.));
+// Orbital view. Distances in Earth radii. A ray from the station intersects
+// the cloud shell before the surface. The apparent limb follows the same
+// tangent as the near root of the ray/sphere intersection.
+fn ground_uv(n:vec3<f32>,t:f32)->vec2<f32> {
+    return vec2(fract(0.848+atan2(n.x,n.y)/6.283185+t*0.00019),
+                0.5-asin(clamp(-n.z,-1.,1.))/3.141593);
+}
+
+fn orbit(dir:vec3<f32>, sun:vec3<f32>, bg:vec3<f32>, t:f32)->vec3<f32> {
+    let distance=1.+420./6371.;
+    let observer=vec3(0.,distance,0.);
+    let center=-distance*dir.y;
+    let tangent=sqrt(distance*distance-1.);
+    let h=center-tangent;
+    let limb=vec3(0.098,0.48,1.52);
+    let glow=limb*(exp(-abs(h)*62.)*0.29+exp(-abs(h)*286.)*0.93);
+    if h<0. { return bg+glow; }
+    let square=center*center+1.-distance*distance;
+    let sea=observer+dir*(center-sqrt(max(0.,square)));
+    let high=normalize(observer+dir*(center-sqrt(max(0.,square+0.00314))));
+    let uv=ground_uv(sea,t);
+    let high_uv=ground_uv(high,t);
+    let facing=clamp(dot(-dir,sea),0.,1.);
+    let daylight=max(0.,dot(sea,sun));
+    let land=textureSampleLevel(earth,map_sampler,uv,0.).rgb;
+    let ocean=smoothstep(0.024,0.107,land.b-land.g);
+    let specular=pow(max(0.,dot(reflect(dir,sea),sun)),115.)*ocean;
+    let terrain=mix(land*0.65,vec3(0.007,0.046,0.123),ocean)+vec3(0.85,0.72,0.62)*specular;
+    // Satellite cloud patterns set the large-scale weather. Smaller
+    // turbulent filaments and a displaced shadow travel with that layer.
+    let wind=high_uv+vec2(-0.000011*t,0.);
+    let scale=vec2(598.,321.);
+    let weather=clouds(wind*scale);
+    let strand=clouds((wind+weather*0.001)*scale*3.65);
+    let q=wind+vec2(weather-0.5,strand-0.5)*0.0013;
+    let field=textureSampleLevel(weather_map,weather_sampler,q,0.).r;
+    let cloud=clamp((sqrt(field)*0.89+weather*0.44+strand*0.4-0.489),0.,1.);
+    let shadow=textureSampleLevel(weather_map,weather_sampler,q+vec2(-0.00043,0.00081),0.).r;
+    let floor_color=terrain*(1.-shadow*0.52)+vec3(0.01,0.024,0.056)*weather;
+    let albedo=mix(floor_color,vec3(0.7,0.77,0.89),cloud*cloud*(1.16+0.23*strand));
+    let haze=0.48*exp(-facing*5.6)+0.131;
+    let blue=vec3(0.108,0.352,0.806)*haze;
+    return (albedo*(1.-haze)+blue)*(daylight*0.79+0.26)+glow;
 }
 
 @fragment
@@ -167,6 +200,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dir=vec3(c_yaw*ray.x-s_yaw*ray.z,ray.y,s_yaw*ray.x+c_yaw*ray.z);
     let t=globals.time;
     let bg=deep_space(dir,t);
+    if sky.x>2.5 && sky.x<3.5 {
+        let light=lights.directional_lights[0].direction_to_light;
+        let sun=vec3(c_yaw*light.x-s_yaw*light.z,light.y,s_yaw*light.x+c_yaw*light.z);
+        return vec4(orbit(dir,sun,bg*0.18,t),1.);
+    }
     let axis=normalize(vec3(0.355,-0.305,-1.));
     let horizontal=normalize(cross(axis,vec3(0.,1.,0.)));
     let vertical=cross(horizontal,axis);
@@ -185,8 +223,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             c+=vec3(0.11,0.33,1.)*(jets*4.+exp(-r*0.79)*2.)*pulse;
             c+=vec3(0.52,0.94,1.)*(3.5*exp(-beam*25.-r*0.26)+exp(-abs(p.y)*40.-r*0.72));
             c+=vec3(6.)*(1.-smoothstep(0.77,1.04,r));
-        } else if sky.x<3.5 {
-            c=planet((pos-vec2(0.069,0.075))/0.385,bg,t);
         } else {
             let p=pos/0.167;
             let r=length(p);
