@@ -1,0 +1,162 @@
+//! Build the container topology from software roles, never from model-provided
+//! Compose flags, bind mounts or credentials.
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use station::{Station, project::Role};
+use std::collections::BTreeSet;
+
+pub const CONTRACT: &str = r#"Terran generates Docker Compose from connected services. Do not write Compose.
+Each application Dockerfile builds with the entire project root as context, so COPY paths start with their source directory. No host installs, mounts, cloud keys or commands. Use Linux containers. Keep the images self-contained, non-privileged and suitable for running without Linux capabilities. Install dependencies during image build. Never bake in credentials.
+Web: frontend/Dockerfile builds the TypeScript browser application with Node 24. Serve on 0.0.0.0:8080. Use a same-origin proxy for /api including streaming if used to http://api:8000. Handle deep links. Check types in the build. Use a server that needs no elevated permissions.
+API: backend/Dockerfile, Python 3.13, working directory /app, listen 0.0.0.0:8000. Provide GET /api/health returning 200 when ready. Include /app/backend/check.py, an executable Python test script exercising real public workflows via WEB_URL (http://web:8080) on a disposable complete stack. Exit nonzero on failure.
+Worker if present: worker/Dockerfile runs a separate long-lived Python process. It can copy shared backend code. Use the same protocols and data model. Do not start another worker inside the API.
+Connected services receive DATABASE_URL (postgresql://...@postgres:5432/app), REDIS_URL (redis://redis:6379/0) as applicable. API and worker share MEDIA_DIR=/media on a private volume. Prefer OS-safe generated file keys. PostgreSQL 18 executes backend/db/*.sql on first start. Keep one canonical schema named for the product directly there, and a frozen initial snapshot and ordered upgrades in a migrations subdirectory. Use domain schemas, singular snake_case tables, uuidv7(), timestamptz, lifecycle fields, foreign keys, checks, stable lookup IDs and indices. Use exact decimals for fractional balances. Plan upgrades for existing volumes. Redis 8 is a managed service. The queue/ directory can hold a shared protocol or library, not a second Redis server.
+Do not create files for services absent from the design. Test execution, log inspection and lifecycle actions are controlled by the IDE."#;
+
+pub struct Stack {
+    pub name: String,
+    pub port: u16,
+    pub(super) key: String,
+}
+
+impl Stack {
+    pub fn address(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    pub fn spec(&self, city: &Station, testing: bool) -> Result<Value> {
+        use Role::*;
+        let roles = &city.project.as_ref().context("No project")?.services;
+        ensure!(
+            roles.contains_key(&Web) && roles.contains_key(&Api),
+            "Dock the Web and API services before building"
+        );
+        ensure!(
+            roles.len() == city.structures.len(),
+            "Only services docked in the project desk have container roles"
+        );
+        let mut spec = json!({"services":{},"volumes":{"media":{}}});
+        for (&role, &id) in roles {
+            let name = role.name().to_ascii_lowercase();
+            let mut entry = json!({"pids_limit":256,"security_opt":["no-new-privileges:true"]});
+            let dependencies = city
+                .links
+                .iter()
+                .filter(|l| l.from == id)
+                .map(|l| city.role(l.to).context("Dependency has no container role"))
+                .collect::<Result<BTreeSet<_>>>()?;
+            for other in &dependencies {
+                entry["depends_on"][other.name().to_ascii_lowercase()] = json!({
+                    "condition": if *other==Web || *other==Worker { "service_started" } else { "service_healthy" }
+                });
+            }
+            match role {
+                Postgres => {
+                    entry["build"] = json!({"context":".","dockerfile_inline":
+                        "FROM postgres:18-alpine\nCOPY backend/db/*.sql /docker-entrypoint-initdb.d/\n"});
+                    entry["environment"] = json!({"POSTGRES_DB":"app","POSTGRES_USER":"app","POSTGRES_PASSWORD":self.key});
+                    entry["volumes"] = json!(["db:/var/lib/postgresql"]);
+                    spec["volumes"]["db"] = json!({});
+                    entry["healthcheck"] =
+                        health(&["pg_isready", "-h", "127.0.0.1", "-U", "app", "-d", "app"]);
+                }
+                Redis => {
+                    entry["image"] = json!("redis:8-alpine");
+                    entry["healthcheck"] = health(&["redis-cli", "ping"]);
+                }
+                Web | Api | Worker => {
+                    let path = format!("{}/Dockerfile", role.directory());
+                    entry["build"] = json!({"context":".","dockerfile":path});
+                    entry["cap_drop"] = json!(["ALL"]);
+                    entry["mem_limit"] = json!("2g");
+                    if role == Web {
+                        ensure!(dependencies.contains(&Api), "Connect Web to API");
+                        if !testing {
+                            entry["ports"] = json!([format!("127.0.0.1:{}:8080", self.port)]);
+                        }
+                    } else {
+                        entry["environment"] = json!({"MEDIA_DIR":"/media","WEB_URL":"http://web:8080","PYTHONUNBUFFERED":"1"});
+                        if dependencies.contains(&Postgres) {
+                            entry["environment"]["DATABASE_URL"] =
+                                json!(format!("postgresql://app:{}@postgres:5432/app", self.key));
+                        }
+                        if dependencies.contains(&Redis) {
+                            entry["environment"]["REDIS_URL"] = json!("redis://redis:6379/0");
+                        }
+                        entry["volumes"] = json!(["media:/media"]);
+                        if role == Api {
+                            entry["healthcheck"] = health(&[
+                                "python",
+                                "-c",
+                                "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3).read()",
+                            ]);
+                        }
+                    }
+                }
+            }
+            spec["services"][name] = entry;
+        }
+        Ok(spec)
+    }
+}
+
+fn health(test: &[&str]) -> Value {
+    let args = std::iter::once("CMD")
+        .chain(test.iter().copied())
+        .collect::<Vec<_>>();
+    json!({"test":args, "interval":"2s","timeout":"5s","retries":20,"start_period":"5s"})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use station::{Command, Edit};
+    #[test]
+    fn container_boundaries_follow_the_live_graph() {
+        let stack = Stack {
+            name: "test".into(),
+            port: 7710,
+            key: "test-secret".into(),
+        };
+        let mut city = Station::workspace();
+        assert!(stack.spec(&city, false).is_err());
+        for role in Role::ALL {
+            city.apply(Command {
+                revision: city.revision,
+                edit: Edit::Dock(role),
+            })
+            .unwrap();
+        }
+        let spec = stack.spec(&city, false).unwrap();
+        let services = spec["services"].as_object().unwrap();
+        assert_eq!(services.len(), 5);
+        assert_eq!(services["web"]["ports"][0], "127.0.0.1:7710:8080");
+        assert!(!services["web"].to_string().contains("test-secret"));
+        assert_eq!(
+            services
+                .values()
+                .filter(|v| v.get("ports").is_some())
+                .count(),
+            1
+        );
+        let test = stack.spec(&city, true).unwrap().to_string();
+        assert!(!test.contains("ports"));
+        assert!(!test.contains("docker.sock"));
+        assert!(services["worker"]["environment"]["REDIS_URL"].is_string());
+        let edge = city
+            .links
+            .iter()
+            .find(|l| {
+                city.role(l.to) == Some(Role::Redis) && city.role(l.from) == Some(Role::Worker)
+            })
+            .unwrap()
+            .to_owned();
+        city.apply(Command {
+            revision: city.revision,
+            edit: Edit::Disconnect(edge),
+        })
+        .unwrap();
+        let next = stack.spec(&city, false).unwrap();
+        assert!(next["services"]["worker"]["environment"]["REDIS_URL"].is_null());
+    }
+}
