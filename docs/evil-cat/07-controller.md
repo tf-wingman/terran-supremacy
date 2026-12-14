@@ -160,6 +160,10 @@ From Brief press Left to wrap to **Files**. Use L1 and R1 to choose Web and L3 t
 
 Press Cross to open the selected file. The left stick scrolls slowly and the right stick scrolls quickly. Up and Down move by twelve displayed rows. Wrapped lines keep the same source number. Use L1 or R1 to open a neighboring file in this scope. If the workspace changes, check the **Earlier source** warning, then press Cross to reload the same path. Circle goes back to the list.
 
+Move the gold cursor with Left and Right to select a line, then press Triangle for **Audit here**. Check the service, file and line before dispatch. Square adds a spoken question. Cross submits a read-only review. The job records the source fingerprint, path and line, so a change made while the question is being recorded requires a fresh selection. If another agent has since changed a caller, check the source fingerprint on the resulting report before assigning a fix.
+
+For example, open Web → Engage and choose `Assistant.tsx`. Find the call that requests an edit. Ask “Can the project assistant ever send unselected text or share a selection with the wrong project?” The agent can follow calls into the shell, API and tests even though the starting point is one editor. Check the paths in the answer before choosing the service that should fix it.
+
 ### Give one agent a short instruction
 
 Use the **Brief** for behavior the product should keep. Use a run instruction for a particular investigation. For example, choose Web, press L3 until Motion appears, then choose **Codex → Fix failures**. At the confirmation screen press Square. Say “The second shot disappears after I switch projects and come back. Check that save.” Stop with Cross. Read the transcript and press Cross to attach it. The screen returns to the confirmation with the instruction, scope and model. Cross starts the worker. Square replaces the instruction. Circle backs out.
