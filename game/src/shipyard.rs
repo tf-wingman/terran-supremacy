@@ -8,7 +8,7 @@ mod frontend;
 mod hardware;
 mod routes;
 mod solar;
-pub use backend::{habitat, ring_socket};
+pub use backend::{habitat, power_ports, ring_socket};
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology},
@@ -36,7 +36,6 @@ const ICE: Paint = [0.055, 0.91, 0.95, 3.4];
 const WARM: Paint = [1., 0.62, 0.084, 4.];
 const BLUE: Paint = [0.02, 0.46, 0.62, 2.6];
 const RED: Paint = [1., 0.027, 0.012, 6.];
-const PEARL: Paint = [0.9, 1., 1., 3.];
 
 #[derive(Default)]
 struct Yard {
@@ -315,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn centrifuge_adds_real_sectors_with_each_expansion() {
+    fn pressure_loop_adds_real_sectors_with_each_expansion() {
         let mut vertices = 0;
         for n in [0, 1, 2, 6, station::MAX_MODULES] {
             let mesh = habitat(n);

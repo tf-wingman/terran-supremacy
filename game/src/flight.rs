@@ -122,7 +122,7 @@ impl Default for Flight {
 }
 
 /// Fit a service in the visible area while reserving horizontal room for a menu.
-/// The rotating ring sweeps a disk. A box around it overestimates its corners.
+/// Use a circular bound on the ring so the view stays stable as it turns.
 fn framing(kind: Kind, count: usize, rotation: Quat, aspect: f32, offset: f32) -> f32 {
     let slope = (0.77_f32 * 0.5).tan();
     let space = Vec2::new(aspect * (0.93 - offset), 0.72) * slope;

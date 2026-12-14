@@ -172,8 +172,22 @@ impl Fleet {
                     .entry(count)
                     .or_insert_with(|| meshes.add(shipyard::habitat(count)));
                 let rail = Mesh3d(rail.clone());
+                base.insert(Motion::Habitat);
                 base.with_children(|parent| {
-                    let mut frame = parent.spawn((Motion::Habitat, rail, paint.clone()));
+                    let mut frame = parent.spawn((
+                        Transform::from_rotation(Quat::from_rotation_x(station::RING_TILT)),
+                        rail,
+                        paint.clone(),
+                    ));
+                    for pose in shipyard::power_ports(count) {
+                        let drive = Drive {
+                            gear: Equipment::Solar,
+                            base: pose.rotation,
+                            on_ring: true,
+                            phase: 0.,
+                        };
+                        self.install(&mut frame, &paint, pose, drive, None);
+                    }
                     self.equip(&mut frame, modules, &paint, kind);
                 });
             }
@@ -213,24 +227,41 @@ impl Fleet {
                 on_ring: kind == Kind::Backend,
                 phase: i as f32 * 2.36,
             };
-            frame.with_children(|frame| {
-                let gear_pose = if gear != Equipment::Radiator {
-                    frame.spawn((Socket(i), Mesh3d(self.mast.clone()), paint.clone(), pose));
-                    Transform::from_translation(pose.transform_point(Vec3::Y * shipyard::PIVOT))
-                } else {
-                    pose
-                };
-                let mut gear_entity = frame.spawn((
-                    Motion::Fitting(drive),
-                    Mesh3d(self.fittings[gear as usize].clone()),
-                    paint.clone(),
-                    gear_pose,
-                ));
-                if gear == Equipment::Radiator {
-                    gear_entity.insert(Socket(i));
-                }
-            });
+            self.install(frame, paint, pose, drive, Some(i));
         }
+    }
+
+    fn install(
+        &self,
+        frame: &mut EntityCommands,
+        paint: &MeshMaterial3d<Hull>,
+        pose: Transform,
+        drive: Drive,
+        index: Option<usize>,
+    ) {
+        let gear = drive.gear;
+        frame.with_children(|frame| {
+            let gear_pose = if gear != Equipment::Radiator {
+                let mut mast = frame.spawn((Mesh3d(self.mast.clone()), paint.clone(), pose));
+                if let Some(i) = index {
+                    mast.insert(Socket(i));
+                }
+                Transform::from_translation(pose.transform_point(Vec3::Y * shipyard::PIVOT))
+            } else {
+                pose
+            };
+            let mut gear_entity = frame.spawn((
+                Motion::Fitting(drive),
+                Mesh3d(self.fittings[gear as usize].clone()),
+                paint.clone(),
+                gear_pose,
+            ));
+            if gear == Equipment::Radiator
+                && let Some(i) = index
+            {
+                gear_entity.insert(Socket(i));
+            }
+        });
     }
 }
 
@@ -560,19 +591,21 @@ fn animate(
 ) {
     let t = time.elapsed_secs();
     let sun = solar_attitude(t);
-    let spin = Quat::from_rotation_y(t * 0.13);
-    let selected = preview.workshop.as_ref().and_then(Workshop::wheel_rotation);
     let tilt = Quat::from_rotation_x(station::RING_TILT);
-    let aim = rotation.unwrap_or(spin).slerp(
-        selected.unwrap_or(spin),
-        1. - (-time.delta_secs() * 8.).exp(),
-    );
-    *rotation = preview.workshop.is_some().then_some(aim);
+    // In flight both decks are bolted together, with fixed pressure ports.
+    // The isolated workshop can turn the entire assembly to show a module.
+    *rotation = preview.workshop.as_ref().map(|view| {
+        rotation.unwrap_or_default().slerp(
+            view.wheel_rotation().unwrap_or_default(),
+            1. - (-time.delta_secs() * 8.).exp(),
+        )
+    });
+    let aim = rotation.unwrap_or_default();
     for (motion, mut pose) in &mut objects {
         match motion {
             Motion::SpaceDome => pose.translation = camera.translation,
             Motion::Sun => pose.rotation = sun,
-            Motion::Habitat => pose.rotation = tilt * aim,
+            Motion::Habitat => pose.rotation = tilt * aim * tilt.inverse(),
             Motion::Fitting(drive) => pose.rotation = drive.point(tilt * aim, sun, t),
             Motion::Transit(route, index) => *pose = route.fly(t, *index),
         }

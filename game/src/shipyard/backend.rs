@@ -11,7 +11,11 @@ fn address(count: usize, index: usize) -> usize {
 }
 
 pub fn ring_socket(count: usize, index: usize) -> Transform {
-    let a = address(count, index) as f32 * TAU / (PLANT + count) as f32;
+    socket(count, address(count, index))
+}
+
+fn socket(count: usize, slot: usize) -> Transform {
+    let a = slot as f32 * pitch(count);
     Transform::from_translation(polar(station::ring_radius(count), 0.57, a))
         .with_rotation(Quat::from_rotation_y(a))
 }
@@ -77,272 +81,185 @@ pub(super) fn track(y: &mut Yard, count: usize) {
     });
 }
 
+// Reserve eight service bays for station utilities. Software sectors are
+// distributed around the polygon, each in a straight pressure vessel.
+fn sectors(count: usize) -> impl Iterator<Item = (usize, Option<usize>)> {
+    let mut utility = 0;
+    (0..PLANT + count).map(move |slot| {
+        let fixed = if (0..count).any(|i| address(count, i) == slot) {
+            None
+        } else {
+            let n = utility;
+            utility += 1;
+            Some(n)
+        };
+        (slot, fixed)
+    })
+}
+
+pub fn power_ports(count: usize) -> impl Iterator<Item = Transform> {
+    sectors(count)
+        .filter_map(move |(slot, fixed)| matches!(fixed, Some(2 | 6)).then(|| socket(count, slot)))
+}
+
 pub fn habitat(count: usize) -> Mesh {
     let r = station::ring_radius(count);
-    let total = PLANT + count;
-    let pitch = TAU / total as f32;
-    let mut y = Yard::default();
-    let mut permanent = 0;
-    for slot in 0..total {
+    let pitch = pitch(count);
+    let half = r * (pitch * 0.5).tan();
+    let mut yard = Yard::default();
+    for (slot, fixed) in sectors(count) {
         let a = slot as f32 * pitch;
-        let module = (0..count).any(|i| address(count, i) == slot);
-        y.mount(Vec3::ZERO, Quat::from_rotation_y(a), |y| {
-            y.carriage(r, pitch, module);
-            y.mount(Vec3::Z * r, Quat::IDENTITY, |y| {
-                if module {
-                    y.plinth();
-                } else {
-                    match permanent % 3 {
-                        0 => y.observatory(),
-                        1 => y.heat_exchanger(),
-                        _ => y.dockyard(),
+        yard.mount(polar(r, 0., a), Quat::from_rotation_y(a), |y| {
+            y.mount(Vec3::ZERO, Quat::from_rotation_z(-FRAC_PI_2), |y| {
+                let skin = match fixed {
+                    None => {
+                        if slot.is_multiple_of(2) {
+                            STEEL
+                        } else {
+                            FOIL
+                        }
                     }
-                    permanent += 1;
+                    Some(2 | 6) => CERAMIC,
+                    Some(0 | 4) => GRAPHITE,
+                    _ => FOIL,
+                };
+                y.vessel(0.471, half - 0.197, skin);
+                for side in [-1., 1.] {
+                    let p = Vec3::Y * side * (half - 0.533);
+                    y.mount(p, Quat::IDENTITY, |y| {
+                        y.shield(0.471, 0.222, if fixed.is_some() { STEEL } else { BRASS })
+                    });
+                    y.drum(Vec3::Y * side * (half - 0.265), 0.378, 0.102, SILVER);
+                    y.drum(Vec3::Y * side * (half - 0.211), 0.361, 0.056, GRAPHITE);
                 }
             });
-        });
-        let mid = a + pitch * 0.5;
-        y.mount(polar(r, 0., mid), Quat::from_rotation_y(mid), |y| {
-            // The bellows span the clear gaps between pressure doors.
-            let span = r * pitch * 0.39;
-            y.mount(Vec3::ZERO, Quat::from_rotation_z(FRAC_PI_2), |y| {
-                y.lathe(
-                    Vec3::ZERO,
-                    &[
-                        (0.01, span * 0.5, STEEL),
-                        (0.32, span * 0.5, GRAPHITE),
-                        (0.32, -span * 0.5, STEEL),
-                        (0.01, -span * 0.5, GRAPHITE),
-                    ],
-                    10,
+            // Two service lines on the back of the barrel continue through
+            // expansion couplings at the elbow. Stay clear of the center.
+            for h in [-0.143, 0.143] {
+                let z = -0.628;
+                let x = half * (1. + z / r);
+                y.beam(
+                    Vec3::new(-x, h, z),
+                    Vec3::new(x, h, z),
+                    0.057,
+                    0.056,
+                    if h > 0. { BRASS } else { SILVER },
                 );
-                for i in -2..=2 {
-                    y.drum(
-                        Vec3::Y * (span * i as f32 * 0.14),
-                        0.365,
-                        0.054,
-                        if i == 0 { BRASS } else { SILVER },
+                for sign in [-1., 1.] {
+                    y.beam(
+                        Vec3::new(x * sign * 0.77, h, z),
+                        Vec3::new(x * sign * 0.57, h, -0.454),
+                        0.051,
+                        0.064,
+                        STEEL,
                     );
                 }
-            });
-            for k in [-1., 1.] {
-                let p = Vec3::new(0., -0.13, 0.58 * k);
-                y.panel(p, Vec3::new(span * 1.24, 0.16, 0.13), STEEL);
-                y.panel(
-                    p + Vec3::Y * 0.08,
-                    Vec3::new(span * 1.2, 0.033, 0.059),
-                    BRASS,
-                );
-                y.panel(
-                    p + Vec3::Y * 0.13,
-                    Vec3::new(0.06, 0.08, 0.092),
-                    if k > 0. { RED } else { ICE },
-                );
+            }
+            match fixed {
+                None | Some(2 | 6) => y.mount_pad(),
+                Some(0 | 4) => y.lookout(),
+                Some(_) => y.pump_skid(),
             }
         });
+        let corner = a + pitch * 0.5;
+        yard.mount(
+            polar(r / (pitch * 0.5).cos(), 0., corner),
+            Quat::from_rotation_y(corner),
+            |y| {
+                y.vessel(0.369, 0.461, STEEL);
+                y.drum(Vec3::Y * 0.264, 0.381, 0.063, BRASS);
+                y.mount(Vec3::Y * 0.417, Quat::IDENTITY, |y| y.hatch(0.223));
+                // Outboard capture target for the manipulator.
+                y.mount(Vec3::Z * 0.318, Quat::from_rotation_x(FRAC_PI_2), |y| {
+                    y.drum(Vec3::ZERO, 0.219, 0.161, GRAPHITE);
+                    y.drum(Vec3::Y * 0.091, 0.173, 0.073, FOIL);
+                    y.drum(Vec3::Y * 0.141, 0.107, 0.045, STEEL);
+                    y.panel(
+                        Vec3::Y * 0.166,
+                        Vec3::new(0.112, 0.013, 0.033),
+                        if slot % 3 == 0 { ICE } else { WARM },
+                    );
+                });
+            },
+        );
     }
-    y.finish()
+    yard.finish()
 }
 
 impl Yard {
-    fn carriage(&mut self, r: f32, pitch: f32, module: bool) {
-        let shell = if module { BRASS } else { CERAMIC };
-        // Two continuous decks separated by a recessed glazed gallery.
-        let arc = |t: f32, z: f32, h: f32| polar(r + z, h, (t - 0.5) * pitch * 0.743);
-        self.sweep(
-            &[
-                (-0.55, 0.44, STEEL),
-                (0.55, 0.44, GRAPHITE),
-                (0.814, 0.235, BRASS),
-                (0.814, 0.147, GLASS),
-                (0.814, -0.15, WARM),
-                (0.814, -0.177, GRAPHITE),
-                (0.814, -0.27, STEEL),
-                (0.49, -0.55, GRAPHITE),
-                (-0.51, -0.55, SILVER),
-                (-0.807, -0.27, GRAPHITE),
-                (-0.807, -0.166, BLUE),
-                (-0.807, -0.13, GLASS),
-                (-0.807, 0.136, STEEL),
-                (-0.807, 0.22, shell),
-            ],
-            8,
-            Some(GRAPHITE),
-            arc,
-        );
-        // Individual segmented armour shields leave channels for service access.
+    fn mount_pad(&mut self) {
+        self.drum(Vec3::Y * 0.448, 0.263, 0.211, GRAPHITE);
+        self.drum(Vec3::Y * 0.528, 0.292, 0.063, BRASS);
+        self.drum(Vec3::Y * 0.562, 0.246, 0.039, SILVER);
         for side in [-1., 1.] {
-            let skin = if side > 0. { shell } else { SILVER };
-            let p = [
-                (0.39, 0.501, skin),
-                (0.602, 0.501, skin),
-                (0.872, 0.259, STEEL),
-                (0.872, 0.17, GRAPHITE),
-                (0.77, 0.17, STEEL),
-                (0.39, 0.412, STEEL),
-            ];
-            let mut profile = p.map(|(z, h, c)| (z * side, h, c));
-            if side < 0. {
-                profile.reverse();
-            }
-            self.sweep(&profile, 6, Some(STEEL), |t, z, h| {
-                polar(r + z, h, (t - 0.5) * pitch * 0.57)
-            });
-            for j in [-1., 1.] {
-                let a = 0.343 * pitch * j;
-                self.mount(polar(r, 0., a), Quat::from_rotation_y(a), |y| {
-                    let q = Vec3::Z * side;
-                    y.panel(q * 0.819, Vec3::new(0.108, 0.55, 0.084), CERAMIC);
-                    y.beam(
-                        q * 0.83 + Vec3::Y * 0.235,
-                        q * 0.53 + Vec3::Y * 0.48,
-                        0.107,
-                        0.076,
-                        shell,
-                    );
-                    y.beam(
-                        q * 0.83 - Vec3::Y * 0.236,
-                        q * 0.48 - Vec3::Y * 0.53,
-                        0.103,
-                        0.07,
-                        STEEL,
-                    );
-                    y.panel(
-                        q * 0.865,
-                        Vec3::new(0.07, 0.092, 0.029),
-                        if module { ICE } else { WARM },
-                    );
-                });
-            }
+            self.panel(
+                Vec3::new(0., 0., side * 0.457),
+                Vec3::new(0.409, 0.292, 0.081),
+                STEEL,
+            );
             for j in -2..=2 {
-                let a = j as f32 * pitch * 0.114;
-                self.block(
-                    polar(r + side * 0.82, -0.01, a),
-                    Vec3::new(0.027, 0.36, 0.039),
-                    a,
-                    GRAPHITE,
+                self.panel(
+                    Vec3::new(j as f32 * 0.069, 0., side * 0.508),
+                    Vec3::new(0.034, 0.201, 0.027),
+                    if j == 0 { WARM } else { GRAPHITE },
                 );
             }
         }
-        // Bearing straddles the rail, leaving the rest of the underside open.
-        self.sweep(
-            &[
-                (0.076, -0.42, STEEL),
-                (0.64, -0.42, BRASS),
-                (0.69, -0.612, ICE),
-                (0.69, -0.645, GRAPHITE),
-                (0.23, -0.69, STEEL),
-            ],
-            4,
-            Some(GRAPHITE),
-            |t, z, h| polar(r + z, h, (t - 0.5) * pitch * 0.48),
-        );
-        for side in [-1., 1.] {
-            let a = side * pitch * 0.315;
-            self.block(polar(r, 0.455, a), Vec3::new(0.089, 0.064, 1.1), a, STEEL);
-            self.block(polar(r, 0.495, a), Vec3::new(0.063, 0.026, 0.58), a, WARM);
-            self.block(
-                polar(r - 0.39, -0.534, 0.22 * pitch * side),
-                Vec3::new(0.22, 0.155, 0.31),
-                0.22 * pitch * side,
-                BRASS,
-            );
-        }
     }
 
-    fn observatory(&mut self) {
-        self.lathe(
-            Vec3::Y * 0.412,
-            &[
-                (0.006, 0.42, STEEL),
-                (0.21, 0.42, CERAMIC),
-                (0.33, 0.382, GLASS),
-                (0.45, 0.279, GLASS),
-                (0.53, 0.153, BRASS),
-                (0.543, 0.125, SILVER),
-                (0.60, 0.097, GRAPHITE),
-                (0.61, 0., STEEL),
-                (0.008, 0., STEEL),
-            ],
-            28,
-        );
-        for j in 0..10 {
-            let a = TAU * j as f32 / 10.;
-            self.beam(
-                polar(0.29, 0.798, a),
-                polar(0.54, 0.56, a),
-                0.025,
-                0.023,
-                SILVER,
+    fn lookout(&mut self) {
+        self.mount(Vec3::Y * 0.41, Quat::IDENTITY, |y| {
+            y.lathe(
+                Vec3::ZERO,
+                &[
+                    (0.001, 0.585, GLASS),
+                    (0.22, 0.585, SILVER),
+                    (0.295, 0.574, STEEL),
+                    (0.342, 0.512, GLASS),
+                    (0.496, 0.29, BRASS),
+                    (0.534, 0.28, GRAPHITE),
+                    (0.546, 0.208, FOIL),
+                    (0.519, 0.124, SILVER),
+                    (0.343, -0.121, STEEL),
+                    (0.001, -0.121, GRAPHITE),
+                ],
+                12,
             );
-        }
-        self.drum(Vec3::Y * 0.84, 0.145, 0.038, PEARL);
-        for sign in [-1., 1.] {
-            let x = sign * 0.617;
-            self.panel(Vec3::new(x, 0.52, 0.), Vec3::new(0.136, 0.2, 0.76), STEEL);
-            self.panel(Vec3::new(x, 0.63, 0.), Vec3::new(0.093, 0.04, 0.46), BRASS);
-        }
+            for i in 0..12 {
+                let a = TAU * i as f32 / 12.;
+                y.beam(
+                    polar(0.333, 0.547, a),
+                    polar(0.513, 0.268, a),
+                    0.035,
+                    0.035,
+                    SILVER,
+                );
+                y.block(
+                    polar(0.537, 0.201, a),
+                    Vec3::new(0.139, 0.047, 0.026),
+                    a,
+                    if i % 2 == 0 { WARM } else { STEEL },
+                );
+            }
+        });
     }
 
-    fn heat_exchanger(&mut self) {
-        for i in -1..=1 {
+    fn pump_skid(&mut self) {
+        self.panel(Vec3::Y * 0.433, Vec3::new(0.628, 0.109, 0.623), STEEL);
+        for k in [-1., 1.] {
             self.mount(
-                Vec3::new(i as f32 * 0.395, 0.5, 0.),
-                Quat::from_rotation_x(FRAC_PI_2),
+                Vec3::new(0., 0.644, 0.208 * k),
+                Quat::from_rotation_z(FRAC_PI_2),
                 |y| {
-                    y.lathe(
-                        Vec3::ZERO,
-                        &[
-                            (0.004, 0.54, ICE),
-                            (0.108, 0.54, GRAPHITE),
-                            (0.183, 0.437, BRASS),
-                            (0.183, 0.349, STEEL),
-                            (0.172, 0.306, SILVER),
-                            (0.172, -0.34, STEEL),
-                            (0.195, -0.354, GRAPHITE),
-                            (0.195, -0.43, BRASS),
-                            (0.088, -0.55, BLUE),
-                            (0.005, -0.55, STEEL),
-                        ],
-                        12,
-                    );
+                    y.vessel(0.173, 0.57, if k > 0. { FOIL } else { CERAMIC });
+                    for s in [-1., 1.] {
+                        y.drum(Vec3::Y * 0.314 * s, 0.188, 0.071, GRAPHITE);
+                    }
                 },
             );
         }
-        for side in [-1., 1.] {
-            self.panel(
-                Vec3::new(0., 0.665, side * 0.263),
-                Vec3::new(1.19, 0.071, 0.094),
-                STEEL,
-            );
-        }
-    }
-
-    fn dockyard(&mut self) {
-        for side in [-1., 1.] {
-            self.panel(
-                Vec3::new(side * 0.36, 0.513, 0.),
-                Vec3::new(0.64, 0.147, 0.91),
-                GRAPHITE,
-            );
-            for j in -2..=2 {
-                self.slab(
-                    Vec3::new(side * 0.365, 0.604, j as f32 * 0.16),
-                    Vec3::new(0.515, 0.073, 0.133),
-                    Quat::from_rotation_x(-0.33),
-                    if j == 0 { BRASS } else { STEEL },
-                );
-            }
-            self.panel(
-                Vec3::new(side * 0.69, 0.555, 0.),
-                Vec3::new(0.063, 0.17, 0.86),
-                CERAMIC,
-            );
-        }
-        for (z, len) in [(-0.295, 0.48), (0.19, 0.81)] {
-            self.drum(Vec3::new(0., 0.62 + len * 0.5, z), 0.02, len, SILVER);
-            self.drum(Vec3::new(0., 0.62 + len, z), 0.034, 0.061, RED);
-        }
+        self.beam(Vec3::Y * 0.487, Vec3::Y * 1.048, 0.055, 0.055, BRASS);
+        self.panel(Vec3::Y * 1.058, Vec3::splat(0.081), RED);
     }
 }
 
