@@ -130,6 +130,39 @@ fn shorten(text: &str, max: usize) -> String {
         text.into()
     }
 }
+/// Prefer a short leader, then place the label just outside an obstacle.
+/// All coordinates here use logical HUD units, including reserved areas.
+fn marker_slot(anchor: Pos2, width: f32, screen: egui::Vec2, taken: &[Rect]) -> Option<Rect> {
+    let x = anchor.x - width / 2.;
+    let offsets = [0., 32., -32., 64., -64., 104., -104.]
+        .into_iter()
+        .map(|dx| x + dx);
+    let edges = taken
+        .iter()
+        .flat_map(|r| [r.right() + 7., r.left() - width - 7.])
+        .filter(|l| (l - x).abs() <= 224.);
+    for dy in [20., 49.] {
+        let top = anchor.y + dy;
+        if top + 24. >= screen.y - 69. {
+            continue;
+        }
+        let free = offsets.clone().chain(edges.clone()).filter_map(|left| {
+            let l = left.clamp(8., screen.x - width - 8.);
+            let rect = Rect::from_min_size(pos2(l, top), vec2(width, 24.));
+            (!taken
+                .iter()
+                .any(|r| rect.expand2(vec2(5., 2.)).intersects(*r)))
+            .then_some(rect)
+        });
+        if let Some(slot) =
+            free.min_by(|a, b| (a.left() - x).abs().total_cmp(&(b.left() - x).abs()))
+        {
+            return Some(slot);
+        }
+    }
+    None
+}
+
 struct Glass {
     p: egui::Painter,
     w: f32,
@@ -393,28 +426,11 @@ impl Glass {
         }
         let label = self.p.layout_job(caption);
         let w = (label.size().x / self.k + 18.).max(62.);
-        let mut slot = None;
-        // Try small leader offsets before hiding a label. The selection goes first.
-        for (dx, dy) in [
-            (0., 0.),
-            (32., 0.),
-            (-32., 0.),
-            (0., 29.),
-            (64., 0.),
-            (-64., 0.),
-            (104., 0.),
-            (-104., 0.),
-        ] {
-            let l = (x + dx - w / 2.).clamp(8., self.w - w - 8.);
-            let top = y + 20. + dy;
-            let area = self.rect(l - 5., top - 2., w + 10., 28.);
-            if top + 24. < self.h - 69. && !taken.iter().any(|r| area.intersects(*r)) {
-                taken.push(area);
-                slot = Some((l, top));
-                break;
-            }
-        }
-        let Some((l, top)) = slot else { return };
+        let Some(slot) = marker_slot(pos2(x, y), w, vec2(self.w, self.h), taken) else {
+            return;
+        };
+        let (l, top) = (slot.left(), slot.top());
+        taken.push(slot.expand2(vec2(5., 2.)));
         self.circle(x, y, r + 1., ink(205));
         self.path(
             &[[x, y - r], [x + r, y], [x, y + r], [x - r, y], [x, y - r]],
@@ -985,10 +1001,13 @@ fn draw(
     match deck.page {
         Page::Flight => {
             if f.labels {
-                let mut taken = Vec::new();
+                let mut taken = vec![
+                    Rect::from_min_size(pos2(0., ui.h - 190.), vec2(320., 130.)),
+                    Rect::from_min_size(pos2(ui.w - 192., ui.h - 212.), vec2(192., 145.)),
+                ];
                 if city.project.is_some() && !deck.desk.panel.board.runs.is_empty() {
                     let (x, y, w) = ui.activity_origin();
-                    taken.push(ui.rect(x - 3., y - 3., w + 6., 81.));
+                    taken.push(Rect::from_min_size(pos2(x - 3., y - 3.), vec2(w + 6., 81.)));
                 }
                 for n in city
                     .structures
@@ -1161,6 +1180,12 @@ mod tests {
         assert_eq!(n.name, format!("Database {:02}", n.id));
         n.name = "Receipts".into();
         assert_eq!(name_tag(n), "Receipts");
+    }
+    #[test]
+    fn wide_service_badge_moves_past_the_activity_panel() {
+        let panel = Rect::from_min_size(pos2(612., 772.), vec2(496., 81.));
+        let slot = marker_slot(pos2(1044., 753.), 132., vec2(1653., 930.), &[panel]).unwrap();
+        assert!(slot.left() > panel.right() && !slot.intersects(panel));
     }
     #[test]
     fn starter_tags_preserve_the_snapshot_and_respect_renames() {
