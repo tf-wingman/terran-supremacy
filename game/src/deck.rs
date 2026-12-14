@@ -697,9 +697,10 @@ impl Controls<'_, '_> {
             Install(..) | Refit(..) | Uninstall(..) => {
                 if let Some(node) = current
                     && let Some(edit) = choice.module_edit(node)
-                    && sync.submit(s, edit)
                 {
-                    deck.module_list();
+                    // Keep the exact proposal on screen until the server
+                    // sends its new revision. A rejected edit stays editable.
+                    sync.submit(s, edit);
                 }
             }
             Construct(choice) => {
@@ -821,6 +822,9 @@ impl Controls<'_, '_> {
             // Never apply a pending selection to the new occupant of its slot.
             d.module_revision = s.revision;
             d.module_list();
+            return;
+        }
+        if d.page.is_workshop() && self.sync.busy && !p.options && !p.circle {
             return;
         }
         if d.page == Page::NewModule && p.cycle != 0 {

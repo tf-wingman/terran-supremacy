@@ -650,11 +650,12 @@ impl Glass {
         }
     }
 
-    fn list(&self, d: &Deck, s: &Station, f: &Flight) {
+    fn list(&self, d: &Deck, s: &Station, f: &Flight, saving_module: bool) {
         let (x, w) = (34., 405.);
         let rows = d.rows(s, f);
         let selected = f.selected.and_then(|id| s.get(id));
         let note=match d.page{
+            _ if saving_module => "Saving module changes…".into(),
             Page::Inspect=>selected.map(|n|if n.notes.is_empty(){format!("{}   /   {}",n.kind.name(),n.specialization)}else{n.notes.join(" ")}).unwrap_or_else(||"Select a service to see its routes and requirements.".into()),
             Page::Modules => selected.map(|n|format!("{}   /   {}\nSelect a module to change equipment or remove it.",n.kind.name(),n.specialization)).unwrap_or_default(),
             Page::NewModule => format!("{}   /   L1 or R1 to change equipment", d.equipment().name()),
@@ -766,7 +767,9 @@ impl Glass {
             GREY,
         );
         self.fade(self.h - 75., 75., C::TRANSPARENT, ink(240));
-        if d.page == Page::NewModule {
+        if saving_module {
+            self.legend(&[("RS", "Orbit"), ("R2", "Zoom"), ("O", "Back")]);
+        } else if d.page == Page::NewModule {
             self.legend(&[
                 ("D-PAD", "Module"),
                 ("L1 R1", "Equipment"),
@@ -1012,7 +1015,7 @@ fn draw(
                 ui.legend(&buttons);
             }
         }
-        _ => ui.list(&deck, city, f),
+        _ => ui.list(&deck, city, f, deck.page.is_workshop() && data.sync.busy),
     }
     if let Some(view) = &data.preview.workshop
         && let Some(index) = view.selected

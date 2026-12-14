@@ -241,6 +241,51 @@ mod tests {
     }
 
     #[test]
+    fn pending_install_keeps_the_proposal_until_the_snapshot_arrives() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<City>()
+            .init_resource::<Preview>()
+            .init_resource::<Flight>()
+            .init_resource::<Pad>()
+            .init_resource::<SyncState>()
+            .add_plugins(DeckPlugin);
+        let world = app.world_mut();
+        world.spawn(Window::default());
+        world.resource_mut::<SyncState>().online = true;
+        let mut city = world.resource::<City>().0.clone();
+        let mut deck = world.resource_mut::<Deck>();
+        deck.open(Page::Modules, &city);
+        deck.open(Page::NewModule, &city);
+        deck.fitting = 1;
+        let edit = deck.module_rows(&city.structures[0])[0]
+            .2
+            .module_edit(&city.structures[0])
+            .unwrap();
+        let proposal = deck.workshop(&city.structures[0]);
+        world.resource_mut::<Pad>().cross = true;
+        app.update();
+        assert!(app.world().resource::<SyncState>().busy);
+        // Extra menu input while saving must not change the submitted part.
+        *app.world_mut().resource_mut::<Pad>() = Pad {
+            cycle: 1,
+            y: 1,
+            ..default()
+        };
+        app.update();
+        let pending = app.world().resource::<Preview>().workshop.as_ref().unwrap();
+        assert!(pending == &proposal);
+        assert_eq!(app.world().resource::<City>().0.revision, 0);
+        city.apply(station::Command { revision: 0, edit }).unwrap();
+        app.world_mut().resource_mut::<City>().0 = city;
+        app.world_mut().resource_mut::<SyncState>().busy = false;
+        app.update();
+        assert_eq!(app.world().resource::<Deck>().page, Page::Modules);
+        let confirmed = app.world().resource::<Preview>().workshop.as_ref().unwrap();
+        assert_eq!(confirmed.modules, proposal.modules);
+    }
+
+    #[test]
     fn every_service_can_install_refit_and_safely_remove_a_local_module() {
         let start = Station::default();
         for n in &start.structures {
