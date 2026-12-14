@@ -660,8 +660,26 @@ print('Ran 1 test')
         docker.call(&clean).await?;
         let report = report?;
         assert_eq!(report.matches("tests/insert.sql").count(), 2);
+        let db = root.join("backend/db");
         std::fs::write(
-            root.join("backend/db/migrations/0002.sql"),
+            db.join("fixture.sql"),
+            ddl.replace("uuidv7()", "uuidv7(), frames bigint"),
+        )?;
+        std::fs::write(
+            db.join("migrations/0002.sql"),
+            "ALTER TABLE example ADD COLUMN frames bigint;\n",
+        )?;
+        std::fs::write(
+            db.join("upgrade.psql"),
+            "ALTER TABLE example ADD COLUMN IF NOT EXISTS frames bigint;\n",
+        )?;
+        let report = docker.check_schema().await;
+        docker.call(&clean).await?;
+        let report = report?;
+        assert_eq!(report.matches("tests/insert.sql").count(), 3);
+        assert!(report.contains("Upgrade from the baseline"));
+        std::fs::write(
+            root.join("backend/db/migrations/0003.sql"),
             "ALTER TABLE example ADD COLUMN drift integer;\n",
         )?;
         let failed = docker.check_schema().await;
