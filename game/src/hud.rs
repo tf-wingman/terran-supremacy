@@ -399,8 +399,9 @@ impl Glass {
                 format!("TARGET  {:02}  /  {}", n.id, n.kind.name().to_uppercase()),
                 n.name.as_str(),
                 format!(
-                    "{}   /   {} ROUTES",
+                    "{}   /   {} MODULES   /   {} ROUTES",
                     n.specialization.to_uppercase(),
+                    n.modules.len(),
                     s.touching(n.id).count()
                 ),
             )
@@ -536,8 +537,12 @@ impl Glass {
         let rows = d.rows(s, f);
         let selected = f.selected.and_then(|id| s.get(id));
         let note=match d.page{
-            Page::Inspect=>selected.map(|n|if n.notes.is_empty(){format!("{}   /   {}",n.kind.name(),n.specialization)}else{n.notes.join(" ")}).unwrap_or_else(||"Select a structure to see its routes and requirements.".into()),
-            Page::Remove=>"This removes the structure and its routes from the diagram. Project files and databases are untouched.".into(),
+            Page::Inspect=>selected.map(|n|if n.notes.is_empty(){format!("{}   /   {}",n.kind.name(),n.specialization)}else{n.notes.join(" ")}).unwrap_or_else(||"Select a service to see its routes and requirements.".into()),
+            Page::Modules => selected.map(|n|format!("{}   /   {}\nSelect a module to change equipment or remove it.",n.kind.name(),n.specialization)).unwrap_or_default(),
+            Page::NewModule => format!("{}   /   L1 or R1 to change equipment", d.equipment().name()),
+            Page::Refit(i) => selected.and_then(|n|n.modules.get(i)).map(|m|format!("{}   /   Equipment only", m.name)).unwrap_or_default(),
+            Page::RemoveModule(i) => selected.and_then(|n|n.modules.get(i)).map(|m|format!("Remove {} from this service? Its routes and other modules stay in place.", m.name)).unwrap_or_default(),
+            Page::Remove=>"This removes the service, its modules and routes from the diagram. Project files and databases are untouched.".into(),
             Page::Confirm(a)=>format!("{}\n{}",a.instruction(),match d.runtime{
                 Runtime::Local=>"Built-in outline. No AI service or external research.",
                 Runtime::Codex=>"Send the design to Codex in a read-only project session.",
@@ -600,7 +605,7 @@ impl Glass {
                     top,
                     w - 26.,
                     39.,
-                    if d.page == Page::Remove && i == 1 {
+                    if matches!(d.page, Page::Remove | Page::RemoveModule(_)) && i == 1 {
                         ROSE
                     } else {
                         AMBER
@@ -643,7 +648,16 @@ impl Glass {
             GREY,
         );
         self.fade(self.h - 75., 75., C::TRANSPARENT, ink(240));
-        self.legend(&[("D-PAD", "Navigate"), ("X", "Confirm"), ("O", "Back")]);
+        if d.page == Page::NewModule {
+            self.legend(&[
+                ("D-PAD", "Module"),
+                ("L1 R1", "Equipment"),
+                ("X", "Install"),
+                ("O", "Back"),
+            ]);
+        } else {
+            self.legend(&[("D-PAD", "Navigate"), ("X", "Confirm"), ("O", "Back")]);
+        }
     }
     fn reader(&self, d: &mut Deck) {
         let w = self.w.min(840.) - 80.;
@@ -695,7 +709,7 @@ impl Glass {
     }
 }
 
-const HELP: &str = "Flight\n\nLeft stick    Fly forward, backward or sideways\nRight stick    Orbit a target or look around in free flight\nL2 / R2    Descend / ascend\nL1 / R1    Focus the previous / next structure\nL3    Center on the structure in the reticle\nD-pad left / right    Zoom out / in\nD-pad down    Show or hide names\nCircle    Return to overview\nR3    Cinematic view. Press a face button to return.\n\nConstruction\n\nSquare opens construction. Choose a structure and technology, position it with the sticks and triggers, then press Cross to confirm. L1 / R1 cycle open docks on the selected structure along all three axes. While adding a structure, Triangle cycles relationships including no route. Square reverses the direction. Use the D-pad for precise adjustments in free space. For routes, select the source, choose Draw route, then pick the destination and relationship.\n\nDesign\n\nCross inspects a target. Triangle opens agent actions. Use the right stick or D-pad to choose an action. Change scope to include the entire station. Local outlines use only diagram data. The service saves reports to the archive. Square exports the open report into DIRECTIVES.\n\nOptions opens backgrounds, runtimes, recent reports and view settings.";
+const HELP: &str = "Flight\n\nLeft stick    Fly forward, backward or sideways\nRight stick    Orbit a target or look around in free flight\nL2 / R2    Descend / ascend\nL1 / R1    Focus the previous / next structure\nL3    Center on the structure in the reticle\nD-pad left / right    Zoom out / in\nD-pad down    Show or hide names\nCircle    Return to overview\nR3    Cinematic view. Press a face button to return.\n\nConstruction\n\nSquare opens construction. Choose Add service and a technology, position it with the sticks and triggers, then press Cross to confirm. L1 / R1 cycle open docks on the selected structure along all three axes. While adding a service, Triangle cycles relationships including no route. Square reverses the direction. Use the D-pad for precise adjustments in free space. For routes, select the source, choose Draw route, then pick the destination and relationship.\n\nModules\n\nOpen Modules from Construction or Inspect. Choose Add module, select a responsibility and use L1 / R1 to change the equipment. Cross installs it. Select an installed module to refit it or confirm removal. Modules stay inside their service and appear in its reports.\n\nDesign\n\nCross inspects a target. Triangle opens agent actions. Use the right stick or D-pad to choose an action. Change scope to include the entire station. Local outlines use only diagram data. The service saves reports to the archive. Square exports the open report into DIRECTIVES.\n\nOptions opens backgrounds, runtimes, recent reports and view settings.";
 
 pub struct HudPlugin;
 impl Plugin for HudPlugin {

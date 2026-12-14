@@ -1,4 +1,5 @@
 //! Controller-only navigation. HUD rows and controller activation share one list.
+mod modules;
 use crate::{
     flight::{Flight, Pad},
     link::{self, SyncState},
@@ -6,7 +7,7 @@ use crate::{
 };
 use bevy::prelude::*;
 use station::{
-    Attachment, Edit, Id, Kind, Link, Relation, Sky, Station,
+    Attachment, Edit, Equipment, Id, Kind, Link, Module, Relation, Sky, Station,
     brief::{Action, Report, Request, Runtime},
 };
 use std::{
@@ -21,6 +22,10 @@ pub enum Page {
     Flight,
     Inspect,
     Build,
+    Modules,
+    NewModule,
+    Refit(usize),
+    RemoveModule(usize),
     Catalog,
     Variant(Kind),
     Place,
@@ -80,9 +85,13 @@ impl Placement {
 
 #[derive(Clone, Copy)]
 pub enum Choice {
+    Back,
     Open(Page),
     Focus(Id),
     Construct(usize),
+    Install(&'static str, Equipment),
+    Refit(usize, Equipment),
+    Uninstall(usize),
     Move,
     Connect(Id, Relation),
     EditLink(Link),
@@ -114,6 +123,8 @@ pub struct Deck {
     pub index: usize,
     trail: Vec<(Page, usize)>,
     placement: Option<Placement>,
+    module_revision: i64,
+    fitting: usize,
     pub runtime: Runtime,
     pub station_scope: bool,
     pub archive: Vec<(String, Report)>,
@@ -161,6 +172,10 @@ impl Deck {
             Page::Flight => "Flight",
             Page::Inspect => "Inspect",
             Page::Build => "Construction",
+            Page::Modules => "Service modules",
+            Page::NewModule => "Add module",
+            Page::Refit(_) => "Refit module",
+            Page::RemoveModule(_) => "Remove module?",
             Page::Catalog => "New service",
             Page::Variant(k) => k.name(),
             Page::Place => "Placement",
@@ -198,6 +213,11 @@ impl Deck {
             Page::Inspect => {
                 push("Agent actions", "", Open(Page::Wheel));
                 if let Some(n) = selected {
+                    push(
+                        "Modules",
+                        &format!("{} installed", n.modules.len()),
+                        Open(Page::Modules),
+                    );
                     push("Add requirement", "", Open(Page::Note));
                     push("Rename service", "", Open(Page::Rename));
                     for route in s.touching(n.id) {
@@ -222,6 +242,11 @@ impl Deck {
             Page::Build => {
                 push("Add service", "", Open(Page::Catalog));
                 if let Some(n) = selected {
+                    push(
+                        "Modules",
+                        &format!("{} installed", n.modules.len()),
+                        Open(Page::Modules),
+                    );
                     push("Move service", "", Move);
                     if s.structures.len() > 1 {
                         push("Draw route", "", Open(Page::Destination))
@@ -230,6 +255,11 @@ impl Deck {
                         push("Remove route", "", Open(Page::Unlink))
                     }
                     push("Remove service", "", Open(Page::Remove));
+                }
+            }
+            page if page.is_workshop() => {
+                if let Some(n) = selected {
+                    return self.module_rows(n);
                 }
             }
             Page::Catalog => {
@@ -631,15 +661,42 @@ impl Controls<'_, '_> {
         let current = rig.selected.and_then(|id| s.get(id));
         let mut change = None;
         match choice {
+            Back => deck.back(),
             Open(page) => {
                 if page == Page::Archive && sync.online {
                     self.inbox.refresh()
                 }
-                deck.open(page, s)
+                if page == Page::Modules {
+                    deck.module_revision = s.revision;
+                    rig.locked = true;
+                }
+                if page == Page::NewModule
+                    && let Some(n) = current
+                {
+                    if let Err(msg) = s.can_expand(n.id) {
+                        sync.show(msg);
+                        return;
+                    }
+                    deck.fitting = n.modules.len() % Equipment::ALL.len();
+                }
+                deck.open(page, s);
+                if let Page::Refit(i) = page
+                    && let Some(m) = current.and_then(|n| n.modules.get(i))
+                {
+                    deck.index = m.equipment as usize;
+                }
             }
             Focus(id) => {
                 rig.focus(s, id);
                 deck.close();
+            }
+            Install(..) | Refit(..) | Uninstall(..) => {
+                if let Some(node) = current
+                    && let Some(edit) = choice.module_edit(node)
+                    && sync.submit(s, edit)
+                {
+                    deck.module_list();
+                }
             }
             Construct(choice) => {
                 if let Page::Variant(k) = deck.page {
@@ -754,6 +811,17 @@ impl Controls<'_, '_> {
             d.close();
             f.selected = s.structures.first().map(|n| n.id);
             f.home();
+        }
+        if d.page.is_workshop() && d.module_revision != s.revision {
+            // A different client may have removed or reordered the modules.
+            // Never apply a pending selection to the new occupant of its slot.
+            d.module_revision = s.revision;
+            d.module_list();
+            return;
+        }
+        if d.page == Page::NewModule && p.cycle != 0 {
+            d.fitting =
+                (d.fitting as i32 + p.cycle).rem_euclid(Equipment::ALL.len() as i32) as usize;
         }
         if d.hidden {
             if p.options || p.cross || p.circle || p.triangle || p.square || p.detail {
