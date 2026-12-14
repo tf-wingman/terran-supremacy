@@ -1,5 +1,5 @@
 //! A controller selection creates one ordinary, independently reviewable run
-//! per module. No retries or queued work after the user leaves the screen.
+//! per owner. No retries or queued work after the user leaves the screen.
 use super::*;
 use station::work::MAX_ACTIVE;
 
@@ -21,22 +21,78 @@ pub struct Teams {
 }
 
 impl Teams {
+    pub fn split_label(d: &desk::Desk, s: &Station) -> Option<&'static str> {
+        let job = &d.panel.pending.as_ref()?.job;
+        if job.task != Task::Repair
+            || job.module.is_some()
+            || job.subject != d.scope
+            || job.revision != s.revision
+        {
+            return None;
+        }
+        match job.subject {
+            None if !s.project.as_ref()?.services.is_empty() => Some("Split by service"),
+            Some(_) if !d.modules(s).is_empty() => Some("Split by module"),
+            _ => None,
+        }
+    }
     pub fn open(d: &desk::Desk, s: &Station) -> Option<Self> {
-        let id = d.scope?;
-        let n = s.get(id)?;
-        let choices = n
-            .modules
-            .iter()
-            .filter_map(|m| {
-                Some(Choice {
-                    subject: id,
-                    directory: s.module_directory(id, &m.name)?,
-                    name: m.name.clone(),
-                    selected: false,
-                    requirements: m.requirements.len(),
+        let template = if let Some(pending) = &d.panel.pending {
+            Self::split_label(d, s)?;
+            pending.clone()
+        } else {
+            Launch {
+                job: Job {
+                    task: Task::Implement,
+                    model: d.panel.model.clone(),
+                    effort: d.panel.effort.clone(),
+                    subject: Some(d.scope?),
+                    module: None,
+                    revision: s.revision,
+                },
+                instruction: None,
+                repair_from: None,
+            }
+        };
+        let choices = if let Some(id) = template.job.subject {
+            s.get(id)?
+                .modules
+                .iter()
+                .filter_map(|m| {
+                    Some(Choice {
+                        subject: id,
+                        directory: s.module_directory(id, &m.name)?,
+                        name: m.name.clone(),
+                        selected: false,
+                        requirements: m.requirements.len(),
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
+                .collect::<Vec<_>>()
+        } else {
+            s.project
+                .as_ref()?
+                .services
+                .iter()
+                .filter_map(|(&role, &id)| {
+                    let n = s.get(id)?;
+                    Some(Choice {
+                        subject: id,
+                        directory: if role == Role::Api {
+                            "backend (except backend/db)".into()
+                        } else {
+                            role.directory().into()
+                        },
+                        name: n.name.clone(),
+                        selected: false,
+                        requirements: n.notes.len()
+                            + n.modules
+                                .iter()
+                                .map(|m| m.requirements.len())
+                                .sum::<usize>(),
+                    })
+                })
+                .collect()
+        };
         if choices.is_empty() || d.panel.model().is_none() {
             return None;
         }
@@ -45,23 +101,15 @@ impl Teams {
             row: 0,
             confirm: false,
             issue: None,
-            template: Launch {
-                job: Job {
-                    task: Task::Implement,
-                    model: d.panel.model.clone(),
-                    effort: d.panel.effort.clone(),
-                    subject: Some(id),
-                    module: None,
-                    revision: s.revision,
-                },
-                instruction: None,
-                repair_from: None,
-            },
+            template,
             source: d.panel.board.source.clone(),
         })
     }
     pub fn template(&self) -> &Job {
         &self.template.job
+    }
+    pub fn request(&self) -> &Launch {
+        &self.template
     }
     pub fn count(&self) -> usize {
         self.choices.iter().filter(|c| c.selected).count()
@@ -92,17 +140,17 @@ impl Teams {
     }
     fn check(&self, board: &Board) -> Result<(), &'static str> {
         if self.count() == 0 {
-            return Err("Select at least one module.");
+            return Err("Select at least one owner.");
         }
         if self.count() > Self::available(board) {
-            return Err("Choose fewer modules or wait for a free worker.");
+            return Err("Choose fewer jobs or wait for a free worker.");
         }
         if self
             .choices
             .iter()
             .any(|c| c.selected && self.blocked(c, board).is_some())
         {
-            return Err("A selected module has unfinished work.");
+            return Err("A selected owner has unfinished work.");
         }
         Ok(())
     }
@@ -168,7 +216,7 @@ impl Jobs {
             panel.error = Some("Station or source changed. Review assignments again.".into());
         } else if let Some(requests) = team.input(p, &panel.board) {
             panel.teams = None;
-            self.launch(panel, requests);
+            self.launch(panel, s, requests);
         }
     }
 }
@@ -229,7 +277,7 @@ impl Dispatch {
 }
 
 impl Jobs {
-    pub(super) fn launch(&mut self, panel: &mut Panel, requests: Vec<Launch>) {
+    pub(super) fn launch(&mut self, panel: &mut Panel, s: &Station, requests: Vec<Launch>) {
         let pending = requests
             .into_iter()
             .map(|request| {
@@ -237,7 +285,11 @@ impl Jobs {
                     link::post("/api/work", serde_json::to_vec(&request).unwrap()),
                     |d| String::from_utf8(d.to_vec()).map_err(|_| "Invalid job id".into()),
                 );
-                (request.job.module, reply)
+                let owner = request
+                    .job
+                    .module
+                    .or_else(|| Some(s.get(request.job.subject?)?.name.clone()));
+                (owner, reply)
             })
             .collect();
         self.launched = Some(Dispatch {
@@ -340,6 +392,101 @@ mod tests {
         board.runs[0].job.module = Some(t.choices[0].name.clone());
         assert!(t.blocked(&t.choices[1], board).is_none());
         assert!(t.blocked(&t.choices[0], board).is_some());
+    }
+    #[test]
+    fn split_repairs_keep_the_selected_check_and_instruction_for_each_owner() {
+        let (mut d, mut s) = selection();
+        s.apply(station::Command {
+            revision: s.revision,
+            edit: Edit::Dock(Role::Api),
+        })
+        .unwrap();
+        d.panel.tab = Tab::Codex;
+        let mut jobs = Jobs::default();
+        let split = Pad {
+            center: true,
+            connected: true,
+            ..default()
+        };
+        for scope in [None, Some(1)] {
+            d.scope = scope;
+            d.panel.select(3, s.revision, scope);
+            let request = d.panel.pending.as_mut().unwrap();
+            request.repair_from = Some("12345678-1234-1234-1234-123456789abc".into());
+            request.instruction = Some("Fix the audit findings in your folder.".into());
+            let original = request.clone();
+            jobs.action(&mut d, &s, &split);
+            assert!(jobs.launched.is_none() && d.panel.pending.is_none());
+            let mut teams = d.panel.teams.take().unwrap();
+            let board = &d.panel.board;
+            let cross = Pad {
+                cross: true,
+                ..default()
+            };
+            for i in 0..2 {
+                teams.row = i;
+                assert!(teams.input(&cross, board).is_none());
+            }
+            assert!(
+                teams
+                    .input(
+                        &Pad {
+                            square: true,
+                            ..default()
+                        },
+                        board
+                    )
+                    .is_none()
+            );
+            let requests = teams.input(&cross, board).unwrap();
+            assert_eq!(requests.len(), 2);
+            for r in &requests {
+                r.validate().unwrap();
+                assert_eq!(r.job.task, Task::Repair);
+                assert_eq!(r.job.module.is_some(), scope.is_some());
+                assert!(r.job.subject.is_some());
+                assert_eq!(r.repair_from, original.repair_from);
+                assert_eq!(r.instruction, original.instruction);
+            }
+            assert!(
+                s.assignment(&requests[0].job)
+                    .unwrap()
+                    .independent(&s.assignment(&requests[1].job).unwrap())
+            );
+        }
+    }
+    #[test]
+    fn canceling_a_split_never_falls_back_to_a_project_repair() {
+        let (mut d, s) = selection();
+        d.scope = None;
+        d.panel.tab = Tab::Codex;
+        d.panel.select(3, s.revision, None);
+        let mut jobs = Jobs::default();
+        jobs.action(
+            &mut d,
+            &s,
+            &Pad {
+                center: true,
+                connected: true,
+                ..default()
+            },
+        );
+        jobs.select_teams(
+            &mut d,
+            &s,
+            &Pad {
+                circle: true,
+                connected: true,
+                ..default()
+            },
+        );
+        assert!(d.panel.teams.is_none() && d.panel.pending.is_none() && jobs.launched.is_none());
+        d.panel.select(0, s.revision, None);
+        assert!(Teams::open(&d, &s).is_none());
+        d.scope = Some(1);
+        d.panel.module = Some("Part 0".into());
+        d.panel.select(3, s.revision, d.scope);
+        assert!(Teams::open(&d, &s).is_none());
     }
     #[test]
     fn changes_to_approved_source_cancel_unconfirmed_assignments() {

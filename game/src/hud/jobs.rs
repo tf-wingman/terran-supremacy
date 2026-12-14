@@ -363,7 +363,7 @@ impl Glass {
         );
         if let Some(request) = &p.pending {
             if request.job.task.agent() {
-                self.legend(&[
+                let mut controls = vec![
                     ("X", "Run"),
                     (
                         "S",
@@ -373,8 +373,12 @@ impl Glass {
                             "Add voice instruction"
                         },
                     ),
-                    ("O", "Cancel"),
-                ]);
+                ];
+                if let Some(label) = crate::deck::jobs::teams::Teams::split_label(d, s) {
+                    controls.push(("L3", label));
+                }
+                controls.push(("O", "Cancel"));
+                self.legend(&controls);
                 return;
             }
             self.legend(&[

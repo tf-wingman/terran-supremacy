@@ -1,5 +1,6 @@
 use super::*;
 use crate::deck::{desk::Desk, jobs::teams::Teams};
+use station::work::Task;
 
 impl Glass {
     pub(super) fn teams(&self, d: &Desk, s: &Station, t: &Teams) {
@@ -9,12 +10,23 @@ impl Glass {
         let y = (self.h - h) * 0.5;
         let board = &d.panel.board;
         let n = t.count();
+        let job = t.template();
+        let repair = job.task == Task::Repair;
+        let owners = if job.subject.is_some() {
+            "modules"
+        } else {
+            "services"
+        };
         self.pane(x, y, w, h);
         self.text(
             x + 30.,
             y + 34.,
             A::LEFT_CENTER,
-            "CODEX    /    IMPLEMENT",
+            if repair {
+                "CODEX    /    FIX FAILURES"
+            } else {
+                "CODEX    /    IMPLEMENT"
+            },
             14.,
             AMBER,
         );
@@ -22,7 +34,7 @@ impl Glass {
             x + 30.,
             y + 75.,
             A::LEFT_CENTER,
-            &format!("Assign modules    /    {}", shorten(d.scope_name(s), 22)),
+            &format!("Assign {owners}    /    {}", shorten(d.scope_name(s), 22)),
             26.,
             WHITE,
         );
@@ -79,7 +91,6 @@ impl Glass {
             );
         }
         let b = x + 500.;
-        let job = t.template();
         self.text(
             b,
             y + 145.,
@@ -89,6 +100,29 @@ impl Glass {
             AMBER,
         );
         let current = &t.choices[t.row];
+        let report = t
+            .request()
+            .repair_from
+            .as_ref()
+            .map(|id| {
+                board.runs.iter().find(|run| run.id == *id).map_or_else(
+                    || shorten(id, 13),
+                    |run| format!("{}   /   R{:03}", run.job.task.name(), run.job.revision),
+                )
+            })
+            .unwrap_or_else(|| "Recent checks".into());
+        let context = if repair {
+            format!(
+                "Shared input   /   {report}\n{}",
+                t.request()
+                    .instruction
+                    .as_ref()
+                    .map(|note| shorten(note, 114))
+                    .unwrap_or_default()
+            )
+        } else {
+            "Review each proposed change in Runs.".into()
+        };
         let body = if t.confirm {
             let list = t
                 .choices
@@ -97,12 +131,14 @@ impl Glass {
                 .map(|c| c.name.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
-            let jobs = if n == 1 {
-                "one implementation job".into()
-            } else {
-                format!("{n} implementation jobs")
-            };
-            format!("Start {jobs}?\n\n{list}\n\nReview each proposed change in Runs.")
+            let task = if repair { "repair" } else { "implementation" };
+            let suffix = if n == 1 { "" } else { "s" };
+            format!("Start {n} {task} job{suffix}?\n\n{list}\n\n{context}")
+        } else if repair {
+            format!(
+                "{}   /   {} requirements\n\n{context}\n\nEach owner reads the report and proposes changes in its own folder. Review each proposal in Runs.",
+                current.directory, current.requirements
+            )
         } else {
             format!(
                 "Module requirements    /    {}\n{}\n\nEach selected module gets its own worker and source folder. All read the applied code and accepted brief.\n\nUse L3 in Codex for a single assignment with a voice instruction.",

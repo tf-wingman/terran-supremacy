@@ -270,6 +270,14 @@ impl Jobs {
         if panel.busy {
             return;
         }
+        if p.center && panel.pending.is_some() {
+            if let Some(teams) = teams::Teams::open(desk, s) {
+                desk.panel.pending = None;
+                desk.panel.teams = Some(teams);
+                desk.panel.error = None;
+            }
+            return;
+        }
         if let Some(request) = &panel.pending {
             let job = &request.job;
             if job.revision != s.revision {
@@ -281,7 +289,7 @@ impl Jobs {
                 p.cross
             } {
                 let request = request.clone();
-                self.launch(panel, vec![request]);
+                self.launch(panel, s, vec![request]);
             }
             return;
         }
