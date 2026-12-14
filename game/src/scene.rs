@@ -61,7 +61,7 @@ impl Material for Hull {
 
 #[derive(Resource)]
 struct Fleet {
-    models: [Handle<Mesh>; 3],
+    models: std::collections::HashMap<(usize, usize), Handle<Mesh>>,
     shuttle: Handle<Mesh>,
     fittings: [Handle<Mesh>; 3],
     spans: [Handle<Mesh>; 4],
@@ -95,27 +95,46 @@ impl Fleet {
         modules: &[Module],
         paint: MeshMaterial3d<Hull>,
     ) {
-        base.insert((Mesh3d(self.models[kind as usize].clone()), paint.clone()));
-        if kind == Kind::Backend {
-            let count = modules.len();
-            let rail = self
-                .rings
-                .entry(count)
-                .or_insert_with(|| meshes.add(shipyard::habitat(count)));
-            let rail = Mesh3d(rail.clone());
-            base.with_children(|parent| {
-                let mut frame = parent.spawn((Motion::Habitat, rail, paint.clone()));
-                for (i, module) in modules.iter().enumerate() {
-                    let pose = shipyard::ring_socket(count, i);
-                    let gear = module.equipment;
-                    frame.with_child((
-                        Motion::Fitting(gear, pose.rotation, i as f32 * 2.36),
-                        Mesh3d(self.fittings[gear as usize].clone()),
-                        paint.clone(),
-                        pose,
-                    ));
-                }
-            });
+        let count = modules.len();
+        let size = if kind == Kind::Frontend { count } else { 0 };
+        let hull = self
+            .models
+            .entry((kind as usize, size))
+            .or_insert_with(|| meshes.add(shipyard::structure(kind, size)));
+        base.insert((Mesh3d(hull.clone()), paint.clone()));
+        match kind {
+            Kind::Backend => {
+                let rail = self
+                    .rings
+                    .entry(count)
+                    .or_insert_with(|| meshes.add(shipyard::habitat(count)));
+                let rail = Mesh3d(rail.clone());
+                base.with_children(|parent| {
+                    let mut frame = parent.spawn((Motion::Habitat, rail, paint.clone()));
+                    self.equip(&mut frame, modules, &paint, shipyard::ring_socket);
+                });
+            }
+            Kind::Frontend => self.equip(base, modules, &paint, shipyard::wing_socket),
+            Kind::Database => (),
+        }
+    }
+
+    fn equip(
+        &self,
+        frame: &mut EntityCommands,
+        modules: &[Module],
+        paint: &MeshMaterial3d<Hull>,
+        socket: fn(usize, usize) -> Transform,
+    ) {
+        for (i, module) in modules.iter().enumerate() {
+            let pose = socket(modules.len(), i);
+            let gear = module.equipment;
+            frame.with_child((
+                Motion::Fitting(gear, pose.rotation, i as f32 * 2.36),
+                Mesh3d(self.fittings[gear as usize].clone()),
+                paint.clone(),
+                pose,
+            ));
         }
     }
 }
@@ -219,7 +238,7 @@ fn setup(
     };
     let paint = paints.add(surface(Vec4::ZERO));
     commands.insert_resource(Fleet {
-        models: Kind::ALL.map(|kind| meshes.add(shipyard::structure(kind))),
+        models: default(),
         shuttle: meshes.add(shipyard::shuttle()),
         fittings: Equipment::ALL.map(|gear| meshes.add(shipyard::fitting(gear))),
         // Reuse a unit corridor for each route type while the sticks are moving.

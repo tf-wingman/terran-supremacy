@@ -435,24 +435,61 @@ impl Yard {
         }
     }
 
-    fn array(&mut self) {
+    /// A common glazed cabin and gold docking bands join each module to its service.
+    fn section(&mut self) {
+        self.cabin(Vec3::ZERO, Vec3::new(1.76, 0.58, 0.91), STEEL);
+        self.cabin(Vec3::ZERO, Vec3::new(1.32, 0.66, 1.04), GRAPHITE);
+        for side in [-1., 1.] {
+            self.cabin(
+                Vec3::X * (side * 0.65),
+                Vec3::new(0.23, 0.71, 1.07),
+                CERAMIC,
+            );
+            self.cabin(
+                Vec3::X * (side * 0.736),
+                Vec3::new(0.054, 0.75, 1.09),
+                BRASS,
+            );
+            let window = Vec3::Z * (side * 0.525);
+            self.panel(window, Vec3::new(1.05, 0.24, 0.022), GLASS);
+            self.panel(window + Vec3::Y * 0.135, Vec3::new(1.03, 0.021, 0.04), WARM);
+            self.panel(
+                window + Vec3::X * (side * 0.15),
+                Vec3::new(0.047, 0.32, 0.051),
+                SILVER,
+            );
+        }
+        self.drum(Vec3::Y * 0.335, 0.37, 0.075, BRASS);
+    }
+
+    fn array(&mut self, count: usize) {
         self.service_module();
+        let step = station::WING_PITCH / 2.;
+        let tip = 5.62 + count as f32 * step;
         for side in [-1., 1.] {
             self.mount(Vec3::ZERO, Quat::from_rotation_y(side * FRAC_PI_2), |y| {
-                y.girder(Vec3::Z * 2.1, Vec3::Z * 5.62, 0.14, 8);
+                y.girder(Vec3::Z * 2.1, Vec3::Z * tip, 0.14, 8 + 2 * count);
                 for sign in [-1., 1.] {
-                    y.mount(
-                        Vec3::new(sign * 1.30, 0., 3.86),
-                        Quat::from_rotation_z(0.31 * sign),
-                        |y| {
-                            for j in -1..=1 {
-                                let base = Vec3::Z * (j as f32 * 1.16);
-                                y.panel(base, Vec3::new(2.08, 0.08, 1.11), BRASS);
-                                y.panel(base, Vec3::new(2.01, 0.095, 1.04), [0., 0., 0., -2.]);
-                            }
-                        },
-                    );
+                    for j in 0..(4 + count) {
+                        let inner = j < count;
+                        let length = if inner { 1.45 } else { 2.08 };
+                        let z = if inner {
+                            2.10 + (j as f32 + 0.5) * step
+                        } else {
+                            tip - 0.88 * ((j - count) as f32 + 0.5)
+                        };
+                        let center = Vec3::new(sign * (0.26 + 0.5 * length), 0., z);
+                        y.mount(center, Quat::from_rotation_z(0.31 * sign), |y| {
+                            y.panel(Vec3::ZERO, Vec3::new(length, 0.08, 0.854), BRASS);
+                            y.panel(
+                                Vec3::ZERO,
+                                Vec3::new(length - 0.07, 0.095, 0.79),
+                                [0., 0., 0., -2.],
+                            );
+                        });
+                    }
                 }
+                y.panel(Vec3::Z * tip, Vec3::splat(0.115), ICE);
             });
             self.mount(
                 Vec3::new(1.14 * side, 0.88, 0.15),
@@ -465,17 +502,25 @@ impl Yard {
                     y.drum(Vec3::Y * 1.44, 0.24, 0.09, ICE);
                 },
             );
-            self.girder(
-                Vec3::new(side * 0.91, 0.41, 1.44),
-                Vec3::new(side * 0.91, 0.52, 3.18),
-                0.09,
-                6,
-            );
-            self.panel(
-                Vec3::new(side * 0.91, 0.46, 3.17),
-                Vec3::new(0.19, 0.22, 0.16),
-                WARM,
-            );
+            let p = Vec3::new(side * 0.83, 0.14, 1.44);
+            self.girder(p, p + Vec3::Z * 1.77, 0.09, 6);
+            self.panel(p + Vec3::Z * 1.77, Vec3::new(0.19, 0.22, 0.16), WARM);
+        }
+        if count > 0 {
+            let half = step * count as f32;
+            let p = Vec3::new(0., 0.14, 2.45);
+            self.girder(p - Vec3::X * half, p + Vec3::X * half, 0.16, 4 * count);
+            for i in 0..count {
+                let socket = wing_socket(count, i).translation;
+                self.mount(socket - Vec3::Y * 0.37, Quat::IDENTITY, Yard::section);
+                self.beam(
+                    socket - Vec3::Y * 0.6,
+                    Vec3::new(socket.x, 0., 0.),
+                    0.11,
+                    0.12,
+                    STEEL,
+                );
+            }
         }
         self.radiators(Vec3::new(0., 0.99, -0.83), 17, 1.46);
     }
@@ -517,10 +562,15 @@ impl Yard {
         }
     }
 }
-pub fn structure(kind: Kind) -> Mesh {
+pub fn wing_socket(count: usize, index: usize) -> Transform {
+    let x = (index as f32 + 0.5 - count as f32 * 0.5) * station::WING_PITCH;
+    Transform::from_xyz(x, 0.86, 2.45)
+}
+
+pub fn structure(kind: Kind, count: usize) -> Mesh {
     let mut y = Yard::default();
     match kind {
-        Kind::Frontend => y.array(),
+        Kind::Frontend => y.array(count),
         Kind::Backend => y.core(),
         Kind::Database => y.archive(),
     };
@@ -771,11 +821,25 @@ mod tests {
     #[test]
     fn all_classes_produce_bounded_models() {
         for kind in Kind::ALL {
-            let mesh = structure(kind);
+            let mesh = structure(kind, 0);
             assert!((1000..100_000).contains(&mesh.count_vertices()));
             assert_eq!(mesh.indices().unwrap().len() % 3, 0);
         }
     }
+    #[test]
+    fn wing_extensions_add_balanced_module_docks() {
+        for n in 1..=station::MAX_MODULES {
+            let first = wing_socket(n, 0);
+            let last = wing_socket(n, n - 1);
+            assert!((first.translation.x + last.translation.x).abs() < 0.001);
+            assert!(
+                (last.translation.x - first.translation.x - station::WING_PITCH * (n - 1) as f32)
+                    .abs()
+                    < 0.001
+            );
+        }
+    }
+
     #[test]
     fn centrifuge_adds_real_sectors_with_each_expansion() {
         let mut vertices = 0;
