@@ -110,7 +110,7 @@ enum Motion {
     Sun,
     Habitat,
     Fitting(Drive),
-    Transit(Route, usize),
+    Transit(shipyard::ShuttleRun),
 }
 struct Drive {
     gear: Equipment,
@@ -439,9 +439,18 @@ fn build(
         };
         let route = Route::new(Dock::from(a), Dock::from(b));
         for (start, end) in route.spans() {
+            let lane = Lane(start, end, l.relation);
+            if let Some(run) = lane.carriage() {
+                commands.spawn((
+                    Built::Span(*l),
+                    Motion::Transit(run),
+                    Mesh3d(fleet.shuttle.clone()),
+                    paint.clone(),
+                ));
+            }
             commands.spawn((
                 Built::Span(*l),
-                Mesh3d(meshes.add(Lane(start, end, l.relation).mesh())),
+                Mesh3d(meshes.add(lane.mesh())),
                 paint.clone(),
             ));
         }
@@ -451,14 +460,6 @@ fn build(
                 Mesh3d(fleet.joint.clone()),
                 paint.clone(),
                 Transform::from_translation(p),
-            ));
-        }
-        for i in 0..route.traffic() {
-            commands.spawn((
-                Built::Span(*l),
-                Motion::Transit(route.clone(), i),
-                Mesh3d(fleet.shuttle.clone()),
-                paint.clone(),
             ));
         }
     }
@@ -637,7 +638,7 @@ fn animate(
             Motion::Sun => pose.rotation = sun,
             Motion::Habitat => pose.rotation = tilt * aim * tilt.inverse(),
             Motion::Fitting(drive) => pose.rotation = drive.point(tilt * aim, sun, t),
-            Motion::Transit(route, index) => *pose = route.fly(t, *index),
+            Motion::Transit(run) => *pose = run.pose(t),
         }
     }
 }

@@ -57,11 +57,8 @@ impl Dock {
     }
 }
 
-#[derive(Clone)]
 pub struct Route {
     points: Vec<Vec3>,
-    side: Vec3,
-    length: f32,
 }
 
 impl Route {
@@ -80,13 +77,7 @@ impl Route {
         }
         points.extend(end.into_iter().rev());
         points.dedup_by(|a, b| a.distance_squared(*b) < 0.0001);
-        let length = points.windows(2).map(|w| w[0].distance(w[1])).sum();
-        let side = (b.center - a.center).cross(normal).normalize_or(Vec3::X);
-        Self {
-            points,
-            side,
-            length,
-        }
+        Self { points }
     }
 
     pub fn spans(&self) -> impl Iterator<Item = (Vec3, Vec3)> + '_ {
@@ -100,39 +91,10 @@ impl Route {
             .skip(1)
             .take(self.points.len().saturating_sub(2))
     }
-
-    fn at(&self, t: f32) -> Vec3 {
-        let mut travel = t * self.length;
-        // Swing out of the pressure lock early, keeping the ferry beyond the rails.
-        let departure = (t.min(1. - t) * self.length * 0.87).clamp(0., 1.);
-        let offset = self.side * (1.31 * departure * (2. - departure));
-        for (a, b) in self.spans() {
-            let len = a.distance(b);
-            if travel <= len {
-                return a.lerp(b, travel / len) + offset;
-            }
-            travel -= len;
-        }
-        *self.points.last().unwrap()
-    }
-
-    pub fn traffic(&self) -> usize {
-        (self.length / 7.5).round().clamp(1., 6.) as usize
-    }
-
-    pub fn fly(&self, time: f32, index: usize) -> Transform {
-        let phase = self.points[0].x * 0.125 + index as f32 / self.traffic() as f32;
-        let u = (time * 2.24 / self.length.max(0.01) + phase).rem_euclid(1.);
-        // Round the elbows using a constant distance either side of the vehicle.
-        let span = (0.52 / self.length.max(0.01)).min(0.23);
-        let a = self.at((u - span).max(0.));
-        let b = self.at((u + span).min(1.));
-        let position = (a + b + self.at(u) * 2.) * 0.25;
-        Transform::from_translation(position).looking_to(b - a, Vec3::Y)
-    }
 }
-/// Battery-powered transfer capsule. A forward capture ring, protected
-/// cabin, four maneuvering pods and a foil-wrapped aft equipment bay.
+
+/// A pressure capsule on a service carriage. Its forward hatch faces
+/// the dependency and both guide shoes ride the outside of the truss.
 pub fn shuttle() -> Mesh {
     let mut y = Yard::default();
     y.mount(Vec3::ZERO, Quat::from_rotation_x(-FRAC_PI_2), |y| {
@@ -175,6 +137,17 @@ pub fn shuttle() -> Mesh {
             });
         }
     });
+    for z in [-0.203, 0.214] {
+        let p = Vec3::new(0., -0.21, z);
+        y.panel(p, Vec3::new(0.285, 0.112, 0.143), STEEL);
+        for side in [-1., 1.] {
+            y.panel(
+                p + Vec3::new(side * 0.064, -0.066, 0.),
+                Vec3::new(0.042, 0.054, 0.153),
+                BRASS,
+            );
+        }
+    }
     y.finish()
 }
 
@@ -202,14 +175,8 @@ mod tests {
                         route.points,
                         reversed.points.into_iter().rev().collect::<Vec<_>>()
                     );
-                    for i in 0..route.traffic() {
-                        for t in 0..100 {
-                            let pose = route.fly(t as f32 * 0.1, i);
-                            assert!(pose.translation.is_finite() && pose.rotation.is_finite());
-                        }
-                    }
-                    assert!(route.at(0.).distance(a.center) > 1.);
-                    assert!(route.at(1.).distance(b.center) > 1.);
+                    assert!(route.points[0].distance(a.center) > 1.);
+                    assert!(route.points.last().unwrap().distance(b.center) > 1.);
                     assert!(route.spans().all(|(p, q)| p.distance(q) > 0.009));
                 }
             }
@@ -247,30 +214,32 @@ mod tests {
         for height in [-12., 12.] {
             let b = Dock::new(q * Vec3::Y * height, Kind::Database, 1);
             let route = Route::new(a, b);
-            for i in 0..=100 {
-                let p = q.inverse() * route.at(i as f32 / 100.);
-                assert!(p.y.abs() > 2.8 || p.x.hypot(p.z) > station::ring_radius(a.count) + 0.8);
+            for (start, end) in route.spans() {
+                for i in 0..=100 {
+                    let p = q.inverse() * start.lerp(end, i as f32 / 100.);
+                    assert!(
+                        p.y.abs() > 2.8 || p.x.hypot(p.z) > station::ring_radius(a.count) + 0.8
+                    );
+                }
             }
         }
     }
     #[test]
-    fn a_shuttle_traverses_one_continuous_route_between_two_rings() {
+    fn a_transfer_truss_connects_the_two_ring_ports() {
         let a = Dock::new(Vec3::ZERO, Kind::Backend, 3);
         let b = Dock::new(Vec3::X * 17., Kind::Backend, 8);
         let r = Route::new(a, b);
         assert_eq!(r.joints().count(), 2);
         let dock = Vec3::Y * backend::DOCK_HEIGHT;
         let q = Quat::from_rotation_x(station::RING_TILT);
-        for (end, at, dir) in [(a, 0., Vec3::X), (b, 1., Vec3::NEG_X)] {
+        for (end, at, dir) in [(a, 0, Vec3::X), (b, r.points.len() - 1, Vec3::NEG_X)] {
             let p = end.center
                 + q * dock
                 + backend::dock_direction(end.count, dir)
                     * (station::ring_radius(end.count) + backend::DOCK_RADIUS);
-            assert!(r.at(at).distance(p) < 0.001);
+            assert!(r.points[at].distance(p) < 0.001);
         }
-        for i in 0..100 {
-            let u = i as f32 / 100.;
-            assert!(r.at(u).distance(r.at(u + 0.01)) < 0.3);
-        }
+        let segments = r.spans().collect::<Vec<_>>();
+        assert!(segments.windows(2).all(|pair| pair[0].1 == pair[1].0));
     }
 }

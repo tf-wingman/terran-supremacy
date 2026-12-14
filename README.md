@@ -44,8 +44,8 @@ in the lower-left panel.
    **Square** reverses its direction. **Cross** saves the service and its
    first route in one edit. **Circle** cancels.
 6. Use **Cross → Add requirement** to attach a design note or **Square →
-   Draw route** to link existing services. Light pulses and ferries travel
-   from the source toward the destination.
+   Draw route** to link existing services. Pulses run from source to destination.
+   Transfer capsules shuttle between stops on the longer bridge spans.
 7. Press **Triangle**, select **Specify** and choose the service or the
    whole city under **Scope**. Confirm **Generate report**. Press **Square**
    in the reader to export a new Markdown file under `DIRECTIVES/SPECS/`

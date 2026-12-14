@@ -14,7 +14,7 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
-pub use bridge::{Lane, joint};
+pub use bridge::{Lane, ShuttleRun, joint};
 pub use data::{vault_axis, vault_socket, vault_wing};
 pub use fittings::{PIVOT, fitting, mast};
 pub use frontend::{power_axis, power_length, power_wings, wing_socket};
