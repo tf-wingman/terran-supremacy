@@ -120,6 +120,14 @@ struct Drive {
 }
 
 impl Drive {
+    fn pivot(&self, pose: Transform) -> Vec3 {
+        if self.gear == Equipment::Radiator {
+            pose.translation
+        } else {
+            pose.transform_point(Vec3::Y * shipyard::PIVOT)
+        }
+    }
+
     fn point(&self, ring: Quat, sun: Quat, t: f32) -> Quat {
         let local = if self.on_ring {
             ring.inverse() * sun
@@ -255,15 +263,13 @@ impl Fleet {
     ) {
         let gear = drive.gear;
         frame.with_children(|frame| {
-            let gear_pose = if gear != Equipment::Radiator {
+            if gear != Equipment::Radiator {
                 let mut mast = frame.spawn((Mesh3d(self.mast.clone()), paint.clone(), pose));
                 if let Some(i) = index {
                     mast.insert(Socket(i));
                 }
-                Transform::from_translation(pose.transform_point(Vec3::Y * shipyard::PIVOT))
-            } else {
-                pose
-            };
+            }
+            let gear_pose = Transform::from_translation(drive.pivot(pose));
             let mut gear_entity = frame.spawn((
                 Motion::Fitting(drive),
                 Mesh3d(self.fittings[gear as usize].clone()),
@@ -639,6 +645,64 @@ fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refits_stay_inside_each_service_site_at_both_solar_extremes() {
+        let meshes = Equipment::ALL.map(shipyard::fitting);
+        let tilt = Quat::from_rotation_x(station::RING_TILT);
+        for kind in Kind::ALL {
+            let (frame, socket) = match kind {
+                Kind::Backend => (tilt, shipyard::ring_socket as fn(usize, usize) -> Transform),
+                Kind::Database => (
+                    Quat::IDENTITY,
+                    shipyard::vault_socket as fn(usize, usize) -> Transform,
+                ),
+                Kind::Frontend => (
+                    Quat::IDENTITY,
+                    shipyard::wing_socket as fn(usize, usize) -> Transform,
+                ),
+            };
+            for count in 0..=station::MAX_MODULES {
+                let bounds = Vec3::from(kind.clearance(count));
+                let mut bays = (0..count).map(|i| socket(count, i)).collect::<Vec<_>>();
+                if kind == Kind::Backend {
+                    bays.extend(shipyard::power_ports(count));
+                }
+                for (i, &pose) in bays.iter().enumerate() {
+                    for gear in Equipment::ALL {
+                        if i >= count && gear != Equipment::Solar {
+                            continue;
+                        }
+                        let drive = Drive {
+                            gear,
+                            base: pose.rotation,
+                            on_ring: kind == Kind::Backend,
+                            phase: i as f32 * 2.36,
+                        };
+                        let positions = meshes[gear as usize]
+                            .attribute(Mesh::ATTRIBUTE_POSITION)
+                            .unwrap()
+                            .as_float3()
+                            .unwrap();
+                        let origin = frame * drive.pivot(pose);
+                        for turn in 0..4 {
+                            let t = std::f32::consts::FRAC_PI_2 * (2 * turn + 1) as f32 / 0.032;
+                            let sky = if turn < 2 { Sky::Earth } else { Sky::Sun };
+                            let attitude = solar_attitude(t, sky);
+                            let q = Mat3::from_quat(frame * drive.point(frame, attitude, t));
+                            for &point in positions {
+                                let p = origin + q * Vec3::from(point);
+                                assert!(
+                                    p.abs().cmple(bounds).all(),
+                                    "{kind:?} {count} {gear:?} at {i}, {p} vs {bounds}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn solar_faces_and_radiator_edges_track_the_same_sun() {
