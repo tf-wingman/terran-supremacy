@@ -11,6 +11,8 @@ pub enum Field {
     Requirement,
     Name,
     Module,
+    Service(Id),
+    Installed(usize),
     Route(Link),
     Note(usize),
 }
@@ -23,6 +25,8 @@ impl Field {
             Self::Name if service => "Rename service",
             Self::Name => "Name project",
             Self::Module => "Install module",
+            Self::Service(_) => "Service",
+            Self::Installed(_) => "Module",
             Self::Route(_) => "Connection",
             Self::Note(_) => "Requirement",
         }
@@ -54,6 +58,7 @@ pub struct Desk {
     pub remove: Option<usize>,
     revision: i64,
     held: bool,
+    from_project: bool,
 }
 
 impl Desk {
@@ -74,17 +79,19 @@ impl Desk {
         if let Some(link) = self.panel.route {
             return Diagram::Route(link);
         }
-        if self.panel.tab == jobs::Tab::Brief
-            && self.voice.is_none()
-            && let Some(Field::Route(link)) = self.fields(s).get(self.row)
-        {
-            return Diagram::Route(*link);
+        if self.panel.tab == jobs::Tab::Brief && self.voice.is_none() {
+            match self.fields(s).get(self.row) {
+                Some(Field::Route(link)) => return Diagram::Route(*link),
+                Some(Field::Service(id)) => return Diagram::Service(*id),
+                _ => {}
+            }
         }
         self.scope.map_or(Diagram::Project, Diagram::Service)
     }
 
     pub fn enter(&mut self, scope: Option<Id>, s: &Station) {
         self.cancel();
+        self.from_project = false;
         self.panel.tab = jobs::Tab::Brief;
         self.panel.route = None;
         self.panel.module = None;
@@ -157,10 +164,77 @@ impl Desk {
                         .filter(|l| s.role(l.from).is_some() && s.role(l.to).is_some())
                         .map(Field::Route),
                 );
+                if let Some(n) = s.get(id) {
+                    fields.extend(
+                        n.modules
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, m)| s.module_directory(id, &m.name).is_some())
+                            .map(|(i, _)| Field::Installed(i)),
+                    );
+                }
+            } else {
+                fields.extend(
+                    s.structures
+                        .iter()
+                        .filter(|n| s.role(n.id).is_some())
+                        .map(|n| Field::Service(n.id)),
+                );
             }
         }
         fields.extend((0..self.notes(s).len()).rev().map(Field::Note));
         fields
+    }
+    pub fn installed<'a>(&self, s: &'a Station, index: usize) -> Option<&'a Module> {
+        s.get(self.scope?)?.modules.get(index)
+    }
+    fn open_part(&mut self, field: Field, s: &Station, view: &mut Flight) {
+        match field {
+            Field::Service(id) if s.role(id).is_some() => {
+                self.enter(Some(id), s);
+                self.from_project = true;
+                view.focus(s, id);
+            }
+            Field::Installed(i) if let Some(m) = self.installed(s, i) => {
+                self.panel.module = Some(m.name.clone());
+                self.panel.route = None;
+            }
+            Field::Route(link) if s.links.contains(&link) => {
+                self.panel.route = Some(link);
+                self.panel.module = None;
+            }
+            _ => return,
+        }
+        self.row = 0;
+        self.panel.error = None;
+    }
+
+    /// Back retraces an explicit selection and restores the highlighted row.
+    /// Shoulder buttons still let the player jump directly between services.
+    fn parent(&mut self, s: &Station, view: &mut Flight) -> bool {
+        let field = if let Some(link) = self.panel.route.take() {
+            Field::Route(link)
+        } else if let Some(name) = self.panel.module.take() {
+            let i = self
+                .scope
+                .and_then(|id| s.get(id))
+                .and_then(|n| n.modules.iter().position(|m| m.name == name));
+            i.map_or(Field::Module, Field::Installed)
+        } else if self.from_project
+            && let Some(id) = self.scope
+        {
+            self.enter(None, s);
+            view.home();
+            Field::Service(id)
+        } else {
+            return false;
+        };
+        self.row = self
+            .fields(s)
+            .iter()
+            .position(|f| *f == field)
+            .unwrap_or_default();
+        true
     }
     pub fn equipment(&self, s: &Station) -> Equipment {
         let index = self
@@ -191,7 +265,11 @@ impl Desk {
                     equipment: self.equipment(s),
                 },
             ),
-            Field::Instruction | Field::Note(_) | Field::Route(_) => return None,
+            Field::Instruction
+            | Field::Note(_)
+            | Field::Route(_)
+            | Field::Service(_)
+            | Field::Installed(_) => return None,
         })
     }
     fn record(&mut self, field: Field, mic: &mut Microphone) {
@@ -319,6 +397,7 @@ impl Desk {
         self.row = 0;
     }
     fn cycle(&mut self, s: &Station, f: &mut Flight, step: i32) {
+        self.from_project = false;
         self.panel.module = None;
         self.panel.route = None;
         let ids: Vec<_> = std::iter::once(None)
@@ -443,16 +522,10 @@ impl Controls<'_, '_> {
             if desk.remove.is_some() {
                 desk.cancel();
                 mic.cancel();
-            } else if p.circle
-                && desk.panel.tab == jobs::Tab::Brief
-                && let Some(link) = desk.panel.route.take()
+            } else if p.options
+                || (p.circle
+                    && (desk.panel.tab != jobs::Tab::Brief || !desk.parent(s, &mut self.view)))
             {
-                desk.row = desk
-                    .fields(s)
-                    .iter()
-                    .position(|f| *f == Field::Route(link))
-                    .unwrap_or_default();
-            } else if p.circle || p.options {
                 d.back();
             }
             return;
@@ -542,9 +615,8 @@ impl Controls<'_, '_> {
             desk.record(Field::Requirement, mic);
         } else if p.cross {
             match fields[desk.row] {
-                Field::Route(link) => {
-                    desk.panel.route = Some(link);
-                    desk.row = 0;
+                part @ (Field::Route(_) | Field::Service(_) | Field::Installed(_)) => {
+                    desk.open_part(part, s, &mut self.view)
                 }
                 Field::Note(i) => desk.remove = Some(i),
                 Field::Module
@@ -562,6 +634,46 @@ impl Controls<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moving_through_the_outline_restores_each_level_and_its_camera_target() {
+        let mut s = Station::workspace();
+        for edit in [
+            Edit::Dock(Role::Web),
+            Edit::Dock(Role::Api),
+            Edit::AddModule(
+                1,
+                Module {
+                    name: "Search".into(),
+                    equipment: Equipment::Dish,
+                    requirements: vec![],
+                },
+            ),
+        ] {
+            s.apply(station::Command {
+                revision: s.revision,
+                edit,
+            })
+            .unwrap();
+        }
+        let mut view = Flight::default();
+        let mut desk = Desk::default();
+        desk.enter(None, &s);
+        assert!(desk.fields(&s).contains(&Field::Service(1)));
+        desk.open_part(Field::Service(1), &s, &mut view);
+        assert_eq!(view.selected, Some(1));
+        assert!(desk.fields(&s).contains(&Field::Installed(0)));
+        for field in [Field::Installed(0), Field::Route(s.links[0])] {
+            desk.open_part(field, &s, &mut view);
+            assert_eq!(desk.fields(&s), [Field::Requirement]);
+            assert!(desk.parent(&s, &mut view));
+            assert_eq!(desk.fields(&s)[desk.row], field);
+        }
+        assert!(desk.parent(&s, &mut view));
+        assert_eq!(desk.fields(&s)[desk.row], Field::Service(1));
+        assert!(view.overview);
+        assert!(!desk.parent(&s, &mut view));
+    }
+
     #[test]
     fn either_end_can_record_and_read_a_shared_connection_requirement() {
         let mut s = Station::workspace();

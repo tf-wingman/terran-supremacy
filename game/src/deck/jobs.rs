@@ -45,7 +45,7 @@ impl Tab {
     pub const ALL: [Self; 4] = [Self::Brief, Self::Codex, Self::Runs, Self::Docker];
     pub fn name(self) -> &'static str {
         match self {
-            Self::Brief => "Brief",
+            Self::Brief => "Design",
             Self::Codex => "Codex",
             Self::Runs => "Runs",
             Self::Docker => "Docker",

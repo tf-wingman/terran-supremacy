@@ -172,6 +172,24 @@ impl Glass {
             let selected = i == d.row;
             let y = y + 24. + (i - start) as f32 * 48.;
             let (label, caption) = match *field {
+                Field::Service(id) => {
+                    let Some(n) = s.get(id) else {
+                        continue;
+                    };
+                    (
+                        shorten(&n.name, 25),
+                        format!("SERVICE  {:02}", n.notes.len()),
+                    )
+                }
+                Field::Installed(idx) => {
+                    let Some(m) = d.installed(s, idx) else {
+                        continue;
+                    };
+                    (
+                        shorten(&m.name, 25),
+                        format!("MODULE  {:02}", m.requirements.len()),
+                    )
+                }
                 Field::Route(l) => (
                     shorten(&s.route_name(l), 27),
                     format!("LINK  {:02}", s.route_notes(l).len()),
@@ -208,6 +226,18 @@ impl Glass {
         }
         let (tag,body)=match field{
             Field::Instruction=>return,
+            Field::Service(id) => {
+                let Some(n)=s.get(id) else {return;};
+                let tag=format!("{}   /   {} MODULES   /   {} LINKS", shorten(&n.name,20).to_uppercase(), n.modules.len(),s.touching(id).count());
+                let body=n.notes.first().cloned().unwrap_or_else(||"Open this service to add requirements, install a module or describe a connection.".into());
+                (tag,body)
+            }
+            Field::Installed(i) => {
+                let Some(m)=d.installed(s,i) else {return;};
+                let tag=format!("{}   /   {} REQUIREMENTS",shorten(&m.name,25).to_uppercase(),m.requirements.len());
+                let body=m.requirements.first().cloned().unwrap_or_else(||"Open this module and describe one thing the user should be able to do.".into());
+                (tag,body)
+            }
             Field::Route(link)=>(format!("{}   /   {} SHARED RULES", link.relation.name().to_uppercase(),s.route_notes(link).len()), s.route_notes(link).last().cloned().unwrap_or_else(||"Describe what should happen between these two services. Both teams will see the same requirement.".into())),
             Field::Note(i)=>(if d.remove.is_some(){"REMOVE THIS REQUIREMENT?".into()}else{format!("REQUIREMENT   {:02} / {:02}",i+1,notes.len())},notes[i].clone()),
             Field::Name=>("CURRENT NAME".into(),d.scope.and_then(|id|s.get(id)).map_or_else(||s.name.clone(),|n|n.name.clone())),
@@ -257,8 +287,11 @@ impl Glass {
                 ("D-PAD", "Select"),
                 (
                     "X",
-                    if matches!(field, Field::Route(_)) {
-                        "Open link"
+                    if matches!(
+                        field,
+                        Field::Route(_) | Field::Service(_) | Field::Installed(_)
+                    ) {
+                        "Open"
                     } else if matches!(field, Field::Note(_)) {
                         "Remove"
                     } else {
