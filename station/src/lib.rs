@@ -58,13 +58,6 @@ impl Kind {
             Self::Database => &["PostgreSQL", "Redis", "SQLite"],
         }
     }
-    pub fn radius(self) -> f32 {
-        match self {
-            Self::Backend => 2.55,
-            Self::Frontend => 2.48,
-            Self::Database => 2.40,
-        }
-    }
 }
 
 // A legacy standalone module already has an identity and routes. Keep it as

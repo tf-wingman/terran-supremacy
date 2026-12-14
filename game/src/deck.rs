@@ -515,17 +515,23 @@ impl Deck {
             && let Some(bay) = dock.and_then(|id| city.next_port(id, kind, None, anchor.into(), 1))
         {
             p = bay.into();
-        } else if moving.is_none() && selected.is_some() {
-            let gap = selected.map_or(0., |n| n.kind.radius()) + kind.radius() + 2.;
+        } else if moving.is_none()
+            && let Some(n) = selected
+        {
+            // When all six ports are occupied, begin just beyond the expanded
+            // service's footprint in the first clear horizontal direction.
+            let size = Vec3::from(n.clearance()) + Vec3::from(kind.clearance(0)) + Vec3::splat(1.5);
             for i in 0..16 {
                 let a = rig.yaw - 0.5 - i as f32 * TAU / 16.;
-                p = anchor + Quat::from_rotation_y(a) * Vec3::X * gap;
+                let direction = Quat::from_rotation_y(a) * Vec3::X;
+                let gap = (size.x / direction.x.abs()).min(size.z / direction.z.abs());
+                p = anchor + direction * gap;
                 if city.placement(kind, None, p.into()).is_ok() {
                     break;
                 }
             }
         }
-        rig.distance = kind.radius() * 2. + 14.;
+        rig.distance = 18.;
         rig.pitch = 0.57;
         rig.pivot = p;
         rig.locked = true;
@@ -998,6 +1004,30 @@ mod tests {
         d.place(&city, &mut Flight::default(), Kind::Backend, 0, Some(1));
         assert!(d.placement.unwrap().attachment().is_none());
     }
+    #[test]
+    fn a_full_docking_axis_does_not_force_a_new_service_inside_its_owner() {
+        let mut city = Station::default();
+        city.structures.truncate(1);
+        city.links.clear();
+        let sites = city.ports(1, Kind::Database, None).unwrap();
+        for site in sites {
+            city.apply(station::Command {
+                revision: city.revision,
+                edit: Edit::Add(Kind::Database, "Redis".into(), site),
+            })
+            .unwrap();
+        }
+        assert!(
+            city.next_port(1, Kind::Database, None, [0.; 3], 1)
+                .is_none()
+        );
+        let mut d = Deck::default();
+        d.place(&city, &mut Flight::default(), Kind::Database, 1, None);
+        let mut preview = Preview::default();
+        d.update_preview(&mut preview, &city);
+        assert!(preview.placement.unwrap().valid);
+    }
+
     #[test]
     fn placement_preview_is_disposable() {
         let city = Station::default();
