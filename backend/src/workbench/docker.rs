@@ -13,8 +13,16 @@ use tokio::{
 };
 
 const TAIL: usize = 16_384;
-const CHECK_SCHEMA: &str = include_str!("check-schema.sh");
-const UPGRADE: &str = include_str!("upgrade-postgres.sh");
+const CHECK_SCHEMA: &str = concat!(
+    include_str!("roundtrip-schema.sh"),
+    "\n",
+    include_str!("check-schema.sh")
+);
+const UPGRADE: &str = concat!(
+    include_str!("roundtrip-schema.sh"),
+    "\n",
+    include_str!("upgrade-postgres.sh")
+);
 const BROWSER_IMAGE: &str = "frontend/checks/Dockerfile";
 
 fn add_upgrade_files(spec: &mut serde_json::Value) -> Result<()> {
@@ -723,7 +731,7 @@ print('Ran 1 test')
         for dir in ["migrations", "tests"] {
             std::fs::create_dir_all(root.join("backend/db").join(dir))?;
         }
-        let ddl = "CREATE TABLE example (id uuid PRIMARY KEY DEFAULT uuidv7());\n";
+        let ddl = "CREATE TABLE example (id uuid PRIMARY KEY DEFAULT uuidv7(), CHECK (length(id::text) BETWEEN 1 AND 64 AND id IS NOT NULL));\n";
         for file in ["fixture.sql", "migrations/0001.sql"] {
             std::fs::write(root.join("backend/db").join(file), ddl)?;
         }
@@ -835,7 +843,7 @@ print('Ran 1 test')
         )?;
         std::fs::write(
             db.join("schema.sql"),
-            "CREATE TABLE example (id integer, frames bigint);\n",
+            "CREATE TABLE example (id integer, frames bigint, CHECK (id BETWEEN 1 AND 50000 AND id > 0));\n",
         )?;
         // The second invocation uses an invalid driver to exercise rollback
         // of the rehearsal. Its changes must never reach the app database.

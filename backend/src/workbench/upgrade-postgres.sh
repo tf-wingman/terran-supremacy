@@ -33,6 +33,11 @@ upgrade() {
     echo "Comparing the schema on $2" >&3
     schema "$1"
     if ! cmp -s "$tmp/$1" "$tmp/$reference"; then
+        echo 'Rechecking both schemas after a PostgreSQL round trip' >&3
+        roundtrip_schema "$reference" "$tmp/$reference"
+        roundtrip_schema "$1" "$tmp/$1"
+    fi
+    if ! cmp -s "$tmp/$1" "$tmp/$reference"; then
         # Report locations in the expected schema, never the differing DDL.
         echo 'Schema mismatch. Inspect the canonical schema at these dump lines.' >&3
         diff "$tmp/$reference" "$tmp/$1" | sed -nE 's/^@@ -([0-9]+)[^@]+@@.*/Canonical dump near line \1/p' | head -8 >&3

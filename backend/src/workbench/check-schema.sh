@@ -92,7 +92,9 @@ then
     then
         diff -u /tmp/terran_fresh.sql /tmp/terran_upgrade.sql
         echo 'Upgrade from the baseline and repeat application match a fresh schema'
-        diff -u /tmp/terran_fresh.sql /tmp/terran_restored.sql
+        roundtrip_schema terran_fresh /tmp/expected.sql
+        roundtrip_schema terran_restored /tmp/rehearsal.sql
+        diff -u /tmp/expected.sql /tmp/rehearsal.sql
         echo 'Upgrade on a restored baseline matches a fresh schema'
         if test -f tests/upgrade.psql; then
             createdb terran_fixture
