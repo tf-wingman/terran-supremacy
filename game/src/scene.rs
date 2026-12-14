@@ -64,7 +64,7 @@ struct Fleet {
     models: [Handle<Mesh>; 3],
     shuttle: Handle<Mesh>,
     spans: [Handle<Mesh>; 4],
-    habitat: Handle<Mesh>,
+    rings: std::collections::HashMap<usize, Handle<Mesh>>,
     paint: Handle<Hull>,
     valid: Handle<Hull>,
     invalid: Handle<Hull>,
@@ -83,6 +83,27 @@ enum Built {
 }
 #[derive(Component)]
 struct Blueprint;
+
+impl Fleet {
+    fn assemble(
+        &mut self,
+        meshes: &mut Assets<Mesh>,
+        base: &mut EntityCommands,
+        kind: Kind,
+        modules: &[station::Module],
+        paint: MeshMaterial3d<Hull>,
+    ) {
+        base.insert((Mesh3d(self.models[kind as usize].clone()), paint.clone()));
+        if kind == Kind::Backend {
+            let count = modules.len();
+            let rail = self
+                .rings
+                .entry(count)
+                .or_insert_with(|| meshes.add(shipyard::habitat(count)));
+            base.with_child((Motion::Habitat, Mesh3d(rail.clone()), paint));
+        }
+    }
+}
 
 pub struct ScenePlugin;
 impl Plugin for ScenePlugin {
@@ -187,7 +208,7 @@ fn setup(
         shuttle: meshes.add(shipyard::shuttle()),
         // Reuse a unit corridor for each route type while the sticks are moving.
         spans: Relation::ALL.map(|r| meshes.add(Lane(Vec3::ZERO, Vec3::Y * 8., r).mesh())),
-        habitat: meshes.add(shipyard::habitat()),
+        rings: default(),
         paint,
         valid: paints.add(surface(Vec4::new(0.04, 1.1, 1.8, 0.76))),
         invalid: paints.add(surface(Vec4::new(2., 0.11, 0.06, 0.84))),
@@ -198,7 +219,7 @@ fn setup(
 fn build(
     mut commands: Commands,
     city: Res<City>,
-    fleet: Res<Fleet>,
+    mut fleet: ResMut<Fleet>,
     mut meshes: ResMut<Assets<Mesh>>,
     old: Query<Entity, With<Built>>,
 ) {
@@ -213,18 +234,15 @@ fn build(
     for node in &s.structures {
         let mut base = commands.spawn((
             Built::Structure(node.id),
-            Mesh3d(fleet.models[node.kind as usize].clone()),
-            paint.clone(),
             Transform::from_translation(node.position.into()),
         ));
-        if node.kind == Kind::Backend {
-            base.with_child((
-                Motion::Habitat,
-                Mesh3d(fleet.habitat.clone()),
-                paint.clone(),
-                Transform::from_scale(Vec3::splat(0.32)),
-            ));
-        }
+        fleet.assemble(
+            &mut meshes,
+            &mut base,
+            node.kind,
+            &node.modules,
+            paint.clone(),
+        );
     }
     for l in &s.links {
         let (Some(a), Some(b)) = (s.get(l.from), s.get(l.to)) else {
@@ -249,8 +267,9 @@ fn preview(
     mut commands: Commands,
     city: Res<City>,
     draft: Res<Preview>,
-    fleet: Res<Fleet>,
+    mut fleet: ResMut<Fleet>,
     mut skies: ResMut<Assets<Space>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut built: Query<(&Built, &mut Visibility)>,
     ghosts: Query<Entity, With<Blueprint>>,
 ) {
@@ -314,20 +333,13 @@ fn preview(
             let id = city.0.next_structure_id();
             show_route(route.link(id), id);
         }
-        let mut base = commands.spawn((
-            Blueprint,
-            Mesh3d(fleet.models[ghost.kind as usize].clone()),
-            MeshMaterial3d(color.clone()),
-            Transform::from_translation(ghost.position),
-        ));
-        if ghost.kind == Kind::Backend {
-            base.with_child((
-                Motion::Habitat,
-                Mesh3d(fleet.habitat.clone()),
-                MeshMaterial3d(color.clone()),
-                Transform::from_scale(Vec3::splat(0.32)),
-            ));
-        }
+        let mut base = commands.spawn((Blueprint, Transform::from_translation(ghost.position)));
+        let modules = ghost
+            .moving
+            .and_then(|id| city.0.get(id))
+            .map_or(&[][..], |n| n.modules.as_slice());
+        let paint = MeshMaterial3d(color.clone());
+        fleet.assemble(&mut meshes, &mut base, ghost.kind, modules, paint);
     }
 }
 
@@ -341,7 +353,8 @@ fn animate(
         match motion {
             Motion::SpaceDome => pose.translation = camera.translation,
             Motion::Habitat => {
-                pose.rotation = Quat::from_rotation_x(0.54) * Quat::from_rotation_y(t * 0.15)
+                pose.rotation =
+                    Quat::from_rotation_x(station::RING_TILT) * Quat::from_rotation_y(t * 0.13)
             }
             Motion::Transit(lane) => {
                 let u = (t * 1.9 / lane.0.distance(lane.1) + lane.0.x * 0.125).rem_euclid(1.);
