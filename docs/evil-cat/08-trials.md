@@ -38,3 +38,25 @@ The starting workspace contained zero files. At revision 20 the graph had five s
 **Voice friction.** The recognizer produced “tablets” for “templates” and “renovations” for credit reservations. “Starter layouts” and “credit holds” worked. A busy team needs to fix two words without losing the rest of the note.
 
 In a live desktop check at revision 80, “seeded layouts” became “seated layouts.” The operator first deleted “with audio” and restored it with Triangle. They then selected the two incorrect words with the D-pad and dictated “different layouts for each random seed.” The server still had revision 80. One press of Cross saved the corrected sentence to the Media Generation module as revision 81. The transcript kept a capital D from the second take. The operator can judge this on the combined draft before committing it.
+
+### From a station to parallel work
+
+At revision 85 the station had 60 accepted requirements, five services, five links and 19 modules. The operator spoke at project, service and module level. A project planner using GPT-6.3 Astra at high effort wrote a contract in 426 seconds. One extra spoken instruction made the train poster to movie journey the release check. The operator reviewed the plan on the desktop and applied it to the empty project. Implementation jobs used the same model at medium effort.
+
+| Assignment | Elapsed per job | What the team owned |
+| --- | ---: | --- |
+| Postgres and Redis | 234 s and 97 s | One team per service kept the schema and the delivery protocol coherent. |
+| API, Web and Worker foundations | 605 s, 875 s and 376 s | Shared types, service entry points, dependencies and handoff notes. The worker foundation started after the API and queue contracts were available. |
+| Five API modules | 139–358 s | Accounts, AI Factory, Model Registry, Credit ledger and Media Library. |
+| Seven Web modules | 327–424 s | Each team implemented one whole editor, including controls, state and tests. |
+| Four Worker modules | 129–234 s | Media Generation, Rendering, Voice synthesis and Text Assistant. |
+
+These times include the model's own file reads and changes. Several jobs overlapped. They exclude controller review, Docker and later repairs. The first three API jobs started together from the same approved files. The operator also tried assigning a Web editor while the shared Web team was active. Terran blocked that choice. Canceling a two-team selection at confirmation started no jobs.
+
+### What integration revealed
+
+- Reading the Web foundation required navigating 46 changed files. A file index with line counts and a persistent path made it possible to find the server, dependencies and module interfaces directly. Square from Runs now skips to the next proposal. A jump to a file never confirms a change.
+- The first image check covered 201 approved files, while the last five teams were still writing. TypeScript found an invalid dimension type in the shared contracts and a potentially missing canvas context in video playback. The same errors recurred when all seven editors were present. The operator opened that second report in the Web scope, pressed Triangle, added a spoken instruction about editor tests and confirmed. The recorded input contained that compiler report and the voice instruction. The unrelated database failure was absent.
+- The first PostgreSQL install stopped at a reserved index name. The operator selected Postgres and explained that revision one had never shipped. That team fixed the canonical file and the independent initial snapshot, updated their checksum and added tests for expiry and duplicate session tokens. The two files matched byte for byte. A fresh database and a migrated database had matching schemas and passed the SQL fixtures.
+- An active queue consumer can take the job that a transaction test just created. Local suites now run before the long-lived processes start. An independent Docker fixture wrote a marker in those suites and checked that a live worker was absent. When all services started, the worker was present and the first marker was gone. This verifies separation of test and public workflow data.
+- The initial worker test entry point covered shared code only. Each module supplied its own tests, which went undiscovered. An additional spoken instruction asked the worker team to run all four groups and fail on missing coverage. The team also found a mismatch between identifiers for private output files and the assets in PostgreSQL.
