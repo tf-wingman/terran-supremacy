@@ -171,7 +171,7 @@ impl Plugin for ScenePlugin {
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
-                (build, preview).chain().after(crate::deck::DeckInput),
+                (build, preview, sky).chain().after(crate::deck::DeckInput),
             )
             .add_systems(
                 PostUpdate,
@@ -325,21 +325,27 @@ fn build(
     }
 }
 
+fn sky(city: Res<City>, draft: Res<Preview>, fleet: Res<Fleet>, mut skies: ResMut<Assets<Space>>) {
+    let mode = draft.sky.unwrap_or(city.0.sky) as u32 as f32;
+    if (draft.is_changed() || city.is_changed())
+        && skies.get(&fleet.space).is_some_and(|s| s.mode.x != mode)
+        && let Some(space) = skies.get_mut(&fleet.space)
+    {
+        space.mode.x = mode;
+    }
+}
+
 fn preview(
     mut commands: Commands,
     city: Res<City>,
     draft: Res<Preview>,
     mut fleet: ResMut<Fleet>,
-    mut skies: ResMut<Assets<Space>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut built: Query<(&Built, &mut Visibility)>,
     ghosts: Query<Entity, With<Blueprint>>,
 ) {
     if !draft.is_changed() && !city.is_changed() {
         return;
-    }
-    if let Some(space) = skies.get_mut(&fleet.space) {
-        space.mode.x = draft.sky.unwrap_or(city.0.sky) as u32 as f32;
     }
     for entity in &ghosts {
         commands.entity(entity).despawn();

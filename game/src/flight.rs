@@ -76,6 +76,7 @@ pub struct Flight {
     pub pivot: Vec3,
     pub locked: bool,
     pub overview: bool,
+    workshop_orbit: Option<Vec2>,
 }
 
 impl Default for Flight {
@@ -90,6 +91,7 @@ impl Default for Flight {
             pivot: Vec3::Y * 0.7,
             locked: true,
             overview: true,
+            workshop_orbit: None,
         }
     }
 }
@@ -260,7 +262,6 @@ pub fn track(
     window: Single<&Window>,
     preview: Res<crate::scene::Preview>,
     pad: Res<Pad>,
-    mut workshop_orbit: Local<Option<Vec2>>,
 ) {
     let (mut pose, projection) = camera.into_inner();
     let fraction = 1. - (-time.delta_secs() * 6.9).exp();
@@ -268,7 +269,7 @@ pub fn track(
         && let Some(node) = city.0.get(preview.owner)
     {
         // Keep the flight camera and target untouched while editing this service.
-        let angles = workshop_orbit.get_or_insert_with(|| {
+        let angles = rig.workshop_orbit.get_or_insert_with(|| {
             Vec2::new(
                 if node.kind == Kind::Frontend {
                     0.34
@@ -290,7 +291,7 @@ pub fn track(
         pose.rotation = pose.rotation.slerp(q, fraction);
         return;
     }
-    *workshop_orbit = None;
+    rig.workshop_orbit = None;
     if rig.overview
         && let Projection::Perspective(lens) = projection
     {
