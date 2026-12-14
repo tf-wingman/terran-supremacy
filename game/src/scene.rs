@@ -3,7 +3,7 @@ use bevy::{
     asset::embedded_asset, core_pipeline::tonemapping::Tonemapping, prelude::*,
     render::render_resource::AsBindGroup, shader::ShaderRef,
 };
-use station::{Id, Kind, Link, Relation, Sky, Station};
+use station::{Equipment, Id, Kind, Link, Module, Relation, Sky, Station};
 
 #[derive(Resource, Default)]
 pub struct City(pub Station);
@@ -63,6 +63,7 @@ impl Material for Hull {
 struct Fleet {
     models: [Handle<Mesh>; 3],
     shuttle: Handle<Mesh>,
+    fittings: [Handle<Mesh>; 3],
     spans: [Handle<Mesh>; 4],
     rings: std::collections::HashMap<usize, Handle<Mesh>>,
     paint: Handle<Hull>,
@@ -74,6 +75,7 @@ struct Fleet {
 enum Motion {
     SpaceDome,
     Habitat,
+    Fitting(Equipment, Quat, f32),
     Transit(Lane),
 }
 #[derive(Component)]
@@ -90,7 +92,7 @@ impl Fleet {
         meshes: &mut Assets<Mesh>,
         base: &mut EntityCommands,
         kind: Kind,
-        modules: &[station::Module],
+        modules: &[Module],
         paint: MeshMaterial3d<Hull>,
     ) {
         base.insert((Mesh3d(self.models[kind as usize].clone()), paint.clone()));
@@ -100,7 +102,20 @@ impl Fleet {
                 .rings
                 .entry(count)
                 .or_insert_with(|| meshes.add(shipyard::habitat(count)));
-            base.with_child((Motion::Habitat, Mesh3d(rail.clone()), paint));
+            let rail = Mesh3d(rail.clone());
+            base.with_children(|parent| {
+                let mut frame = parent.spawn((Motion::Habitat, rail, paint.clone()));
+                for (i, module) in modules.iter().enumerate() {
+                    let pose = shipyard::ring_socket(count, i);
+                    let gear = module.equipment;
+                    frame.with_child((
+                        Motion::Fitting(gear, pose.rotation, i as f32 * 2.36),
+                        Mesh3d(self.fittings[gear as usize].clone()),
+                        paint.clone(),
+                        pose,
+                    ));
+                }
+            });
         }
     }
 }
@@ -206,6 +221,7 @@ fn setup(
     commands.insert_resource(Fleet {
         models: Kind::ALL.map(|kind| meshes.add(shipyard::structure(kind))),
         shuttle: meshes.add(shipyard::shuttle()),
+        fittings: Equipment::ALL.map(|gear| meshes.add(shipyard::fitting(gear))),
         // Reuse a unit corridor for each route type while the sticks are moving.
         spans: Relation::ALL.map(|r| meshes.add(Lane(Vec3::ZERO, Vec3::Y * 8., r).mesh())),
         rings: default(),
@@ -355,6 +371,14 @@ fn animate(
             Motion::Habitat => {
                 pose.rotation =
                     Quat::from_rotation_x(station::RING_TILT) * Quat::from_rotation_y(t * 0.13)
+            }
+            Motion::Fitting(equipment, base, phase) => {
+                pose.rotation = *base
+                    * match equipment {
+                        Equipment::Dish => Quat::from_rotation_y(0.78 * (t * 0.7 + phase).sin()),
+                        Equipment::Solar => Quat::from_rotation_x(0.20 * (t * 0.28 + phase).sin()),
+                        Equipment::Radiator => continue,
+                    };
             }
             Motion::Transit(lane) => {
                 let u = (t * 1.9 / lane.0.distance(lane.1) + lane.0.x * 0.125).rem_euclid(1.);

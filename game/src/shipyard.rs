@@ -1,10 +1,12 @@
 //! Procedural hard-surface models. Each rigid assembly is a single indexed mesh,
 //! shared by every instance of its class, including construction previews.
+mod fittings;
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
+pub use fittings::fitting;
 use station::{Kind, Relation};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -530,6 +532,14 @@ pub fn structure(kind: Kind) -> Mesh {
 // their dimensions. This assembly uses the smaller centrifuge drawing units.
 const RING_SCALE: f32 = 0.32;
 const FIXED_SECTORS: usize = 9;
+
+pub fn ring_socket(count: usize, index: usize) -> Transform {
+    let total = FIXED_SECTORS + count;
+    let sector = index * total / count;
+    let a = sector as f32 * TAU / total as f32;
+    Transform::from_translation(polar(station::ring_radius(count), 0.32, a))
+        .with_rotation(Quat::from_rotation_y(a))
+}
 
 pub fn habitat(count: usize) -> Mesh {
     let r = station::ring_radius(count) / RING_SCALE;
