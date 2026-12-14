@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Launch a dedicated IDE on Linux. Metadata lives on a Docker volume.
+set -euo pipefail
+umask 077
+
+usage() {
+    echo 'Usage: scripts/workbench /absolute/project/directory [--server]' >&2
+    echo 'Set TERRAN_WHISPER_MODEL to a local whisper.cpp model for voice input.' >&2
+    exit 2
+}
+
+[[ $# == 1 || ($# == 2 && $2 == --server) ]] || usage
+[[ $1 == /* && $1 != / ]] || usage
+TERRAN_PROJECT=$(realpath -m -- "$1")
+[[ $TERRAN_PROJECT != / && $TERRAN_PROJECT != "$HOME" ]] || usage
+cd "$(dirname "$0")/.."
+export TERRAN_PROJECT TERRAN_WORKBENCH=1
+export TERRAN_PORT=${TERRAN_PORT:-7417} TERRAN_APP_PORT=${TERRAN_APP_PORT:-7817}
+if curl --noproxy '*' -s --max-time 1 "http://127.0.0.1:$TERRAN_PORT/api/station" >/dev/null; then
+    echo 'IDE port in use. Connect to that station or set TERRAN_PORT.' >&2
+    exit 1
+fi
+fingerprint() {
+    printf '%s' "$1" | sha256sum | cut -c1-20
+}
+TERRAN_STATION=${TERRAN_STATION:-workspace-$(fingerprint "$TERRAN_PROJECT")}
+export TERRAN_STATION
+docker compose version >/dev/null
+docker buildx version >/dev/null
+if [[ -z ${TERRAN_WHISPER_MODEL:-} ]]; then
+    echo 'Voice offline. Set TERRAN_WHISPER_MODEL to record requirements.' >&2
+elif [[ ! -r $TERRAN_WHISPER_MODEL ]]; then
+    echo 'Cannot read the configured speech model.' >&2
+    exit 2
+fi
+if [[ -z ${TERRAN_BIN_DIR:-} ]]; then
+    cargo build --locked --release --workspace
+    TERRAN_BIN_DIR="${CARGO_TARGET_DIR:-target}/release"
+fi
+if [[ ! -s web/pkg/webgpu/terran_bg.wasm || ! -s web/pkg/webgl/terran_bg.wasm ]]; then
+    scripts/web
+fi
+
+state=$(realpath -m -- "${XDG_STATE_HOME:-$HOME/.local/state}/terran-supremacy")
+if [[ $state/ == "$TERRAN_PROJECT/"* || $state/ == "$PWD/"* ]]; then
+    echo 'Choose a private state directory outside the source and project trees.' >&2
+    exit 2
+fi
+install -d -m 700 "$state"
+db="terran-metadata-$(fingerprint "$state")"
+# Serialize first-time creation without exporting credentials to children.
+exec 9>"$state/metadata.lock"
+flock 9
+if ! docker container inspect "$db" --format '{{.Id}}' >/dev/null 2>&1; then
+    if [[ ! -s $state/postgres.env ]]; then
+        if docker volume inspect "$db" >/dev/null 2>&1; then
+            echo 'Existing metadata volume has no matching local login file.' >&2
+            exit 1
+        fi
+        printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)" >"$state/postgres.env"
+    fi
+    docker run -d --name "$db" --label terran.metadata=1 \
+        --env-file "$state/postgres.env" -e POSTGRES_DB=terran -e POSTGRES_USER=terran \
+        -v "$db:/var/lib/postgresql" -p 127.0.0.1::5432 postgres:18-alpine >/dev/null
+else
+    [[ $(docker inspect --format '{{index .Config.Labels "terran.metadata"}}' "$db") == 1 ]] || exit 1
+    docker start "$db" >/dev/null
+fi
+exec 9>&-
+address=$(docker port "$db" 5432/tcp)
+[[ $address == 127.0.0.1:* ]] || exit 1
+for _ in {1..100}; do
+    if docker exec "$db" pg_isready -q -h 127.0.0.1 -U terran -d terran; then break; fi
+    sleep 0.2
+done
+IFS='=' read -r field login <"$state/postgres.env"
+[[ $field == POSTGRES_PASSWORD && $login =~ ^[a-f0-9]{64}$ ]] || exit 1
+database="postgresql://terran:$login@$address/terran"
+unset login
+if [[ ${2:-} == --server ]]; then
+    TERRAN_DATABASE_URL="$database" exec "$TERRAN_BIN_DIR/terran-server"
+fi
+
+TERRAN_DATABASE_URL="$database" "$TERRAN_BIN_DIR/terran-server" &
+server=$!
+unset database
+trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+for _ in {1..300}; do
+    if ! kill -0 "$server" 2>/dev/null; then wait "$server"; exit 1; fi
+    if curl --noproxy '*' -fs --max-time 1 "http://127.0.0.1:$TERRAN_PORT/api/station" | grep '"project":{' >/dev/null; then
+        "$TERRAN_BIN_DIR/terran"
+        exit 0
+    fi
+    sleep 0.1
+done
+echo 'Station failed to start.' >&2
+exit 1
