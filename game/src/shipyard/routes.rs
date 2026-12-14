@@ -141,91 +141,50 @@ impl Route {
         Transform::from_translation(position).looking_to(b - a, Vec3::Y)
     }
 }
-/// Short-haul passenger ferry. The nose points down local -Z, as does
-/// Bevy's Transform::looking_to. The tapered stern carries twin drives.
+/// Battery-powered transfer capsule. A forward capture ring, protected
+/// cabin, four maneuvering pods and a foil-wrapped aft equipment bay.
 pub fn shuttle() -> Mesh {
     let mut y = Yard::default();
-    y.sweep(
-        &[
-            (-0.087, 0.127, BRASS),
-            (0.087, 0.127, CERAMIC),
-            (0.168, 0.068, GLASS),
-            (0.175, 0.013, BRASS),
-            (0.167, -0.052, STEEL),
-            (0.102, -0.109, GRAPHITE),
-            (-0.102, -0.109, STEEL),
-            (-0.167, -0.052, BRASS),
-            (-0.175, 0.013, GLASS),
-            (-0.168, 0.068, CERAMIC),
-        ],
-        10,
-        Some(STEEL),
-        |t, x, h| {
-            let w = 0.39 + 0.64 * (PI * t * 0.811).sin();
-            Vec3::new(-x * w, h * w, 0.823 * t - 0.481)
-        },
-    );
-    y.sweep(
-        &[
-            (-0.085, 0.06, STEEL),
-            (0.085, 0.06, BLUE),
-            (0.119, 0.017, GRAPHITE),
-            (0.104, -0.043, STEEL),
-            (-0.104, -0.043, STEEL),
-            (-0.119, 0.017, BLUE),
-        ],
-        6,
-        Some(GRAPHITE),
-        |t, x, h| {
-            Vec3::new(
-                -x * (0.63 + 0.37 * t),
-                h + 0.053 + 0.039 * t + 0.042 * (PI * t).sin(),
-                -0.389 + 0.372 * t,
-            )
-        },
-    );
-    for k in [-1., 1.] {
-        y.beam(
-            Vec3::new(k * 0.081, 0., -0.276),
-            Vec3::new(k * 0.33, -0.021, 0.249),
-            0.104,
-            0.084,
-            BRASS,
-        );
-        let p = Vec3::new(k * 0.239, 0., 0.108);
-        y.mount(p, Quat::from_rotation_x(FRAC_PI_2), |y| {
-            y.lathe(
-                Vec3::ZERO,
-                &[
-                    (0.001, 0.367, ICE),
-                    (0.039, 0.321, BLUE),
-                    (0.049, 0.287, GRAPHITE),
-                    (0.077, 0.292, STEEL),
-                    (0.091, 0.195, BRASS),
-                    (0.091, 0.122, CERAMIC),
-                    (0.074, -0.128, STEEL),
-                    (0.041, -0.217, WARM),
-                    (0.001, -0.226, STEEL),
-                ],
-                10,
-            );
+    y.mount(Vec3::ZERO, Quat::from_rotation_x(-FRAC_PI_2), |y| {
+        y.mount(Vec3::Y * 0.087, Quat::IDENTITY, |y| {
+            y.vessel(0.181, 0.285, CERAMIC)
         });
-        y.panel(
-            Vec3::new(k * 0.323, 0.029, 0.249),
-            Vec3::splat(0.047),
-            if k > 0. { ICE } else { WARM },
+        y.mount(Vec3::Y * 0.371, Quat::IDENTITY, |y| y.hatch(0.134));
+        y.lathe(
+            Vec3::ZERO,
+            &[
+                (0.002, -0.146, STEEL),
+                (0.171, -0.146, GRAPHITE),
+                (0.189, -0.173, FOIL),
+                (0.187, -0.33, STEEL),
+                (0.161, -0.372, GRAPHITE),
+                (0.002, -0.372, GRAPHITE),
+            ],
+            12,
         );
-    }
-    y.panel(
-        Vec3::new(0., 0.144, 0.12),
-        Vec3::new(0.106, 0.039, 0.143),
-        CERAMIC,
-    );
-    y.panel(
-        Vec3::new(0., 0.162, 0.142),
-        Vec3::new(0.072, 0.028, 0.044),
-        RED,
-    );
+        for i in 0..4 {
+            let a = i as f32 * FRAC_PI_2;
+            y.mount(polar(0.179, -0.239, a), Quat::from_rotation_y(a), |y| {
+                y.panel(Vec3::ZERO, Vec3::new(0.112, 0.225, 0.095), STEEL);
+                y.panel(Vec3::Z * 0.053, Vec3::new(0.089, 0.124, 0.015), BRASS);
+                y.drum(-Vec3::Y * 0.137, 0.041, 0.074, GRAPHITE);
+                y.drum(-Vec3::Y * 0.176, 0.029, 0.011, SILVER);
+                y.mount(
+                    Vec3::new(0., 0.406, 0.),
+                    Quat::from_rotation_x(FRAC_PI_2),
+                    |y| {
+                        y.drum(Vec3::ZERO, 0.078, 0.023, GRAPHITE);
+                        y.drum(Vec3::Y * 0.015, 0.061, 0.019, GLASS);
+                    },
+                );
+                y.panel(
+                    Vec3::new(0., 0.079, 0.055),
+                    Vec3::new(0.071, 0.034, 0.027),
+                    [RED, WARM, ICE, WARM][i],
+                );
+            });
+        }
+    });
     y.finish()
 }
 
