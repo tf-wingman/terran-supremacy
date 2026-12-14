@@ -1,4 +1,5 @@
 //! Controller-only navigation. HUD rows and controller activation share one list.
+pub mod desk;
 mod modules;
 use crate::{
     flight::{Flight, Pad},
@@ -21,6 +22,7 @@ use std::{
 pub enum Page {
     #[default]
     Flight,
+    Desk,
     Inspect,
     Build,
     Modules,
@@ -121,6 +123,7 @@ impl Row {
 
 #[derive(Resource, Default)]
 pub struct Deck {
+    pub desk: desk::Desk,
     pub page: Page,
     pub index: usize,
     trail: Vec<(Page, usize)>,
@@ -172,6 +175,7 @@ impl Deck {
     pub fn title(&self) -> &'static str {
         match self.page {
             Page::Flight => "Flight",
+            Page::Desk => "Workbench",
             Page::Inspect => "Inspect",
             Page::Build => "Construction",
             Page::Modules => "Service modules",
@@ -213,15 +217,21 @@ impl Deck {
         let mut push = |name: &str, hint: &str, command| rows.push(Row::new(name, hint, command));
         match self.page {
             Page::Inspect => {
-                push("Agent actions", "", Open(Page::Wheel));
+                if s.project.is_some() {
+                    push("Workbench", "Voice", Open(Page::Desk));
+                } else {
+                    push("Agent actions", "", Open(Page::Wheel));
+                }
                 if let Some(n) = selected {
                     push(
                         "Modules",
                         &format!("{} installed", n.modules.len()),
                         Open(Page::Modules),
                     );
-                    push("Add requirement", "", Open(Page::Note));
-                    push("Rename service", "", Open(Page::Rename));
+                    if s.project.is_none() {
+                        push("Add requirement", "", Open(Page::Note));
+                        push("Rename service", "", Open(Page::Rename));
+                    }
                     for route in s.touching(n.id) {
                         let out = route.from == n.id;
                         let other = if out { route.to } else { route.from };
@@ -239,7 +249,9 @@ impl Deck {
                     }
                 }
                 push("Construction", "", Open(Page::Build));
-                push("Recent reports", "", Open(Page::Archive));
+                if s.project.is_none() {
+                    push("Recent reports", "", Open(Page::Archive));
+                }
             }
             Page::Build => {
                 if let Some(project) = &s.project {
@@ -339,8 +351,12 @@ impl Deck {
             }
             Page::Settings => {
                 push("Background", s.sky.name(), Open(Page::Skies));
-                push("Agent runtime", self.runtime.name(), Open(Page::Runtime));
-                push("Recent reports", "", Open(Page::Archive));
+                if s.project.is_some() {
+                    push("Workbench", "Voice", Open(Page::Desk));
+                } else {
+                    push("Agent runtime", self.runtime.name(), Open(Page::Runtime));
+                    push("Recent reports", "", Open(Page::Archive));
+                }
                 push(
                     "Service labels",
                     if f.labels { "On" } else { "Off" },
@@ -665,6 +681,7 @@ impl Deck {
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct Controls<'w, 's> {
+    mic: NonSendMut<'w, crate::voice::Microphone>,
     view: ResMut<'w, Flight>,
     sync: ResMut<'w, SyncState>,
     inbox: NonSendMut<'w, Inbox>,
@@ -689,6 +706,14 @@ impl Controls<'_, '_> {
             }
             Back => deck.back(),
             Open(page) => {
+                if page == Page::Desk {
+                    let scope = if deck.page == Page::Inspect {
+                        rig.selected
+                    } else {
+                        None
+                    };
+                    deck.desk.enter(scope, s);
+                }
                 if page == Page::Archive && sync.online {
                     self.inbox.refresh()
                 }
@@ -832,6 +857,10 @@ impl Controls<'_, '_> {
         }
     }
     fn input(&mut self, d: &mut Deck, p: &Pad, s: &Station, dt: f32) {
+        if d.page == Page::Desk {
+            self.work(d, s, p, dt);
+            return;
+        }
         let f = &mut self.view;
         if f.selected.is_some_and(|id| s.get(id).is_none()) && !self.sync.busy {
             d.close();
@@ -887,7 +916,12 @@ impl Controls<'_, '_> {
                 if p.square {
                     d.open(Page::Build, s)
                 } else if p.triangle {
-                    d.open(Page::Wheel, s)
+                    if s.project.is_some() {
+                        d.desk.enter(f.selected.filter(|_| !f.overview), s);
+                        d.open(Page::Desk, s)
+                    } else {
+                        d.open(Page::Wheel, s)
+                    }
                 } else if p.cross {
                     if !f.locked
                         && let Some(id) = f.aim
@@ -915,7 +949,12 @@ impl Controls<'_, '_> {
                 }
                 if p.triangle {
                     d.close();
-                    d.open(Page::Wheel, s);
+                    if s.project.is_some() {
+                        d.desk.enter(None, s);
+                        d.open(Page::Desk, s);
+                    } else {
+                        d.open(Page::Wheel, s);
+                    }
                 }
             }
             _ => {
@@ -968,6 +1007,7 @@ pub struct DeckPlugin;
 impl Plugin for DeckPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Deck>()
+            .insert_non_send_resource(crate::voice::Microphone::default())
             .insert_non_send_resource(Inbox::default())
             .add_systems(Update, control.in_set(DeckInput));
     }

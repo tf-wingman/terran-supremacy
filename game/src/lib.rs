@@ -5,7 +5,7 @@ mod hud;
 mod link;
 mod scene;
 mod shipyard;
-pub mod voice;
+mod voice;
 
 use bevy::prelude::*;
 

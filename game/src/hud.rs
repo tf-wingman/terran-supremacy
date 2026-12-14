@@ -1,4 +1,5 @@
 //! Resolution-independent flight instrumentation and controller menus.
+mod desk;
 use crate::{
     deck::{Deck, Page},
     flight::{Flight, Pad},
@@ -584,7 +585,14 @@ impl Glass {
             ("L1 R1", "Target"),
             ("X", "Inspect"),
             ("S", "Build"),
-            ("T", "Agent"),
+            (
+                "T",
+                if s.project.is_some() {
+                    "Workbench"
+                } else {
+                    "Agent"
+                },
+            ),
             ("O", "Overview"),
             ("OPTIONS", "Settings"),
         ]);
@@ -976,6 +984,7 @@ fn draw(
             }
             ui.instruments(city, f);
         }
+        Page::Desk => ui.desk(&deck.desk, city),
         Page::Wheel => ui.wheel(&deck, city, f),
         Page::Read | Page::Help => ui.reader(&mut deck),
         Page::Place => {
