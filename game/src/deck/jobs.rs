@@ -87,7 +87,7 @@ impl Panel {
     /// controller and camera should still point at the proposed feature.
     pub fn focus(&self, row: usize) -> Option<&Job> {
         if let Some(request) = &self.pending {
-            if matches!(request.job.task, Task::Test | Task::Review | Task::TryApp)
+            if request.job.task.accepts_proposal()
                 && let Some(parent) = request.report_from.as_deref().and_then(|id| self.run(id))
             {
                 return Some(&parent.job);
@@ -184,6 +184,29 @@ impl Panel {
             _ => Vec::new(),
         }
     }
+    pub fn choosing_check(&self) -> bool {
+        self.tab == Tab::Docker
+            && !self.board.trial_address.is_empty()
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|r| r.report_from.is_some() && r.job.task.disposable())
+    }
+
+    fn cycle_check(&mut self, step: i32) -> Option<usize> {
+        let all = self.tasks();
+        let checks: Vec<_> = all
+            .iter()
+            .copied()
+            .filter(|t| t.disposable() && *t != Task::Images)
+            .chain([Task::Images])
+            .collect();
+        let job = &mut self.pending.as_mut()?.job;
+        let i = checks.iter().position(|t| t == &job.task).unwrap_or(0);
+        job.task = checks[(i as i32 + step).rem_euclid(checks.len() as i32) as usize];
+        all.iter().position(|t| t == &job.task)
+    }
+
     pub fn length(&self) -> usize {
         match self.tab {
             Tab::Codex => self.tasks().len() + 2,
@@ -311,6 +334,13 @@ impl Jobs {
         if panel.busy {
             return;
         }
+        if p.cycle != 0
+            && panel.choosing_check()
+            && let Some(row) = panel.cycle_check(p.cycle)
+        {
+            desk.row = row;
+            return;
+        }
         if p.center && panel.pending.is_some() {
             if let Some(teams) = teams::Teams::open(desk, s) {
                 desk.panel.pending = None;
@@ -424,6 +454,41 @@ mod tests {
         assert!(p.pending.take().unwrap().job.route.is_none());
     }
 
+    #[test]
+    fn cycle_only_safe_checks_without_losing_the_proposal_or_accepting_it() {
+        let mut d = desk::Desk::default();
+        let mut jobs = Jobs::default();
+        let s = Station::workspace();
+        d.panel.tab = Tab::Docker;
+        d.panel.board.trial_address = "separate".into();
+        d.panel.board.available = vec![Task::Browser, Task::TestWorker, Task::Upgrade];
+        d.panel.select(1, s.revision, None);
+        assert!(!d.panel.choosing_check());
+        d.panel.pending.as_mut().unwrap().report_from = Some("proposal".into());
+        for (cycle, expected) in [
+            (1, Task::Browser),
+            (1, Task::TestWorker),
+            (1, Task::Images),
+            (1, Task::Test),
+            (-1, Task::Images),
+        ] {
+            jobs.action(
+                &mut d,
+                &s,
+                &Pad {
+                    connected: true,
+                    cycle,
+                    cross: true,
+                    ..default()
+                },
+            );
+            let request = d.panel.pending.as_ref().unwrap();
+            assert_eq!(request.report_from.as_deref(), Some("proposal"));
+            assert_eq!(request.job.task, expected);
+            assert_eq!(d.panel.tasks()[d.row], expected);
+            assert!(jobs.launched.is_none());
+        }
+    }
     #[test]
     fn select_jobs_by_role_and_keep_the_selected_model_across_polls() {
         let board = Board {

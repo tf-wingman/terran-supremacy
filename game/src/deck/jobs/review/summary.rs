@@ -127,6 +127,9 @@ pub(super) fn render(
             Status::Succeeded if run.trial.is_some() && run.job.task == Task::Review => {
                 "Triangle sends this assessment to the original team if the proposal is pending."
             }
+            Status::Succeeded if run.trial.is_some() && run.job.task != Task::Test => {
+                "Only this check ran. Return to the proposal for full tests before deployment."
+            }
             Status::Succeeded if run.trial.is_some() => {
                 "Return to the proposal to decide. The approved version is unchanged."
             }

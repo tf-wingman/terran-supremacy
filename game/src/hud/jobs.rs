@@ -222,6 +222,10 @@ impl Glass {
                         "PURGE"
                     } else if task == &Task::Upgrade {
                         "DATABASE"
+                    } else if task.browser_trial() {
+                        "TRIAL"
+                    } else if task.disposable() && p.choosing_check() {
+                        "PROPOSAL"
                     } else if !task.agent() || task == &Task::Contract || d.scope.is_none() {
                         "PROJECT"
                     } else if p.route.is_some() {
@@ -339,7 +343,7 @@ impl Glass {
             let try_proposal =
                 task == Task::TryApp && p.pending.as_ref().is_some_and(|r| r.report_from.is_some());
             let test_proposal =
-                task == Task::Test && p.pending.as_ref().is_some_and(|r| r.report_from.is_some());
+                task.disposable() && p.pending.as_ref().is_some_and(|r| r.report_from.is_some());
             let review_proposal =
                 task == Task::Review && p.pending.as_ref().is_some_and(|r| r.report_from.is_some());
             let revision = p.pending.as_ref().is_some_and(|r| r.revise);
@@ -350,7 +354,11 @@ impl Glass {
             } else if try_proposal {
                 "Try this proposal?".into()
             } else if test_proposal {
-                "Test this proposal?".into()
+                if task == Task::Test {
+                    "Test this proposal?".into()
+                } else {
+                    format!("{}?", task.name())
+                }
             } else if project_edit {
                 match task {
                     Task::Implement => "Implement across the whole project?",
@@ -406,7 +414,11 @@ impl Glass {
                     } else if try_proposal {
                         "Start this proposal with fresh data. Any previous trial and its temporary data will be removed. The working version and live app stay unchanged."
                     } else if test_proposal {
-                        "Run all scheduled checks on a disposable copy with this proposal. Keep the approved version and the preview unchanged."
+                        if task == Task::Test {
+                            "Run all scheduled checks on a disposable copy with this proposal. Keep the approved version and the preview unchanged."
+                        } else {
+                            "Run only the selected check on a copy of this proposal. This result can guide a repair. Use full tests before deployment."
+                        }
                     } else if task == Task::Implement {
                         "Use this research and the current version. Add your decision with Square."
                     } else {
@@ -490,6 +502,14 @@ impl Glass {
                 }
                 controls.push(("O", "Cancel"));
                 self.legend(&controls);
+                return;
+            }
+            if p.choosing_check() {
+                self.legend(&[
+                    ("L1 R1", "Choose check"),
+                    ("X", "Run on proposal"),
+                    ("O", "Cancel"),
+                ]);
                 return;
             }
             self.legend(&[
