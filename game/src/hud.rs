@@ -985,6 +985,9 @@ fn draw(
                 }
             }
             ui.instruments(city, f);
+            if city.project.is_some() {
+                ui.activity(&deck.desk.panel);
+            }
         }
         Page::Desk => ui.desk(&deck.desk, city),
         Page::Wheel => ui.wheel(&deck, city, f),

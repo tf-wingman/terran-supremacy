@@ -38,11 +38,20 @@ impl Glass {
         let run = &r.report.as_ref().unwrap().run;
         let title = format!("{}   /   {}", run.job.task.name(), shorten(&run.scope, 28));
         self.text(x + 26., y + 37., A::LEFT_CENTER, &title, 24., WHITE);
+        let tail = if run.status == station::work::Status::Running {
+            if run.job.task.agent() {
+                format!("{}   /   {}", run.job.model, run.job.effort)
+            } else {
+                "DOCKER".into()
+            }
+        } else {
+            format!("{} FILES", run.files.len())
+        };
         let tag = format!(
-            "R{:03}   /   {}   /   {} FILES",
+            "R{:03}   /   {}   /   {}",
             run.job.revision,
             run.status.name().to_uppercase(),
-            run.files.len()
+            tail
         );
         self.text(
             x + w - 86.,

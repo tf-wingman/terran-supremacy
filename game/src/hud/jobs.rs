@@ -31,6 +31,57 @@ fn hint(task: Task) -> &'static str {
 }
 
 impl Glass {
+    pub(super) fn activity(&self, p: &crate::deck::jobs::Panel) {
+        let Some(latest) = p.board.runs.first() else {
+            return;
+        };
+        let (running, waiting) = p.counts();
+        let current = p
+            .board
+            .runs
+            .iter()
+            .find(|r| r.status == Status::Running)
+            .or_else(|| p.board.runs.iter().find(|r| r.status == Status::Proposed))
+            .unwrap_or(latest);
+        let (status, color) = match current.status {
+            Status::Running => (
+                format!("{running} ACTIVE    /    {waiting} TO REVIEW"),
+                MINT,
+            ),
+            Status::Proposed => (format!("{waiting} TO REVIEW"), AMBER),
+            Status::Failed => ("FAILED".into(), ROSE),
+            other => (other.name().to_uppercase(), GREY),
+        };
+        let title = format!(
+            "{}    /    {}",
+            shorten(&current.scope, 21),
+            current.job.task.name()
+        );
+        let description = if current.status == Status::Running {
+            shorten(&current.activity, 56)
+        } else if current.job.task == Task::Build && current.status == Status::Succeeded {
+            p.board.address.clone()
+        } else {
+            format!(
+                "{} files in workspace   /   R{:03}",
+                p.board.files.len(),
+                current.job.revision
+            )
+        };
+        let w = 490.;
+        let x = (self.w - w) * 0.5 + 31.;
+        let y = self.h - 155.;
+        self.box_at(x, y, w, 75., ink(223));
+        self.box_at(x, y, 2., 75., color);
+        self.circle(x + 18., y + 18., 3., color);
+        self.text(x + 31., y + 18., A::LEFT_CENTER, &status, 12., color);
+        self.text(x + 14., y + 39., A::LEFT_CENTER, &title, 18., WHITE);
+        self.text(x + 14., y + 60., A::LEFT_CENTER, &description, 13., GREY);
+        self.ps(x + w - 98., y + 24., "T");
+        self.ps(x + w - 75., y + 24., "T");
+        self.text(x + w - 56., y + 24., A::LEFT_CENTER, "Runs", 15., WHITE);
+    }
+
     pub(super) fn jobs(&self, d: &Desk, s: &Station, x: f32, y: f32, h: f32) {
         let p = &d.panel;
         let runs = &p.board.runs;

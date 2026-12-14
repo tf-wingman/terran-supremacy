@@ -225,6 +225,12 @@ impl Controls<'_, '_> {
             self.jobs.action(desk, s, p);
             return;
         }
+        if p.triangle {
+            desk.panel.tab = jobs::Tab::Runs;
+            desk.row = 0;
+            desk.panel.error = None;
+            return;
+        }
         if p.x != 0 {
             desk.panel.tab = desk.panel.tab.step(p.x);
             desk.panel.error = None;
