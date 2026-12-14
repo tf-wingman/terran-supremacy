@@ -376,8 +376,8 @@ mod tests {
             job: t.template().clone(),
             status: Status::Proposed,
             scope: "Web".into(),
-            activity: String::new(),
-            files: vec![],
+            phase: None,
+            impact: default(),
             source: None,
             elapsed: 0,
         });

@@ -6,6 +6,11 @@ use station::{project::Role, work::Run};
 pub(crate) fn outcome(r: &Run) -> &'static str {
     use Status::*;
     use Task::*;
+    if r.status == Running
+        && let Some(phase) = r.phase
+    {
+        return phase.label();
+    }
     match r.status {
         Running if r.job.task.read_only_agent() => "Investigating the selected area",
         Running if r.job.task.agent() => "Preparing a proposal",
@@ -79,17 +84,15 @@ pub(super) fn render(r: &Details, impact: bool) -> (Vec<String>, Vec<usize>) {
             _ => "Return to Runs to follow the other teams.",
         };
         section("Next action", step);
-    } else if !run.files.is_empty() {
-        let mut affected = Role::ALL
-            .into_iter()
-            .filter(|role| run.files.iter().any(|p| role.owns(p)))
+    } else if run.impact.shared || !run.impact.services.is_empty() {
+        let mut affected = run
+            .impact
+            .services
+            .iter()
+            .copied()
             .map(Role::name)
             .collect::<Vec<_>>();
-        if run
-            .files
-            .iter()
-            .any(|p| !Role::ALL.iter().any(|r| r.owns(p)))
-        {
+        if run.impact.shared {
             affected.push("Shared project");
         }
         section("Affected services", &affected.join("    /    "));
@@ -99,7 +102,24 @@ pub(super) fn render(r: &Details, impact: bool) -> (Vec<String>, Vec<usize>) {
                 "Database work is included. Rehearse any upgrade on a separate copy.",
             );
         }
+        if run.impact.upgrade {
+            section("Upgrade", "Changes include a database upgrade.");
+        }
+        if run.impact.deployment {
+            section("Deployment", "The way services are packaged may change.");
+        }
+        if run.impact.dependencies {
+            section("Dependencies", "The list of required packages may change.");
+        }
         if proposal {
+            section(
+                "Verification",
+                if run.impact.tests {
+                    "This proposal touches checks. Their results are still unknown."
+                } else {
+                    "No change to known checks detected. Verify the behavior before release."
+                },
+            );
             section(
                 "Decision",
                 "Accept updates the working version. Test it before deployment.\nDecline keeps the current version and leaves the preview alone.",

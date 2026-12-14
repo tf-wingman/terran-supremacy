@@ -1,7 +1,7 @@
 use crate::worktree::{Change, Tree};
 use anyhow::{Context, Result, ensure};
 use sqlx::{PgPool, Postgres, pool::PoolConnection, types::Json};
-use station::work::{Job, Report, Run, Status};
+use station::work::{Job, Phase, Report, Run, Status};
 use std::path::{Path, PathBuf};
 
 pub struct Store {
@@ -15,6 +15,84 @@ const SUMMARY: &str = "SELECT jsonb_build_object('id', id, 'scope',scope, 'job',
     'elapsed', greatest(0, floor(extract(epoch from coalesce(finished_at,now()) - created_at)))::bigint,
     'status',status, 'files',paths, 'activity',activity, 'source',request->>'source')
     FROM engineering.run WHERE workspace_id=$1::text::uuid";
+
+// Old records may have arbitrary output, paths or shell commands in their
+// activity field. Only pass facts from a closed vocabulary to the game.
+#[derive(serde::Deserialize)]
+struct StoredRun {
+    #[serde(flatten)]
+    run: Run,
+    files: Vec<String>,
+    activity: String,
+}
+
+impl StoredRun {
+    fn public(self) -> Run {
+        use station::project::Role;
+        let mut r = self.run;
+        if r.status == Status::Running {
+            r.phase = phase(&self.activity);
+        }
+        let impact = &mut r.impact;
+        for path in self.files {
+            if let Some(role) = Role::ALL.into_iter().find(|role| role.owns(&path)) {
+                if !impact.services.contains(&role) {
+                    impact.services.push(role);
+                }
+            } else {
+                impact.shared = true;
+            }
+            let leaf = path.rsplit('/').next().unwrap_or_default();
+            impact.tests |= path
+                .split('/')
+                .any(|s| matches!(s, "checks" | "tests" | "test"))
+                || leaf.contains(".test.")
+                || leaf.starts_with("test_")
+                || matches!(leaf, "unit.py" | "check.py");
+            impact.upgrade |=
+                path.starts_with("backend/db/migrations/") || path == "backend/db/upgrade.psql";
+            impact.dependencies |= matches!(
+                leaf,
+                "package.json"
+                    | "package-lock.json"
+                    | "requirements.txt"
+                    | "pyproject.toml"
+                    | "Cargo.toml"
+                    | "Cargo.lock"
+            );
+            impact.deployment |= leaf == "Dockerfile";
+        }
+        impact.services.sort_unstable();
+        r
+    }
+}
+
+fn phase(activity: &str) -> Option<Phase> {
+    use Phase::*;
+    Some(
+        match activity.strip_prefix("Docker  /  ").unwrap_or(activity) {
+            "List files" | "Search source" => Inspect,
+            "Run isolated API tests" => CheckApi,
+            "Run isolated worker tests" => CheckWorker,
+            "Test public workflows through Web" => Public,
+            "Test browser workflows" => Browser,
+            "Compare schemas and run SQL tests" => CheckData,
+            "Back up, rehearse and upgrade Postgres" => Upgrade,
+            "Initialize PostgreSQL" | "Start Redis for local checks" => PrepareData,
+            "Build and start the services" | "Check services" => Start,
+            "Remove temporary test data and images" | "Reset test data" => Cleanup,
+            "Read container logs" => Diagnostics,
+            s if s.starts_with("Read ") || s.starts_with("No existing file") => Inspect,
+            s if s.starts_with("Edit ") || s.starts_with("Write ") || s.starts_with("Remove ") => {
+                Develop
+            }
+            s if s.starts_with("Build ") || s == "Check service images" || s.contains("  /  ") => {
+                Package
+            }
+            _ => return None,
+        },
+    )
+}
 
 impl Store {
     pub async fn open(db: PgPool, slug: &str, root: &Path) -> Result<Self> {
@@ -81,21 +159,23 @@ impl Store {
     }
 
     pub async fn history(&self) -> Result<Vec<Run>> {
-        let rows =
-            sqlx::query_scalar::<_, Json<Run>>(&format!("{SUMMARY} ORDER BY id DESC LIMIT 80"))
-                .bind(&self.id)
-                .fetch_all(&self.db)
-                .await?;
-        Ok(rows.into_iter().map(|r| r.0).collect())
+        let rows = sqlx::query_scalar::<_, Json<StoredRun>>(&format!(
+            "{SUMMARY} ORDER BY id DESC LIMIT 80"
+        ))
+        .bind(&self.id)
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows.into_iter().map(|r| r.0.public()).collect())
     }
 
     pub async fn report(&self, key: &str) -> Result<Report> {
-        let run = sqlx::query_scalar::<_, Json<Run>>(&format!("{SUMMARY} AND id::text=$2"))
+        let run = sqlx::query_scalar::<_, Json<StoredRun>>(&format!("{SUMMARY} AND id::text=$2"))
             .bind(&self.id)
             .bind(key)
             .fetch_one(&self.db)
             .await?
-            .0;
+            .0
+            .public();
         Ok(Report { run })
     }
 
@@ -179,10 +259,7 @@ impl Store {
         changes: &[Change],
     ) -> Result<()> {
         let paths = changes.iter().map(|c| &c.path).collect::<Vec<_>>();
-        let activity = message
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or(status.name());
+        let activity = status.name();
         let updated = sqlx::query(
             "UPDATE engineering.run SET status=$3,activity=left($4,180),message=$5,
             paths=$6,patch=$7,updated_at=now(),finished_at=now()
@@ -254,6 +331,37 @@ impl Store {
 mod tests {
     use super::*;
     use station::{Station, work::Task};
+    #[test]
+    fn existing_activity_and_paths_become_service_facts_only() -> Result<()> {
+        use station::project::Role;
+        let mut row = serde_json::json!({
+            "id":"sample", "scope":"Web", "status":"Running",
+            "job":{"revision":4, "task":"Repair","subject":1,"model":"demo","effort":"medium"},
+            "activity":"Read frontend/private.ts",
+            "files":["frontend/checks/private.ts","backend/db/upgrade.psql",
+                     "worker/requirements.txt","worker/Dockerfile","CONTRACT.md"]
+        });
+        let public = |v| serde_json::from_value::<StoredRun>(v).unwrap().public();
+        let r = public(row.clone());
+        assert_eq!(r.phase, Some(Phase::Inspect));
+        assert_eq!(r.impact.services, [Role::Web, Role::Postgres, Role::Worker]);
+        assert!(r.impact.shared && r.impact.upgrade && r.impact.dependencies);
+        assert!(r.impact.tests && r.impact.deployment);
+        let wire = serde_json::to_string(&r)?;
+        for hidden in [
+            "private",
+            "requirements.txt",
+            "CONTRACT.md",
+            "Dockerfile",
+            "upgrade.psql",
+        ] {
+            assert!(!wire.contains(hidden));
+        }
+        row["status"] = "Proposed".into();
+        row["activity"] = "Write private details".into();
+        assert_eq!(public(row).phase, None);
+        Ok(())
+    }
     #[tokio::test]
     #[ignore = "Requires a disposable PostgreSQL 18 database in TERRAN_TEST_DATABASE_URL"]
     async fn pending_changes_survive_review_and_can_be_discarded() -> Result<()> {
@@ -295,7 +403,16 @@ mod tests {
         assert_eq!(store.history().await?[0].status, Status::Proposed);
         let report = store.report(&id).await?;
         let public = serde_json::to_string(&report)?;
-        for private in ["example", "Test note", "diff", "prompt", "sections"] {
+        assert!(report.run.impact.shared);
+        for private in [
+            "demo.txt",
+            "example",
+            "Test note",
+            "Check this",
+            "diff",
+            "prompt",
+            "sections",
+        ] {
             assert!(!public.contains(private), "{private}");
         }
         assert!(!root.join("demo.txt").exists());

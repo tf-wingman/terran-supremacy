@@ -230,8 +230,58 @@ pub struct Run {
     pub job: Job,
     pub scope: String,
     pub status: Status,
-    pub activity: String,
-    pub files: Vec<String>,
+    #[serde(default)]
+    pub phase: Option<Phase>,
+    #[serde(default)]
+    pub impact: Impact,
+}
+
+/// Facts computed by Terran. No untrusted names, diagnostics or file contents.
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Impact {
+    pub services: Vec<Role>,
+    pub shared: bool,
+    pub tests: bool,
+    pub dependencies: bool,
+    pub deployment: bool,
+    pub upgrade: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Phase {
+    Inspect,
+    Develop,
+    Package,
+    PrepareData,
+    CheckData,
+    CheckApi,
+    CheckWorker,
+    Start,
+    Public,
+    Browser,
+    Cleanup,
+    Upgrade,
+    Diagnostics,
+}
+
+impl Phase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Inspect => "Reviewing the current design",
+            Self::Develop => "Preparing changes",
+            Self::Package => "Building service images",
+            Self::PrepareData => "Preparing data services",
+            Self::CheckData => "Checking the database",
+            Self::CheckApi => "Testing the API",
+            Self::CheckWorker => "Testing background jobs",
+            Self::Start => "Starting services",
+            Self::Public => "Testing user workflows",
+            Self::Browser => "Testing in a browser",
+            Self::Cleanup => "Removing temporary test data",
+            Self::Upgrade => "Upgrading stored data",
+            Self::Diagnostics => "Collecting diagnostics",
+        }
+    }
 }
 
 impl Run {

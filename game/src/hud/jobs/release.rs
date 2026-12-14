@@ -118,8 +118,8 @@ mod tests {
             source: Some(source.into()),
             scope: String::new(),
             status: Status::Succeeded,
-            activity: String::new(),
-            files: vec![],
+            phase: None,
+            impact: default(),
         }
     }
     #[test]

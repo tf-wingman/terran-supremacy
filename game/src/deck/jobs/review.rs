@@ -170,8 +170,8 @@ impl Review {
         if current.status != report.run.status && self.decision.is_none() {
             let id = current.id.clone();
             self.show(panel, &id);
-        } else if current.activity != report.run.activity && report.run.status == Status::Running {
-            report.run.activity = current.activity.clone();
+        } else if current.phase != report.run.phase && report.run.status == Status::Running {
+            report.run.phase = current.phase;
             if reader.tab == 0 {
                 reader.reflow();
             }
@@ -244,8 +244,8 @@ mod tests {
                 },
                 scope: "App".into(),
                 status,
-                activity: String::new(),
-                files: vec!["a".into(), "b".into()],
+                phase: None,
+                impact: default(),
             },
         }
     }
@@ -303,10 +303,10 @@ mod tests {
                 let mut r = Reader::default();
                 let mut draft = report(status);
                 draft.run.job.task = task;
-                draft.run.files = vec!["frontend/SECRET.ts".into(), "backend/db/SECRET.sql".into()];
-                draft.run.activity = "SECRET".into();
                 // A previous server may still include all of these fields.
                 let mut old = serde_json::to_value(draft).unwrap();
+                old["run"]["files"] = serde_json::json!(["frontend/SECRET.ts"]);
+                old["run"]["activity"] = "SECRET".into();
                 for key in ["message", "prompt", "diff", "sections"] {
                     old[key] = "SECRET".into();
                 }
@@ -322,7 +322,7 @@ mod tests {
     fn impact_is_required_and_confirmed_separately() {
         let mut r = Reader::default();
         let mut details = report(Status::Proposed);
-        details.run.files = vec!["frontend/web".into(), "backend/db/schema".into()];
+        details.run.impact.services = vec![Role::Web, Role::Postgres];
         r.open(details);
         let x = Pad {
             cross: true,
