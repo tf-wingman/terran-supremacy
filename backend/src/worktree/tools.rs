@@ -43,7 +43,7 @@ pub fn definitions(task: Task, comparing: bool) -> Vec<Value> {
             &["text"],
         ),
     ];
-    if task == Task::Review && comparing {
+    if matches!(task, Task::Review | Task::Repair) && comparing {
         tools.push(spec(
             "project_before",
             "Read the approved version before the proposal, starting at a one-based line.",
@@ -131,8 +131,8 @@ impl Editor {
         if matches!(name, "project_read" | "project_before") {
             let contents = if name == "project_before" {
                 ensure!(
-                    self.task == Task::Review,
-                    "Only a reviewer can compare versions"
+                    matches!(self.task, Task::Review | Task::Repair),
+                    "Only reviews and revisions can compare versions"
                 );
                 self.baseline
                     .as_ref()
@@ -221,6 +221,13 @@ mod tests {
         assert_eq!(editor.execute("project_read", &args).unwrap(), "after\n");
         assert!(editor.execute("project_remove", &args).is_err());
         assert_eq!(definitions(Task::Review, true).len(), 4);
+        editor.task = Task::Repair;
+        assert_eq!(editor.execute("project_before", &args).unwrap(), "before\n");
+        assert!(
+            definitions(Task::Repair, true)
+                .iter()
+                .any(|v| v["name"] == "project_before")
+        );
         editor.task = Task::Implement;
         assert!(editor.execute("project_before", &args).is_err());
         assert!(

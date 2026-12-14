@@ -278,7 +278,8 @@ impl Desk {
         !s.structures.is_empty()
             && !self.panel.busy
             && self.panel.pending.as_ref().is_some_and(|r| {
-                matches!(r.job.task, Task::Implement | Task::Repair)
+                !r.revise
+                    && matches!(r.job.task, Task::Implement | Task::Repair)
                     && r.job.revision == s.revision
                     && r.job.subject == self.scope
                     && r.job.module.is_none()
@@ -517,6 +518,7 @@ mod tests {
         d.enter(None, &s);
         d.row = 3;
         d.panel.pending = Some(Launch {
+            revise: false,
             job: Job {
                 revision: s.revision,
                 task: Task::Repair,
@@ -548,6 +550,7 @@ mod tests {
         let s = Station::workspace();
         let mut d = Desk::default();
         d.panel.pending = Some(Launch {
+            revise: false,
             report_from: None,
             job: Job {
                 revision: s.revision,

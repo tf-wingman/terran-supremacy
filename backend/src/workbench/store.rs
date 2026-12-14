@@ -267,6 +267,35 @@ impl Store {
         Ok((scope, approved.merge(&changes)?))
     }
 
+    pub async fn revision(
+        &self,
+        report: &str,
+        job: &Job,
+        approved: &Tree,
+    ) -> Result<(Trial, Tree)> {
+        use station::work::Task;
+        let reviewed = self.report(report).await?.run;
+        ensure!(
+            matches!(reviewed.job.task, Task::Test | Task::Review)
+                && matches!(reviewed.status, Status::Succeeded | Status::Failed)
+                && job.task == Task::Repair,
+            "Choose a completed proposal review or test"
+        );
+        let mut trial = reviewed.trial.context("Select a proposal report")?;
+        let owner = self.report(&trial.proposal).await?.run.job;
+        ensure!(
+            matches!(owner.task, Task::Implement | Task::Repair),
+            "Use the original planning or foundation action for this proposal"
+        );
+        ensure!(
+            owner.subject == job.subject && owner.module == job.module,
+            "Revise with the original team"
+        );
+        let (_, candidate) = self.candidate(&trial.proposal, approved).await?;
+        trial.base = approved.fingerprint();
+        Ok((trial, candidate))
+    }
+
     pub async fn begin(
         &self,
         job: &Job,
@@ -350,7 +379,26 @@ impl Store {
                 "UPDATE engineering.run SET status='Applied',decided_at=now(),updated_at=now()
                 WHERE workspace_id=$1::text::uuid AND id::text=$2 AND status='Proposed' RETURNING patch"
             ).bind(&self.id).bind(key).fetch_optional(&mut *tx).await?.context("Proposal already decided")?;
-            tree.merge(&delta)?
+            let merged = tree.merge(&delta)?;
+            // Only accepting the revision retires earlier drafts. A failed
+            // run, a rejected revision or a conflict must leave them intact.
+            sqlx::query(
+                "WITH RECURSIVE replaced(id) AS (
+                    SELECT request->'trial'->>'proposal' FROM engineering.run
+                    WHERE workspace_id=$1::text::uuid AND id::text=$2 AND request->>'task'='Repair'
+                    UNION
+                    SELECT r.request->'trial'->>'proposal' FROM engineering.run r
+                    JOIN replaced p ON p.id=r.id::text
+                    WHERE r.workspace_id=$1::text::uuid AND r.request->>'task'='Repair'
+                )
+                UPDATE engineering.run SET status='Rejected',decided_at=now(),updated_at=now(),patch='[]'
+                WHERE workspace_id=$1::text::uuid AND status='Proposed' AND id::text IN (SELECT id FROM replaced)",
+            )
+            .bind(&self.id)
+            .bind(key)
+            .execute(&mut *tx)
+            .await?;
+            merged
         } else {
             sqlx::query(
                 "UPDATE engineering.run SET patch='[]',updated_at=now(),
@@ -502,6 +550,45 @@ mod tests {
         assert!(store.candidate_checks(&id, &stamp).await?.contains("SQL"));
         assert!(store.candidate_checks(&test_id, &stamp).await?.is_empty());
         assert!(store.candidate_checks(&id, "earlier").await?.is_empty());
+        let mut repair = Job {
+            task: Task::Repair,
+            ..job.clone()
+        };
+        let base = Tree::default();
+        let (_, draft) = store.revision(&test_id, &repair, &base).await?;
+        assert_eq!(candidate, draft);
+        repair.subject = Some(3);
+        assert!(store.revision(&test_id, &repair, &base).await.is_err());
+        repair.subject = None;
+        assert!(store.revision(&id, &repair, &base).await.is_err());
+        // Revisions chain without changing either the approved snapshot or
+        // any other proposal until a player accepts a replacement.
+        let make = async |task: Job, parent: Option<String>| {
+            let trial = parent.map(|proposal| Trial {
+                proposal,
+                base: base.fingerprint(),
+            });
+            let key = store.begin(&task, &owner, "", &stamp, trial).await?;
+            let mut next = Tree::default();
+            next.set("extra.txt", Some(key.clone()))?;
+            store
+                .finish(&key, Status::Proposed, "ok", &base.changes(&next))
+                .await?;
+            Result::<String>::Ok(key)
+        };
+        let first = make(job.clone(), None).await?;
+        let second = make(repair.clone(), Some(first.clone())).await?;
+        let third = make(repair.clone(), Some(second.clone())).await?;
+        let rejected = make(repair, Some(third.clone())).await?;
+        store.reject(&rejected).await?;
+        assert_eq!(store.report(&third).await?.run.status, Status::Proposed);
+        assert_eq!(store.report(&first).await?.run.status, Status::Proposed);
+        assert_eq!(store.tree().await?, base);
+        store.publish(Some(&third)).await?;
+        assert_eq!(store.report(&first).await?.run.status, Status::Rejected);
+        assert_eq!(store.report(&second).await?.run.status, Status::Rejected);
+        assert_eq!(store.report(&third).await?.run.status, Status::Applied);
+        assert_eq!(store.report(&id).await?.run.status, Status::Proposed);
         store.publish(Some(&id)).await?;
         assert!(store.candidate(&id, &Tree::default()).await.is_err());
         assert!(store.publish(Some(&id)).await.is_err());
@@ -511,8 +598,14 @@ mod tests {
         assert_eq!(store.tree().await?, Tree::default());
         assert!(!root.join("demo.txt").exists());
         let history = store.history().await?;
-        assert_eq!(history[0].status, Status::Succeeded);
-        assert_eq!(history[1].status, Status::Applied);
+        assert_eq!(
+            history.iter().find(|r| r.id == test_id).unwrap().status,
+            Status::Succeeded
+        );
+        assert_eq!(
+            history.iter().find(|r| r.id == id).unwrap().status,
+            Status::Applied
+        );
         assert!(store.diagnostics(Some(&test_id)).await?.contains("SQL"));
         assert!(store.diagnostics(None).await?.is_empty());
         assert!(store.diagnostics(Some(&id)).await.is_err());

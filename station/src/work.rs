@@ -140,10 +140,17 @@ pub struct Launch {
         skip_serializing_if = "Option::is_none"
     )]
     pub report_from: Option<String>,
+    /// Include a pending proposal in this repair. The server verifies the
+    /// report, owner and proposal before giving the team a private copy.
+    #[serde(default)]
+    pub revise: bool,
 }
 
 impl Launch {
     pub fn validate(&self) -> Result<(), &'static str> {
+        if self.revise && (self.job.task != Task::Repair || self.report_from.is_none()) {
+            return Err("Choose a proposal test or review to revise");
+        }
         if let Some(id) = &self.report_from
             && (!matches!(
                 self.job.task,
@@ -298,10 +305,10 @@ impl Phase {
 impl Run {
     pub fn label(&self) -> &'static str {
         if self.trial.is_some() {
-            if self.job.task == Task::Review {
-                "Review proposal"
-            } else {
-                "Test proposal"
+            match self.job.task {
+                Task::Review => "Review proposal",
+                Task::Repair => "Revise proposal",
+                _ => "Test proposal",
             }
         } else {
             self.job.task.name()

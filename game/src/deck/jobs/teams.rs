@@ -21,7 +21,11 @@ pub struct Teams {
 
 impl Teams {
     pub fn split_label(d: &desk::Desk, s: &Station) -> Option<&'static str> {
-        let job = &d.panel.pending.as_ref()?.job;
+        let request = d.panel.pending.as_ref()?;
+        if request.revise {
+            return None;
+        }
+        let job = &request.job;
         if !matches!(job.task, Task::Repair | Task::Implement)
             || job.module.is_some()
             || job.subject != d.scope
@@ -51,6 +55,7 @@ impl Teams {
                 },
                 instruction: None,
                 report_from: None,
+                revise: false,
             }
         };
         let choices = if let Some(id) = template.job.subject {

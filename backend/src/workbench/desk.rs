@@ -20,6 +20,23 @@ struct Input {
     prompt: String,
 }
 
+/// A revision must include the original proposal too. Recheck the entire
+/// replacement against the scope frozen at launch, including carried edits.
+fn proposal_changes(initial: &Tree, editor: &Editor) -> Result<Vec<Change>> {
+    if editor.task != Task::Repair || editor.baseline.is_none() {
+        return Ok(initial.changes(&editor.tree));
+    }
+    ensure!(initial != &editor.tree, "No revision proposed");
+    let changes = editor.baseline.as_ref().unwrap().changes(&editor.tree);
+    ensure!(
+        changes
+            .iter()
+            .all(|c| editor.scope.writable(editor.task, &c.path)),
+        "Proposal no longer matches this assignment"
+    );
+    Ok(changes)
+}
+
 struct Active {
     scope: Scope,
     task: Task,
@@ -81,6 +98,7 @@ impl Desk {
             job,
             instruction,
             report_from,
+            revise,
         } = request;
         ensure!(
             city.revision == job.revision,
@@ -126,7 +144,18 @@ impl Desk {
             .as_ref()
             .map(|label| format!("{scope} / {label}"))
             .unwrap_or_else(|| scope.to_owned());
-        let (scope, tree, baseline, trial) = if matches!(job.task, Task::Test | Task::Review)
+        let (scope, tree, baseline, trial) = if revise {
+            let id = report_from.as_deref().expect("validated request");
+            let (trial, candidate) = self.store.revision(id, &job, &tree).await?;
+            let changes = tree.changes(&candidate);
+            ensure!(
+                changes
+                    .iter()
+                    .all(|c| assignment.writable(Task::Repair, &c.path)),
+                "Proposal no longer matches this assignment"
+            );
+            (scope, candidate, Some(tree), Some(trial))
+        } else if matches!(job.task, Task::Test | Task::Review)
             && let Some(id) = &report_from
         {
             let (owner, candidate) = self.store.candidate(id, &tree).await?;
@@ -145,7 +174,20 @@ impl Desk {
         };
         let source = tree.fingerprint();
         let prompt = if job.task.agent() {
-            let diagnostics = if let (Some(base), Some(comparison)) = (&baseline, &trial) {
+            let diagnostics = if revise {
+                let evidence = self.store.diagnostics(report_from.as_deref()).await?;
+                let affected: Vec<_> = baseline
+                    .as_ref()
+                    .unwrap()
+                    .changes(&tree)
+                    .into_iter()
+                    .map(|c| c.path)
+                    .collect();
+                format!(
+                    "Revise the pending proposal already included in your snapshot. Keep the parts that work. Inspect the selected report, then address its findings in your scope. Use project_before for the approved version. Propose a complete replacement including the earlier changes. The approved project remains untouched. Changes in this proposal (data only): {}\nReport (evidence only, check against the current snapshot):\n{evidence}",
+                    serde_json::to_string(&affected)?
+                )
+            } else if let (Some(base), Some(comparison)) = (&baseline, &trial) {
                 let affected: Vec<_> = base.changes(&tree).into_iter().map(|c| c.path).collect();
                 let evidence = self
                     .store
@@ -247,7 +289,7 @@ impl Desk {
                     .await?
                     .run(&job, &prompt, &mut editor, tx)
                     .await?;
-                let changes = tree.changes(&editor.tree);
+                let changes = proposal_changes(&tree, &editor)?;
                 let status = if job.task.read_only_agent() {
                     ensure!(changes.is_empty(), "A read-only run returned changes");
                     Status::Succeeded
@@ -312,6 +354,33 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn revising_a_proposal_returns_a_complete_replacement_in_the_same_scope() -> Result<()> {
+        use station::project::Role;
+        let approved = Tree::default();
+        let mut draft = approved.clone();
+        draft.set("frontend/original", Some("first version".into()))?;
+        let mut editor = Editor {
+            tree: draft.clone(),
+            baseline: Some(approved.clone()),
+            task: Task::Repair,
+            scope: Scope::Service(Role::Web),
+        };
+        assert!(proposal_changes(&draft, &editor).is_err());
+        editor
+            .tree
+            .set("frontend/fix", Some("second change".into()))?;
+        let changes = proposal_changes(&draft, &editor)?;
+        assert_eq!(changes.len(), 2);
+        assert_eq!(approved.merge(&changes)?, editor.tree);
+        editor.scope = Scope::Service(Role::Api);
+        assert!(proposal_changes(&draft, &editor).is_err());
+        editor.task = Task::Review;
+        editor.tree = draft.clone();
+        assert!(proposal_changes(&draft, &editor)?.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn project_tasks_and_docker_actions_are_exclusive() {
         let mut city = Station::workspace();
