@@ -99,7 +99,13 @@ Use **Docker → Check images** to build the approved sources without starting t
 
 One disposable check can run beside the five agents. It checks the approved source at launch. If you apply changes while the tests are running, the report will show **Earlier input**. Test the current source again before release.
 
-With only the data services running, the IDE runs `backend/unit.py` and `worker/check.py` if supplied. This prevents a live queue consumer from taking jobs out of a test. The IDE removes the test data, starts all services on fresh volumes, then runs `backend/check.py` through the Web service. Package the scripts at their source paths under `/app` in the corresponding images. Each script must exit with a failure status on a failed check. The first error stops the sequence. Inspect the run before requesting a repair. Browser checks remain a separate step.
+With only the data services running, the IDE runs `backend/unit.py` and `worker/check.py` if supplied. This prevents a live queue consumer from taking jobs out of a test. The IDE removes the test data, starts all services on fresh volumes, then runs `backend/check.py` through the Web service. Package the scripts at their source paths under `/app` in the corresponding images. Each script must exit with a failure status on a failed check. The first error stops the sequence. Inspect the run before requesting a repair.
+
+### Test the browser on the same build
+
+Assign Web an instruction such as “Add a disposable browser test for sharing a deck and opening it again after I start another draft.” Review the proposed `frontend/checks/Dockerfile` and test sources. The build context starts at the project root. Install the test browser in this image and supply a non-root default command. The runner should open the environment variable `WEB_URL`, use synthetic data, exit with an error on failure and print a count such as `Ran 5 tests`. Keep credentials and private content out of output.
+
+**Run tests** discovers the Dockerfile and runs it after the public checks. The browser shares the test Web service's loopback interface at http://127.0.0.1:8080/ inside Docker. It receives no project volumes, published ports or database credentials. The runner is absent from **Build and start** and **Check images**. A project without the test Dockerfile ends its suite after the public workflow. Check the final report for the browser stage before claiming UI coverage.
 
 ### Read the approved implementation
 
