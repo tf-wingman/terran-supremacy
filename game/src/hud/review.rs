@@ -52,7 +52,9 @@ impl Glass {
         let visible = ((h - 130.) / pitch).floor() as usize;
         if let Some(source) = &run.source {
             let matches = source == current;
-            let tag = if run.trial.is_some() {
+            let tag = if run.trial.is_some() && run.job.task == Task::Review {
+                "PROPOSAL REVIEW"
+            } else if run.trial.is_some() {
                 "PROPOSAL TEST"
             } else if matches {
                 "CURRENT INPUT"
@@ -118,6 +120,9 @@ impl Glass {
             legend.push(("L1 R1", "Section"));
         }
         if let Some((task, _)) = r.follow_up() {
+            if task == Task::Test {
+                legend.push(("L3", "Ask reviewer"));
+            }
             legend.push((
                 "T",
                 if task == Task::Test {

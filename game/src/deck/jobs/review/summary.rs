@@ -114,7 +114,7 @@ pub(super) fn render(
         }
         let step = match run.status {
             Status::Proposed => {
-                "Use Triangle to test a copy first. Move right to review impact and decide."
+                "Triangle tests a copy. L3 asks another agent to review. Move right to decide."
             }
             Status::Succeeded if run.trial.is_some() => {
                 "Return to the proposal to decide. This test cannot publish or approve it."
@@ -124,6 +124,9 @@ pub(super) fn render(
             }
             Status::Failed => {
                 "Choose the service to investigate. Triangle attaches the evidence to a repair."
+            }
+            Status::Succeeded if run.trial.is_some() && run.job.task == Task::Review => {
+                "Compare the assessment with the test result before accepting."
             }
             Status::Succeeded if run.job.task == Task::Research => {
                 "Use Triangle to assign the research. Add a decision by voice."
@@ -197,6 +200,11 @@ pub(super) fn render(
                 "Accept updates the working version. Test it before deployment.\nDecline keeps the current version and leaves the preview alone.",
             );
         }
+    } else if run.trial.is_some() && run.job.task == Task::Review {
+        section(
+            "Access",
+            "The reviewer can compare both versions. Neither version can be changed.",
+        );
     } else if run.trial.is_some() {
         section(
             "Isolation",

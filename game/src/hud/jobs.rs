@@ -322,7 +322,11 @@ impl Glass {
             warning = matches!(task, Task::Discard | Task::Upgrade);
             let test_proposal =
                 task == Task::Test && p.pending.as_ref().is_some_and(|r| r.report_from.is_some());
-            let label = if test_proposal {
+            let review_proposal =
+                task == Task::Review && p.pending.as_ref().is_some_and(|r| r.report_from.is_some());
+            let label = if review_proposal {
+                "Review this proposal?".into()
+            } else if test_proposal {
                 "Test this proposal?".into()
             } else if project_edit {
                 match task {
@@ -335,7 +339,11 @@ impl Glass {
             } else {
                 task.name().into()
             };
-            let scope = if !task.agent() || task == Task::Contract || d.scope.is_none() {
+            let scope = if review_proposal
+                || !task.agent()
+                || task == Task::Contract
+                || d.scope.is_none()
+            {
                 &s.name
             } else {
                 d.scope_name(s)
@@ -366,7 +374,9 @@ impl Glass {
                     },
                 );
                 if p.pending.as_ref().is_some_and(|r| r.instruction.is_none()) {
-                    body = if test_proposal {
+                    body = if review_proposal {
+                        "An independent agent compares the proposed behavior and checks with the approved version. This is read-only."
+                    } else if test_proposal {
                         "Run all scheduled checks on a disposable copy with this proposal. Keep the approved version and the preview unchanged."
                     } else if task == Task::Implement {
                         "Use this research and the current version. Add your decision with Square."

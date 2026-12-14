@@ -236,9 +236,13 @@ impl Jobs {
             }
             return;
         }
-        if p.triangle
-            && let Some((task, id)) = reader.follow_up()
+        if (p.triangle || p.center)
+            && let Some((mut task, id)) = reader.follow_up()
+            && (p.triangle || task == Task::Test)
         {
+            if p.center && task == Task::Test {
+                task = Task::Review;
+            }
             let id = id.to_owned();
             panel.reader = None;
             panel.error = None;
@@ -249,6 +253,12 @@ impl Jobs {
             };
             d.row = panel.tasks().iter().position(|t| *t == task).unwrap();
             panel.select(d.row, s.revision, d.scope);
+            if task == Task::Review
+                && let Some(request) = &mut panel.pending
+            {
+                request.job.subject = None;
+                request.job.module = None;
+            }
             if let Some(request) = &mut panel.pending {
                 request.report_from = Some(id);
             }
@@ -495,6 +505,39 @@ mod tests {
         assert_eq!(pending.report_from.as_deref(), Some("run"));
         assert!(pending.job.subject.is_none() && pending.job.module.is_none());
         assert_eq!(d.panel.tab, Tab::Docker);
+        assert!(jobs.launched.is_none());
+    }
+    #[test]
+    fn independent_review_targets_the_proposal_even_from_a_different_service() {
+        let mut jobs = Jobs::default();
+        let mut d = desk::Desk::default();
+        d.scope = Some(2);
+        d.panel.module = Some("Other".into());
+        d.panel.update(Board {
+            models: vec![Model {
+                id: "sample".into(),
+                efforts: vec!["medium".into()],
+            }],
+            ..default()
+        });
+        let mut r = Reader::default();
+        r.open(report(Status::Proposed));
+        d.panel.reader = Some(r);
+        jobs.read(
+            &mut d,
+            &Station::workspace(),
+            &Pad {
+                connected: true,
+                center: true,
+                cross: true,
+                ..default()
+            },
+            0.,
+        );
+        let prepared = d.panel.pending.unwrap();
+        assert!(prepared.job.subject.is_none() && prepared.job.module.is_none());
+        assert_eq!(prepared.job.task, Task::Review);
+        assert_eq!(prepared.report_from.as_deref(), Some("run"));
         assert!(jobs.launched.is_none());
     }
     #[test]
