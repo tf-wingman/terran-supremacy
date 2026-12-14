@@ -1,0 +1,188 @@
+//! The worker's only project interface. All paths, including reads, resolve
+//! in the job's private tree. The role check is independent of instructions.
+use super::Tree;
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use station::{project::Role, work::Task};
+
+pub struct Editor {
+    pub tree: Tree,
+    pub task: Task,
+    pub role: Option<Role>,
+}
+
+fn spec(name: &str, description: &str, keys: &[&str]) -> Value {
+    let mut props = json!({});
+    for key in keys {
+        props[key] = if *key == "line" {
+            json!({"type":"integer","minimum":1})
+        } else {
+            json!({"type":"string"})
+        };
+    }
+    json!({"type":"function","name":name,"description":description,"deferLoading":false,
+        "inputSchema":{"type":"object","properties":props,"required":keys,"additionalProperties":false}})
+}
+
+pub fn definitions(task: Task) -> Vec<Value> {
+    let mut tools = vec![
+        spec(
+            "project_files",
+            "List the current project files and sizes.",
+            &[],
+        ),
+        spec(
+            "project_read",
+            "Read a project file starting at a one-based line, up to 32000 characters.",
+            &["path", "line"],
+        ),
+        spec(
+            "project_search",
+            "Find literal text in project files with line numbers.",
+            &["text"],
+        ),
+    ];
+    if task != Task::Review {
+        tools.extend([
+            spec("project_write", "Create or replace a complete UTF-8 source file in the assigned area. Directories are implicit.", &["path","content"]),
+            spec("project_edit", "Replace one exact, unique occurrence of old with new in an existing project file.", &["path","old","new"]),
+            spec("project_remove", "Remove a file from the proposed change.", &["path"]),
+        ]);
+    }
+    tools
+}
+
+impl Editor {
+    pub fn execute(&mut self, name: &str, args: &Value) -> Result<String> {
+        let field = |k: &str| args[k].as_str().with_context(|| format!("Expected {k}"));
+        match name {
+            "project_files" => {
+                return Ok(self
+                    .tree
+                    .paths()
+                    .map(|k| format!("{k} ({} bytes)", self.tree.read(k).unwrap().len()))
+                    .collect::<Vec<_>>()
+                    .join("\n"));
+            }
+            "project_search" => {
+                let needle = field("text")?;
+                ensure!(!needle.is_empty(), "Empty search");
+                let results = self.tree.paths().flat_map(|path| {
+                    self.tree
+                        .read(path)
+                        .unwrap()
+                        .lines()
+                        .enumerate()
+                        .filter(move |(_, l)| l.contains(needle))
+                        .map(move |(i, line)| {
+                            format!(
+                                "{path}:{}: {}",
+                                i + 1,
+                                line.chars().take(240).collect::<String>()
+                            )
+                        })
+                });
+                return Ok(results.take(80).collect::<Vec<_>>().join("\n"));
+            }
+            _ => {}
+        }
+        let path = field("path")?;
+        let read = || {
+            self.tree
+                .read(path)
+                .context("File not found. Check project_files")
+        };
+        if name == "project_read" {
+            let start = args["line"].as_u64().unwrap_or(1).saturating_sub(1) as usize;
+            let mut result = String::new();
+            for (i, line) in read()?.lines().enumerate().skip(start) {
+                if result.len() + line.len() > 32_000 && !result.is_empty() {
+                    result.push_str(&format!("... continue reading at line {}", i + 1));
+                    break;
+                }
+                result.extend(line.chars().take(32_000));
+                result.push('\n');
+            }
+            return Ok(result);
+        }
+        ensure!(
+            self.task.writable(self.role, path),
+            "This path is outside your assignment"
+        );
+        let next = match name {
+            "project_write" => Some(field("content")?.to_owned()),
+            "project_edit" => {
+                let (text, old) = (read()?, field("old")?);
+                ensure!(
+                    !old.is_empty() && text.matches(old).count() == 1,
+                    "The original text must match exactly once. Re-read this file."
+                );
+                Some(text.replacen(old, field("new")?, 1))
+            }
+            "project_remove" => None,
+            _ => bail!("Unsupported tool"),
+        };
+        self.tree.set(path, next)?;
+        Ok(format!("Staged {path} for the operator to review."))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn role_checks_do_not_rely_on_the_prompt() {
+        let mut e = Editor {
+            tree: Tree::default(),
+            role: Some(Role::Api),
+            task: Task::Implement,
+        };
+        for path in [
+            "backend/../frontend/x",
+            "backend/db/ddl.sql",
+            "/tmp/output",
+            "frontend/x",
+        ] {
+            assert!(
+                e.execute("project_write", &json!({"path":path,"content":"bad"}))
+                    .is_err()
+            );
+        }
+        e.execute(
+            "project_write",
+            &json!({"path":"backend/api.py","content":"one\ntwo\none"}),
+        )
+        .unwrap();
+        assert!(
+            e.execute(
+                "project_edit",
+                &json!({"path":"backend/api.py","old":"one","new":"x"})
+            )
+            .is_err()
+        );
+        e.execute(
+            "project_edit",
+            &json!({"path":"backend/api.py","old":"two","new":"x"}),
+        )
+        .unwrap();
+        assert_eq!(
+            e.execute("project_search", &json!({"text":"x"})).unwrap(),
+            "backend/api.py:2: x"
+        );
+        e.task = Task::Review;
+        assert!(
+            e.execute("project_remove", &json!({"path":"backend/api.py"}))
+                .is_err()
+        );
+        assert_eq!(
+            e.execute("project_read", &json!({"path":"backend/api.py","line":2}))
+                .unwrap(),
+            "x\none\n"
+        );
+        assert!(
+            e.execute("project_read", &json!({"path":"/etc/hosts","line":1}))
+                .is_err()
+        );
+        assert!(e.execute("shell", &json!({"command":"hostname"})).is_err());
+    }
+}

@@ -9,6 +9,8 @@ use std::{
 };
 use tempfile::TempDir;
 
+pub mod tools;
+
 const MAX_FILES: usize = 1024;
 const MAX_FILE: usize = 1024 * 1024;
 const MAX_TOTAL: usize = 16 * MAX_FILE;
