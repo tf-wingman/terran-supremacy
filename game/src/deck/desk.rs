@@ -2,6 +2,7 @@
 use super::*;
 use crate::voice::{Microphone, Phase};
 mod selection;
+mod spec;
 mod spelling;
 use selection::Selection;
 use station::project::RuleScope;
@@ -46,6 +47,8 @@ impl Field {
 
 #[derive(Default)]
 pub struct Desk {
+    pub spec: station::project::Specification,
+    pub section: usize,
     pub panel: jobs::Panel,
     pub scope: Option<Id>,
     pub row: usize,
@@ -101,7 +104,10 @@ impl Desk {
             && let Some(Field::Installed(i)) = self.fields(s).get(self.row)
         {
             return Some((self.scope?, *i));
-        } else if matches!(self.panel.tab, jobs::Tab::Brief | jobs::Tab::Codex) {
+        } else if matches!(
+            self.panel.tab,
+            jobs::Tab::Brief | jobs::Tab::Codex | jobs::Tab::Spec
+        ) {
             (self.scope?, self.panel.module.as_deref()?)
         } else {
             return None;
@@ -572,6 +578,9 @@ impl Controls<'_, '_> {
                 sync.show("Module changed. Check the selected scope.");
                 return;
             }
+            if desk.panel.tab == jobs::Tab::Spec {
+                desk.read_spec(s);
+            }
             if desk.rule_menu.is_some() || desk.voice.is_some() {
                 desk.panel.pending = None;
                 desk.cancel();
@@ -609,6 +618,10 @@ impl Controls<'_, '_> {
             }
             if desk.panel.pending.is_some() {
                 desk.cancel_assignment(s);
+                return;
+            }
+            if desk.panel.tab == jobs::Tab::Spec && p.circle {
+                desk.show_in_design(s);
                 return;
             }
             if desk.rule_menu.is_some() {
@@ -676,9 +689,20 @@ impl Controls<'_, '_> {
             return;
         }
         if p.x != 0 {
-            desk.panel.tab = desk.panel.tab.step(p.x);
+            let next = desk.panel.tab.step(p.x);
             desk.panel.error = None;
-            desk.row = 0;
+            if next == jobs::Tab::Spec {
+                desk.read_spec(s);
+            } else if desk.panel.tab == jobs::Tab::Spec && next == jobs::Tab::Brief {
+                desk.show_in_design(s);
+            } else {
+                desk.panel.tab = next;
+                desk.row = 0;
+            }
+            return;
+        }
+        if desk.panel.tab == jobs::Tab::Spec {
+            desk.browse(s, p, &mut self.view, mic, dt);
             return;
         }
         if p.cycle != 0 {

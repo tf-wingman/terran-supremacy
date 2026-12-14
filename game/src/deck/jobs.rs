@@ -40,15 +40,23 @@ pub enum Tab {
     Codex,
     Runs,
     Docker,
+    Spec,
 }
 impl Tab {
-    pub const ALL: [Self; 4] = [Self::Brief, Self::Codex, Self::Runs, Self::Docker];
+    pub const ALL: [Self; 5] = [
+        Self::Brief,
+        Self::Codex,
+        Self::Runs,
+        Self::Docker,
+        Self::Spec,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Self::Brief => "Design",
             Self::Codex => "Codex",
             Self::Runs => "Runs",
             Self::Docker => "Docker",
+            Self::Spec => "Spec",
         }
     }
     pub fn step(self, step: i32) -> Self {

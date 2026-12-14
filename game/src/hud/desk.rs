@@ -1,3 +1,4 @@
+mod spec;
 use super::*;
 use crate::deck::jobs::Tab;
 use crate::{
@@ -115,13 +116,22 @@ impl Glass {
         let x = 37.;
         let y = 116.;
         let h = self.h - y - 78.;
-        self.pane(x, y, 464., h);
-        let title = d.title(s);
+        let reading = d.panel.tab == Tab::Spec;
+        let w = if reading { spec::WIDTH } else { 464. };
+        self.pane(x, y, w, h);
+        let title = if reading { s.name.clone() } else { d.title(s) };
         let role = d
             .scope
             .and_then(|id| s.role(id))
             .map_or("PROJECT", |r| r.name());
-        let section = if d.panel.tab == Tab::Runs {
+        let section = if reading {
+            format!(
+                "SPEC R{:03}    /    {} SECTIONS    /    {} RULES",
+                s.revision,
+                d.spec.sections.len(),
+                d.spec.rule_count
+            )
+        } else if d.panel.tab == Tab::Runs {
             "MISSION    /    ACTIVITY".into()
         } else if d.panel.tab == Tab::Docker {
             "PREVIEW    /    PROJECT".into()
@@ -152,8 +162,8 @@ impl Glass {
             self.ps(x + 381., y + 65., "L1");
             self.ps(x + 419., y + 65., "R1");
         }
-        self.line([x + 21., y + 98.], [x + 443., y + 98.], 1., pale(72));
-        let width = 432. / Tab::ALL.len() as f32;
+        self.line([x + 21., y + 98.], [x + w - 21., y + 98.], 1., pale(72));
+        let width = (w - 32.) / Tab::ALL.len() as f32;
         for (i, tab) in Tab::ALL.iter().enumerate() {
             let left = x + 16. + i as f32 * width;
             let selected = d.panel.tab == *tab;
@@ -174,7 +184,9 @@ impl Glass {
                 );
             }
         }
-        if d.panel.tab == Tab::Brief {
+        if reading {
+            self.spec(d, x, y + 153., h - 171.);
+        } else if d.panel.tab == Tab::Brief {
             self.brief(d, s, x, y + 153., h - 171.);
         } else {
             self.jobs(d, s, x, y + 153., h - 171.);
