@@ -49,7 +49,7 @@ pub(crate) fn outcome(r: &Run) -> &'static str {
 
 pub(super) fn render(
     r: &Details,
-    impact: bool,
+    tab: usize,
     verification: Option<Verification>,
     focused: &[(Task, Verification)],
 ) -> (Vec<String>, Vec<usize>) {
@@ -65,7 +65,35 @@ pub(super) fn render(
         lines.extend(text.lines().map(str::to_owned));
     };
     let proposal = run.status == Status::Proposed;
-    if !impact {
+    if tab == 2 {
+        section(
+            "Suggested browser checks",
+            "Use disposable data. These steps have not been run by the reviewer.",
+        );
+        for finding in r
+            .card
+            .iter()
+            .flat_map(|c| &c.findings)
+            .filter(|f| !f.steps.is_empty())
+        {
+            let title = format!(
+                "{}    /    {}    /    {}",
+                finding.assessment.label(),
+                finding.topic.label(),
+                finding.moment.label()
+            );
+            let mut steps = finding
+                .steps
+                .iter()
+                .enumerate()
+                .map(|(i, step)| format!("{}. {}", i + 1, step.label()))
+                .collect::<Vec<_>>();
+            if finding.effect != station::work::briefing::Effect::None {
+                steps.push(format!("Watch for    /    {}", finding.effect.label()));
+            }
+            section(&title, &steps.join("\n"));
+        }
+    } else if tab == 0 {
         section("Outcome", outcome(run));
         if let Some(card) = &r.card {
             section("Agent assessment", card.advice.label());

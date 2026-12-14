@@ -24,18 +24,32 @@ pub struct Reader {
     focused: Vec<(Task, Verification)>,
     pub error: Option<String>,
 }
-pub const TABS: [&str; 2] = ["Outcome", "Impact"];
+const TABS: [&str; 3] = ["Outcome", "Impact", "Try this"];
 
 impl Reader {
+    pub fn tabs(&self) -> &'static [&'static str] {
+        if self
+            .report
+            .as_ref()
+            .and_then(|r| r.card.as_ref())
+            .is_some_and(|card| card.findings.iter().any(|f| !f.steps.is_empty()))
+        {
+            &TABS
+        } else {
+            &TABS[..2]
+        }
+    }
+
     pub fn open(&mut self, report: Details) {
         self.loading = false;
         self.report = Some(report);
+        self.tab %= self.tabs().len();
         self.reflow();
     }
     fn reflow(&mut self) {
         if let Some(r) = &self.report {
             (self.lines, self.headings) =
-                summary::render(r, self.tab == 1, self.verification, &self.focused);
+                summary::render(r, self.tab, self.verification, &self.focused);
         }
     }
     fn track_trial(&mut self, board: &Board, revision: i64) {
@@ -102,7 +116,7 @@ impl Reader {
         if run.status == Status::Proposed && !self.loading && self.confirm.is_none() {
             return Some((Task::Test, &run.id));
         }
-        if self.tab != 0
+        if self.tab == 1
             || self.loading
             || self.confirm.is_some()
             || !matches!(run.status, Status::Failed | Status::Succeeded)
@@ -143,7 +157,7 @@ impl Reader {
             return if p.cross { self.confirm.take() } else { None };
         }
         if p.x != 0 {
-            self.tab = (self.tab as i32 + p.x).rem_euclid(TABS.len() as i32) as usize;
+            self.tab = (self.tab as i32 + p.x).rem_euclid(self.tabs().len() as i32) as usize;
             self.scroll = 0.;
             self.reflow();
         } else if p.cycle != 0 && self.headings.len() > 1 {
@@ -485,6 +499,25 @@ mod tests {
         }
         assert!(!text.contains("PRIVATE") && !text.contains("Passed"));
     }
+    #[test]
+    fn suggested_browser_steps_are_separate_from_verified_results_and_approval() {
+        let mut r = Reader::default();
+        let mut draft = report(Status::Proposed);
+        draft.card = station::work::briefing::Card::from_reply(
+            r#"{"card":{"advice":"Revise","coverage":"Missing","teams":["Web"],"findings":[{"topic":"History","moment":"Undo","assessment":"Concern","steps":["OpenShared","Undo"],"effect":"InvalidUndo"}]},"handoff":"SECRET"}"#,
+        );
+        r.open(draft);
+        assert_eq!(r.tabs().len(), 3);
+        r.input(&Pad { x: -1, ..default() }, 0.);
+        let visible = r.lines.join(" ");
+        assert!(visible.contains("1. Open a shared document") && visible.contains("2. Undo"));
+        assert!(visible.contains("Watch for") && !visible.contains("SECRET"));
+        assert!(!r.can_apply());
+        r.open(report(Status::Succeeded));
+        assert_eq!(r.tabs().len(), 2);
+        assert_eq!(r.tab, 0);
+    }
+
     #[test]
     fn impact_is_required_and_confirmed_separately() {
         let mut r = Reader::default();

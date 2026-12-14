@@ -1,5 +1,5 @@
 use super::*;
-use crate::deck::jobs::review::{Reader, TABS, Verification};
+use crate::deck::jobs::review::{Reader, Verification};
 use station::work::{Decision, Status, Task};
 
 impl Glass {
@@ -84,7 +84,7 @@ impl Glass {
             );
         }
         let start = r.scroll as usize;
-        for (i, tab) in TABS.iter().enumerate() {
+        for (i, tab) in r.tabs().iter().enumerate() {
             let a = x + 25. + i as f32 * 130.;
             self.text(
                 a,
