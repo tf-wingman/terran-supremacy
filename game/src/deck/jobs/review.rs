@@ -2,12 +2,16 @@
 use super::*;
 use station::work::{Decision, Report as Details};
 
+mod summary;
+
 #[derive(Default)]
 pub struct Reader {
     pub report: Option<Details>,
     pub tab: usize,
     pub scroll: f32,
     pub lines: Vec<String>,
+    pub headings: Vec<usize>,
+    pub prose: bool,
     pub confirm: Option<Decision>,
     pub loading: bool,
     pub error: Option<String>,
@@ -27,23 +31,19 @@ impl Reader {
     fn reflow(&mut self) {
         self.lines.clear();
         self.files.clear();
+        self.headings.clear();
+        self.prose = false;
         let Some(r) = &self.report else {
             return;
         };
+        if self.tab == 0 && r.run.job.task.agent() && !r.message.trim().is_empty() {
+            self.prose = true;
+            (self.lines, self.headings) = summary::render(r, self.saw_diff);
+            return;
+        }
         let text = match self.tab {
-            0 => format!(
-                "{}\n{}\n\n{}{}",
-                r.run.activity,
-                r.run.files.join("\n"),
-                r.message,
-                if self.saw_diff {
-                    ""
-                } else if r.run.status == Status::Proposed {
-                    "\n\nOpen Changes to review and enable Apply."
-                } else {
-                    ""
-                }
-            ),
+            0 if r.message.trim().is_empty() => r.run.activity.clone(),
+            0 => r.message.clone(),
             1 => {
                 self.saw_diff |= r.run.status == Status::Proposed;
                 r.diff.clone()
@@ -161,19 +161,17 @@ impl Reader {
             self.tab = (self.tab as i32 + p.x).rem_euclid(TABS.len() as i32) as usize;
             self.scroll = 0.;
             self.reflow();
-        } else if p.cycle != 0 && !self.files.is_empty() {
+        } else if p.cycle != 0 && (!self.files.is_empty() || self.headings.len() > 1) {
             let i = self.scroll as usize;
-            let target = if p.cycle > 0 {
-                self.files
-                    .iter()
-                    .find(|&&row| row > i)
-                    .or(self.files.first())
+            let marks = if self.prose {
+                &self.headings
             } else {
-                self.files
-                    .iter()
-                    .rev()
-                    .find(|&&row| row < i)
-                    .or(self.files.last())
+                &self.files
+            };
+            let target = if p.cycle > 0 {
+                marks.iter().find(|&&row| row > i).or(marks.first())
+            } else {
+                marks.iter().rev().find(|&&row| row < i).or(marks.last())
             };
             self.scroll = target.copied().unwrap_or(0) as f32;
         } else {
@@ -383,6 +381,32 @@ mod tests {
         assert_eq!(panel.counts(), (2, 1));
         assert_eq!(panel.counts_for(Some(2)), (1, 1));
         assert_eq!(panel.counts_for(Some(3)), (0, 0));
+    }
+    #[test]
+    fn summary_navigation_preserves_the_original_input_and_changes() {
+        let mut r = Reader::default();
+        let mut draft = report(Status::Proposed);
+        draft.message = "# Overview\n\nFirst paragraph\n## Next steps\n- Verify".into();
+        draft.run.activity = "# Overview".into();
+        r.open(draft.clone());
+        assert_eq!(
+            r.lines.iter().filter(|s| s.as_str() == "Overview").count(),
+            1
+        );
+        r.input(
+            &Pad {
+                cycle: 1,
+                ..default()
+            },
+            0.,
+        );
+        assert_eq!(r.lines[r.scroll as usize], "Next steps");
+        assert!(!r.can_apply() && r.current_file().is_none());
+        assert_eq!(r.report.as_ref().unwrap().message, draft.message);
+        r.input(&Pad { x: 1, ..default() }, 0.);
+        assert!(r.can_apply() && !r.prose && r.headings.is_empty());
+        r.input(&Pad { x: 1, ..default() }, 0.);
+        assert_eq!(r.lines, [draft.prompt]);
     }
     #[test]
     fn cross_requires_viewing_the_patch_and_separate_confirmation() {

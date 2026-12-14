@@ -111,7 +111,7 @@ impl Glass {
         let run = &r.report.as_ref().unwrap().run;
         let title = format!("{}   /   {}", run.job.task.name(), shorten(&run.scope, 28));
         self.text(x + 26., y + 37., A::LEFT_CENTER, &title, 24., WHITE);
-        let tail = if run.status == station::work::Status::Running {
+        let tail = if run.status == station::work::Status::Running || run.files.is_empty() {
             if run.job.task.agent() {
                 format!("{}   /   {}", run.job.model, run.job.effort)
             } else {
@@ -161,7 +161,8 @@ impl Glass {
         } else {
             0.
         };
-        let visible = ((h - 130. - offset) / 20.).floor() as usize;
+        let pitch = if r.prose { 23. } else { 20. };
+        let visible = ((h - 130. - offset) / pitch).floor() as usize;
         if let Some(source) = &run.source {
             let matches = source == current;
             let tag = if matches {
@@ -179,7 +180,7 @@ impl Glass {
                 if matches { MINT } else { GOLD },
             );
         }
-        let start = if offset > 0. {
+        let start = if offset > 0. || r.prose {
             r.scroll as usize
         } else {
             (r.scroll as usize).min(r.lines.len().saturating_sub(visible))
@@ -211,21 +212,34 @@ impl Glass {
             14.,
             GREY,
         );
-        let font = FontId::monospace(15.5 * self.k);
+        let font = FontId::monospace(if r.prose { 17. } else { 15.5 } * self.k);
         for (n, line) in r.lines.iter().skip(start).take(visible).enumerate() {
-            let pos = self.at(x + 26., y + 117. + offset + n as f32 * 20.);
+            let top = y + 117. + offset + n as f32 * pitch;
+            let pos = self.at(x + 26., top);
+            let heading = r.headings.binary_search(&(start + n)).is_ok();
+            if heading {
+                self.box_at(x + 16., top, 3., 19., AMBER);
+            }
             self.p.text(
                 pos,
                 A::LEFT_TOP,
                 line,
                 font.clone(),
-                if r.tab == 1 { paint_diff(line) } else { WHITE },
+                if r.tab == 1 {
+                    paint_diff(line)
+                } else if heading {
+                    AMBER
+                } else {
+                    WHITE
+                },
             );
         }
         let mut legend = vec![("D-PAD", "Page / tab"), ("LS", "Scroll"), ("RS", "Fast")];
         if r.current_file().is_some() {
             legend.push(("L1 R1", "File"));
             legend.push(("T", "Files"));
+        } else if r.headings.len() > 1 {
+            legend.push(("L1 R1", "Section"));
         }
         if let Some((task, _)) = r.follow_up() {
             legend.push((
