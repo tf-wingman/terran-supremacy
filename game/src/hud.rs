@@ -71,26 +71,42 @@ fn label_point(camera: &Camera, view: &GlobalTransform, node: &Structure) -> Opt
     match node.kind {
         Kind::Backend => {
             let tilt = Quat::from_rotation_x(station::RING_TILT);
-            let r = station::ring_radius(count) + 0.63;
+            let r = station::ring_radius(count) + 0.88;
             for i in 0..16 {
                 let a = i as f32 * TAU / 16.;
                 let edge = Vec3::new(r * a.sin(), 0., r * a.cos());
-                include(tilt * (edge - Vec3::Y * 0.4));
-                include(tilt * (edge + Vec3::Y * 1.65));
+                include(tilt * (edge - Vec3::Y * 1.02));
+                include(tilt * (edge + Vec3::Y * if count > 0 { 2.08 } else { 0.81 }));
             }
         }
         Kind::Frontend => {
-            for x in [-1., 1.] {
-                for z in [-1., 1.] {
-                    include(Vec3::new(x * node.clearance()[0], -0.62, z * 2.25));
-                    include(Vec3::new(x * 2.1, -1.13, z * 1.54));
+            let half = count as f32 * station::WING_PITCH * 0.5;
+            for side in [-1., 1.] {
+                // The tips sweep aft. Projecting the corners of an enclosing
+                // rectangle would put the label well beyond the shuttle slips.
+                for (x, y, z) in [
+                    (5.54, 1.08, -2.41),
+                    (4.53, -1.33, -0.39),
+                    (1.74, -0.39, 3.25),
+                    (1.25, 1.13, 0.66),
+                    (0.91, -1.03, -3.14),
+                    (0., -0.461, 2.71),
+                ] {
+                    include(Vec3::new(side * (half + x), y, z));
+                }
+                if count > 0 {
+                    include(Vec3::new(side * half, 2.14, 1.84));
                 }
             }
         }
         Kind::Database => {
+            for i in 0..count {
+                let bay = crate::shipyard::vault_socket(count, i);
+                include(bay.transform_point(Vec3::Y * 1.5) - Vec3::Y * 0.81);
+            }
             for x in [-1., 1.] {
                 for z in [-1., 1.] {
-                    include(Vec3::new(x * 1.9, -node.clearance()[1] + 0.31, z * 1.21));
+                    include(Vec3::new(x * 1.63, -node.clearance()[1] + 0.31, z * 0.83));
                 }
             }
         }
@@ -397,11 +413,23 @@ impl Glass {
             c,
         );
     }
-    fn module_marker(&self, x: f32, y: f32, index: usize, section: &station::Module) {
-        let right = x < self.w - 300.;
+    fn module_marker(
+        &self,
+        x: f32,
+        y: f32,
+        index: usize,
+        section: &station::Module,
+        distance: f32,
+    ) {
+        // Reserve one projected equipment radius and leave the menu unobstructed.
+        let radius = (self.h * 1.32 / distance.max(1.)).max(78.);
+        let space_right = self.w - x - 210.;
+        let space_left = x - 650.;
+        let right = space_right >= radius || space_right >= space_left;
         let side = if right { 1. } else { -1. };
-        let end = x + 78. * side;
-        let line_y = (y + if y > self.h * 0.51 { 63. } else { -63. }).clamp(112., self.h - 115.);
+        let end = x + side * radius.min(space_left.max(space_right).max(27.));
+        let rise = radius * 0.81;
+        let line_y = (y + if y > self.h * 0.51 { rise } else { -rise }).clamp(112., self.h - 115.);
         let left = if right { end } else { end - 190. };
         let path = [[x, y], [x + 27. * side, y], [end, line_y]];
         self.path(&path, ink(195), 3.9);
@@ -1002,7 +1030,8 @@ fn draw(
         && v.y / k > 75.
         && v.y / k < ui.h - 70.
     {
-        ui.module_marker(v.x / k, v.y / k, index, m);
+        let distance = pose.translation().distance(data.camera.1.translation());
+        ui.module_marker(v.x / k, v.y / k, index, m, distance);
     }
     let notice = data
         .sync
