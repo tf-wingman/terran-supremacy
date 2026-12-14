@@ -1,9 +1,9 @@
 //! Loopback-only local service for Terran Supremacy.
 mod reports;
-pub mod runtime;
+mod runtime;
 mod voice;
-pub mod workbench;
-pub mod worktree;
+mod workbench;
+mod worktree;
 use axum::{
     Json, Router,
     body::Body,
@@ -24,6 +24,7 @@ use tower_http::services::ServeDir;
 
 #[derive(Clone)]
 struct Service {
+    desk: Option<std::sync::Arc<workbench::desk::Desk>>,
     voice: Option<voice::Recognizer>,
     project: PathBuf,
     slug: String,
@@ -147,6 +148,15 @@ async fn guard(State(port): State<u16>, request: Request<Body>, next: Next) -> R
 }
 
 pub async fn run() -> anyhow::Result<()> {
+    let workbench = env::var("TERRAN_WORKBENCH").as_deref() == Ok("1");
+    if workbench {
+        anyhow::ensure!(
+            env::var_os("TERRAN_PROJECT").is_some()
+                && env::var_os("TERRAN_STATION").is_some()
+                && env::var_os("TERRAN_DATABASE_URL").is_some(),
+            "A workbench needs TERRAN_PROJECT, TERRAN_STATION and TERRAN_DATABASE_URL"
+        );
+    }
     let port = env::var("TERRAN_PORT")
         .unwrap_or_else(|_| "7410".into())
         .parse::<u16>()?;
@@ -166,14 +176,46 @@ pub async fn run() -> anyhow::Result<()> {
         "INSERT INTO orbit.station(slug,snapshot) VALUES($1,$2) ON CONFLICT(slug) DO NOTHING",
     )
     .bind(&slug)
-    .bind(DbJson(Station::default()))
+    .bind(DbJson(if workbench {
+        Station::workspace()
+    } else {
+        Station::default()
+    }))
     .execute(&db)
     .await?;
     let project = env::var_os("TERRAN_PROJECT").map(PathBuf::from).unwrap_or(
         PathBuf::from(env::var("HOME")?).join(".local/share/terran-supremacy/port-meridian"),
     );
+    if workbench {
+        anyhow::ensure!(
+            project.is_absolute() && project.parent().is_some(),
+            "Choose an absolute project path"
+        );
+    }
     tokio::fs::create_dir_all(&project).await?;
+    let desk = if workbench {
+        let store = workbench::store::Store::open(db.clone(), &slug, &project).await?;
+        let app_port = env::var("TERRAN_APP_PORT")
+            .unwrap_or_else(|_| "7810".into())
+            .parse()?;
+        anyhow::ensure!(
+            app_port != port,
+            "Choose separate ports for the IDE and the application"
+        );
+        Some(workbench::desk::Desk::open(store, app_port).await?)
+    } else {
+        anyhow::ensure!(
+            read(&db, &slug)
+                .await
+                .map_err(|(_, e)| anyhow::anyhow!(e))?
+                .project
+                .is_none(),
+            "This is a software project. Reopen it with TERRAN_WORKBENCH=1"
+        );
+        None
+    };
     let s = Service {
+        desk,
         voice: voice::configured()?,
         project: project.canonicalize()?,
         changes: watch::channel(
@@ -189,15 +231,25 @@ pub async fn run() -> anyhow::Result<()> {
     let web = env::var_os("TERRAN_WEB")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web"));
-    let app = Router::new()
+    let project_routes = if workbench {
+        Router::new()
+            .route("/api/work", get(workbench::board).post(workbench::launch))
+            .route(
+                "/api/work/{key}",
+                get(workbench::detail).post(workbench::decide),
+            )
+    } else {
+        Router::new()
+            .route("/api/reports", get(reports::archive).post(reports::create))
+            .route(
+                "/api/reports/{id}/export",
+                axum::routing::post(reports::export),
+            )
+    };
+    let app = project_routes
         .route("/api/station", get(snapshot).post(edit))
         .route("/api/live", get(live))
         .route("/api/voice", axum::routing::post(voice::transcribe))
-        .route("/api/reports", get(reports::archive).post(reports::create))
-        .route(
-            "/api/reports/{id}/export",
-            axum::routing::post(reports::export),
-        )
         .fallback_service(ServeDir::new(web))
         .layer(middleware::from_fn_with_state(port, guard))
         .with_state(s);

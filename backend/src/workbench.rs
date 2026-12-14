@@ -1,6 +1,61 @@
 //! Workbench storage and execution are opt-in for dedicated project roots.
 pub mod desk;
-pub mod dispatch;
+mod dispatch;
 mod docker;
-pub mod stack;
+mod stack;
 pub mod store;
+
+use crate::{Service, read};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+use station::work::{Board, Decision, Job, Report};
+use std::sync::Arc;
+
+type Failure = (StatusCode, String);
+fn problem(e: anyhow::Error) -> Failure {
+    (StatusCode::CONFLICT, e.to_string())
+}
+
+fn desk(s: &Service) -> Result<&Arc<desk::Desk>, Failure> {
+    s.desk
+        .as_ref()
+        .ok_or((StatusCode::NOT_FOUND, "No workbench".into()))
+}
+
+pub(super) async fn board(State(s): State<Service>) -> Result<Json<Board>, Failure> {
+    desk(&s)?.board().await.map(Json).map_err(problem)
+}
+
+pub(super) async fn launch(
+    State(s): State<Service>,
+    Json(job): Json<Job>,
+) -> Result<String, Failure> {
+    let city = read(&s.db, &s.slug)
+        .await
+        .map_err(|(code, text)| (code, text.into()))?;
+    desk(&s)?.launch(city, job).await.map_err(problem)
+}
+
+pub(super) async fn detail(
+    State(s): State<Service>,
+    Path(key): Path<String>,
+) -> Result<Json<Report>, Failure> {
+    desk(&s)?
+        .store
+        .report(&key)
+        .await
+        .map(Json)
+        .map_err(problem)
+}
+
+pub(super) async fn decide(
+    State(s): State<Service>,
+    Path(key): Path<String>,
+    Json(decision): Json<Decision>,
+) -> Result<StatusCode, Failure> {
+    desk(&s)?.decide(&key, decision).await.map_err(problem)?;
+    Ok(StatusCode::NO_CONTENT)
+}
