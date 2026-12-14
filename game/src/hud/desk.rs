@@ -257,7 +257,7 @@ impl Glass {
                 (tag,body)
             }
             Field::Route(link)=>(format!("{}   /   {} SHARED RULES", link.relation.name().to_uppercase(),s.route_notes(link).len()), s.route_notes(link).last().cloned().unwrap_or_else(||"Describe what should happen between these two services. Both teams will see the same requirement.".into())),
-            Field::Note(i)=>(if d.remove.is_some(){"REMOVE THIS REQUIREMENT?".into()}else{format!("REQUIREMENT   {:02} / {:02}",i+1,notes.len())},notes[i].clone()),
+            Field::Note(i)=>(if d.rule_menu.is_some(){"EDIT REQUIREMENT".into()}else{format!("REQUIREMENT   {:02} / {:02}",i+1,notes.len())},notes[i].clone()),
             Field::Name=>("CURRENT NAME".into(),d.scope.and_then(|id|s.get(id)).map_or_else(||s.name.clone(),|n|n.name.clone())),
             Field::Module=>(d.equipment(s).name().to_uppercase(),"Say the name of one responsibility. The service grows by one module when you accept.".into()),
             Field::Requirement=>{
@@ -282,14 +282,7 @@ impl Glass {
         let h = height + 78.;
         let y = self.h - h - 78.;
         self.pane(x, y, w, h);
-        self.text(
-            x + 25.,
-            y + 29.,
-            A::LEFT_CENTER,
-            &tag,
-            14.,
-            if d.remove.is_some() { ROSE } else { AMBER },
-        );
+        self.text(x + 25., y + 29., A::LEFT_CENTER, &tag, 14., AMBER);
         self.paragraph(
             self.rect(x + 25., y + 54., w - 50., height + 6.),
             &body,
@@ -297,8 +290,12 @@ impl Glass {
             WHITE,
             0.,
         );
-        if d.remove.is_some() {
-            self.legend(&[("S", "Remove requirement"), ("O", "Keep")]);
+        if d.rule_menu.is_some() {
+            self.legend(&[
+                ("X", "Edit words or record again"),
+                ("S", "Remove rule"),
+                ("O", "Keep"),
+            ]);
         } else {
             let mut legend = vec![
                 ("L1 R1", "Scope"),
@@ -311,7 +308,7 @@ impl Glass {
                     ) {
                         "Open"
                     } else if matches!(field, Field::Note(_)) {
-                        "Remove"
+                        "Edit"
                     } else {
                         "Record"
                     },
@@ -339,6 +336,8 @@ impl Glass {
             (
                 if d.selection.is_some() {
                     "Select words"
+                } else if matches!(field, Field::Note(_)) {
+                    "Review requirement"
                 } else {
                     "Review transcript"
                 },
@@ -436,9 +435,23 @@ impl Glass {
             self.legend(&buttons);
         } else if review {
             let mut buttons = vec![
-                ("X", "Accept"),
+                (
+                    "X",
+                    if matches!(field, Field::Note(_)) {
+                        "Save"
+                    } else {
+                        "Accept"
+                    },
+                ),
                 ("LEFT RIGHT", "Edit words"),
-                ("S", "Retake"),
+                (
+                    "S",
+                    if matches!(field, Field::Note(_)) {
+                        "Record again"
+                    } else {
+                        "Retake"
+                    },
+                ),
                 ("O", "Cancel"),
             ];
             if d.undo.is_some() {

@@ -4,6 +4,7 @@ use crate::voice::{Microphone, Phase};
 mod selection;
 mod spelling;
 use selection::Selection;
+use station::project::RuleScope;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -28,7 +29,7 @@ impl Field {
             Self::Service(_) => "Service",
             Self::Installed(_) => "Module",
             Self::Route(_) => "Connection",
-            Self::Note(_) => "Requirement",
+            Self::Note(_) => "Edit requirement",
         }
     }
     fn normalize(self, s: &str) -> String {
@@ -55,7 +56,7 @@ pub struct Desk {
     pub selection: Option<Selection>,
     pub undo: Option<String>,
     pub error: Option<String>,
-    pub remove: Option<usize>,
+    pub rule_menu: Option<usize>,
     revision: i64,
     held: bool,
     from_project: bool,
@@ -132,7 +133,7 @@ impl Desk {
         self.selection = None;
         self.undo = None;
         self.error = None;
-        self.remove = None;
+        self.rule_menu = None;
     }
     pub fn scope_name<'a>(&self, s: &'a Station) -> &'a str {
         if let Some(m) = self.selected_module(s) {
@@ -300,6 +301,27 @@ impl Desk {
             .map_or(0, |n| n.modules.len());
         Equipment::ALL[index % Equipment::ALL.len()]
     }
+    fn rule_scope(&self) -> RuleScope {
+        if let Some(link) = self.panel.route {
+            RuleScope::Route(link)
+        } else if let Some(id) = self.scope {
+            self.panel
+                .module
+                .as_ref()
+                .map_or(RuleScope::Service(id), |name| {
+                    RuleScope::Module(id, name.clone())
+                })
+        } else {
+            RuleScope::Project
+        }
+    }
+    fn edit_rule(&mut self, s: &Station, index: usize) {
+        self.cancel();
+        if let Some(rule) = self.notes(s).get(index) {
+            self.voice = Some(Field::Note(index));
+            self.draft = Some(rule.clone());
+        }
+    }
     fn edit(&self, s: &Station) -> Option<Edit> {
         let text = self.draft.clone()?;
         Some(match self.voice? {
@@ -322,11 +344,10 @@ impl Desk {
                     equipment: self.equipment(s),
                 },
             ),
-            Field::Instruction
-            | Field::Note(_)
-            | Field::Route(_)
-            | Field::Service(_)
-            | Field::Installed(_) => return None,
+            Field::Note(index) => Edit::Revise(self.rule_scope(), index, text),
+            Field::Instruction | Field::Route(_) | Field::Service(_) | Field::Installed(_) => {
+                return None;
+            }
         })
     }
     fn record(&mut self, field: Field, mic: &mut Microphone) {
@@ -390,6 +411,16 @@ impl Desk {
             }
         } else if p.cross {
             if self.attach_instruction() {
+                return;
+            }
+            if let Field::Note(i) = field
+                && let Some(text) = &self.draft
+                && self
+                    .notes(s)
+                    .get(i)
+                    .is_some_and(|original| original == text.trim())
+            {
+                self.cancel();
                 return;
             }
             if let Some(edit) = self.edit(s) {
@@ -541,7 +572,7 @@ impl Controls<'_, '_> {
                 sync.show("Module changed. Check the selected scope.");
                 return;
             }
-            if desk.remove.is_some() || desk.voice.is_some() {
+            if desk.rule_menu.is_some() || desk.voice.is_some() {
                 desk.panel.pending = None;
                 desk.cancel();
                 mic.cancel();
@@ -580,7 +611,7 @@ impl Controls<'_, '_> {
                 desk.cancel_assignment(s);
                 return;
             }
-            if desk.remove.is_some() {
+            if desk.rule_menu.is_some() {
                 desk.cancel();
                 mic.cancel();
             } else if p.options
@@ -598,7 +629,11 @@ impl Controls<'_, '_> {
         if sync.busy {
             return;
         }
-        if let Some(index) = desk.remove {
+        if let Some(index) = desk.rule_menu {
+            if p.cross {
+                desk.edit_rule(s, index);
+                return;
+            }
             let edit = match (&desk.panel.module, desk.scope) {
                 _ if let Some(route) = desk.panel.route => Edit::ForgetRouteNote(route, index),
                 (Some(name), Some(id)) => Edit::ForgetModuleNote(id, name.clone(), index),
@@ -682,7 +717,7 @@ impl Controls<'_, '_> {
                 part @ (Field::Route(_) | Field::Service(_) | Field::Installed(_)) => {
                     desk.open_part(part, s, &mut self.view)
                 }
-                Field::Note(i) => desk.remove = Some(i),
+                Field::Note(i) => desk.rule_menu = Some(i),
                 Field::Module
                     if let Some(id) = desk.scope
                         && let Err(e) = s.can_expand(id) =>
@@ -698,6 +733,52 @@ impl Controls<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_saved_rule_opens_for_word_correction_without_recording_or_deleting_it() {
+        let mut s = Station::workspace();
+        for edit in [Edit::Dock(Role::Api), Edit::Dock(Role::Web)] {
+            s.apply(station::Command {
+                revision: s.revision,
+                edit,
+            })
+            .unwrap();
+        }
+        let route = s.links[0];
+        s.apply(station::Command {
+            revision: s.revision,
+            edit: Edit::RouteNote(route, "Send the draft".into()),
+        })
+        .unwrap();
+        let mut d = Desk::default();
+        d.enter(Some(route.from), &s);
+        d.panel.route = Some(route);
+        d.rule_menu = Some(0);
+        d.edit_rule(&s, 0);
+        assert_eq!(d.draft.as_deref(), Some("Send the draft"));
+        assert!(d.rule_menu.is_none());
+        d.draft = Some("Send the selection".into());
+        assert_eq!(
+            d.edit(&s),
+            Some(Edit::Revise(
+                RuleScope::Route(route),
+                0,
+                "Send the selection".into()
+            ))
+        );
+        d.cancel();
+        assert_eq!(d.notes(&s), ["Send the draft"]);
+        assert!(d.edit(&s).is_none());
+        d.panel.route = None;
+        assert_eq!(d.rule_scope(), RuleScope::Service(route.from));
+        d.panel.module = Some("Inbox".into());
+        assert_eq!(
+            d.rule_scope(),
+            RuleScope::Module(route.from, "Inbox".into())
+        );
+        d.enter(None, &s);
+        assert_eq!(d.rule_scope(), RuleScope::Project);
+    }
+
     #[test]
     fn the_design_shortcut_prepares_the_highlighted_scope_or_rule_without_dispatching() {
         use station::work::{Model, Task};
