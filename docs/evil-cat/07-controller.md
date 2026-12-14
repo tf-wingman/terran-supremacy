@@ -62,6 +62,14 @@ For the baseline choose **Whole project → Codex → Implement**. Check the dis
 4. **Audit code** reads the project and reports findings. **Fix failures** also receives recent test, build, audit and log output. Choose the smallest service that can own the repair. Choose the project when the fix crosses folders.
 5. Use **Docker → Run tests** for a temporary deployment with fresh data. Check the output in Runs. **Build and start** publishes the user-facing website on the displayed loopback address. **Inspect logs** retrieves service output. **Stop containers** preserves the persistent data.
 
+### Assign several modules at once
+
+With the whole Web service selected on the Codex tab, check the model and reasoning effort. Press Square for **Assign modules**. Use the D-pad and Cross to mark the modules that are ready. Check the folder and number of requirements for each one. Square reviews the group. Circle returns to selection. Cross from the confirmation starts a separate implementation job for every selected folder.
+
+The workbench has five slots. A team busy with the shared service must finish before that service's modules can start. Review and apply that team's proposal first. A graph or source change cancels an unconfirmed selection. If a slot is taken while the requests are in flight, check Runs for the jobs that did start. The game names the requests that failed and leaves retries to the operator. Each proposal gets a separate diff and decision.
+
+The orbital overview counts active jobs and outstanding reviews on each station, including its modules. The central display also counts jobs that cover the whole project. Triangle twice returns to the detailed run list.
+
 ### Read the approved implementation
 
 From Brief press Left to wrap to **Files**. Use L1 and R1 to choose Web and L3 to select an editor. Each entry shows its folder. The lower panel shows the complete path, the number of files in that scope and a short source fingerprint. Postgres owns its schema separately, so those files disappear when the scope is API.
