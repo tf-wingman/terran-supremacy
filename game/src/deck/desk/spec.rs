@@ -5,6 +5,32 @@ use jobs::Tab;
 use station::project::Specification;
 
 impl Desk {
+    pub fn current_rule(&self) -> Option<usize> {
+        let section = self.spec.sections.get(self.section)?;
+        (self.row < section.rules.len()).then_some(section.first + self.row)
+    }
+
+    pub fn find_observation(&mut self, verdict: Option<station::work::playtest::Verdict>) -> bool {
+        let Some(session) = self.panel.playtest.as_ref() else {
+            return false;
+        };
+        let Some(section) = self.spec.sections.get(self.section) else {
+            return false;
+        };
+        let start = self.current_rule().map_or(section.first, |i| i + 1);
+        for offset in 0..self.spec.rule_count {
+            let rule = (start + offset) % self.spec.rule_count;
+            if session.result(&self.panel.board, rule) == verdict
+                && let Some((section, _)) = self.spec.rule(rule)
+                && let Some(index) = self.spec.locate(&section.scope)
+            {
+                self.select_section(index, rule - section.first);
+                return true;
+            }
+        }
+        false
+    }
+
     pub(super) fn read_spec(&mut self, s: &Station) {
         let mut scope = self.rule_scope();
         let mut row = 0;

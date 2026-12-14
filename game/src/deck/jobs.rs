@@ -1,6 +1,7 @@
 //! Keep read requests independent of controller actions. A status refresh must
 //! never consume a button press or undo the operator's current selection.
 use super::*;
+pub mod playtest;
 pub mod review;
 pub mod teams;
 use station::work::{Board, Job, Launch, Model, Status, Task};
@@ -26,6 +27,7 @@ fn send<T: Send + 'static>(
 
 #[derive(Default)]
 pub struct Jobs {
+    recording: Option<(station::work::playtest::Mark, Reply<()>)>,
     review: review::Review,
     focus: Option<String>,
     board: Option<Reply<Board>>,
@@ -74,6 +76,7 @@ impl Tab {
 
 #[derive(Default)]
 pub struct Panel {
+    pub playtest: Option<playtest::Session>,
     pub teams: Option<teams::Teams>,
     pub module: Option<String>,
     pub route: Option<Link>,
@@ -297,6 +300,7 @@ impl Jobs {
     pub fn poll(&mut self, deck: &mut Deck, sync: &mut SyncState, dt: f32) {
         let d = &mut deck.desk;
         let panel = &mut d.panel;
+        self.poll_recording(panel, sync);
         if self.review.poll(panel, sync) {
             self.refresh = 0.;
             self.board = None;

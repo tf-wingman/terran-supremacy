@@ -436,7 +436,10 @@ impl Glass {
                         )
                     },
                 );
-                if p.pending.as_ref().is_some_and(|r| r.instruction.is_none()) {
+                if p.pending
+                    .as_ref()
+                    .is_some_and(|r| r.instruction.is_none() && r.rule_index.is_none())
+                {
                     body = if revision {
                         "Give the original team its draft and this report. The team can propose a replacement. Your preview stays live."
                     } else if review_proposal {

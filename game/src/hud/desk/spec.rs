@@ -1,5 +1,6 @@
 //! A continuous, controller-readable view of the live specification.
 use super::*;
+use station::work::playtest::Verdict;
 
 impl Glass {
     pub(super) fn spec(&self, d: &Desk, x: f32, top: f32, height: f32) {
@@ -61,7 +62,11 @@ impl Glass {
                 let selected = active && i == from;
                 let rule = section.rules.get(i);
                 let content = rule.map_or(
-                    "Describe what should happen here with Square.",
+                    if d.panel.playtest.is_some() {
+                        "No rule to review here."
+                    } else {
+                        "Describe what should happen here with Square."
+                    },
                     String::as_str,
                 );
                 let color = if rule.is_none() {
@@ -90,6 +95,16 @@ impl Glass {
                 } else {
                     "+".into()
                 };
+                if let Some(session) = &d.panel.playtest
+                    && rule.is_some()
+                {
+                    let tint = match session.result(&d.panel.board, section.first + i) {
+                        None => pale(80),
+                        Some(Verdict::Works) => MINT,
+                        Some(Verdict::Issue) => ROSE,
+                    };
+                    self.circle(x + 27., y + 24., 3.5, tint);
+                }
                 self.text(
                     x + 34.,
                     y + 24.,
@@ -107,6 +122,96 @@ impl Glass {
             }
             y += 22.;
         }
+        if let Some(session) = &d.panel.playtest {
+            let board = &d.panel.board;
+            let (pass, issues) = session.counts(board);
+            let left = d.spec.rule_count.saturating_sub(pass + issues);
+            let w = 566.;
+            let x = self.w - w - 38.;
+            let y = self.h - 301.;
+            self.pane(x, y, w, 220.);
+            self.text(
+                x + 24.,
+                y + 27.,
+                A::LEFT_CENTER,
+                &format!(
+                    "BROWSER REVIEW    /    {}",
+                    session.site.name().to_uppercase()
+                ),
+                14.,
+                AMBER,
+            );
+            self.text(
+                x + w - 24.,
+                y + 27.,
+                A::RIGHT_CENTER,
+                session.site.address(board),
+                15.,
+                WHITE,
+            );
+            let rule = d.current_rule();
+            let result = rule.and_then(|i| session.result(board, i));
+            let (value, tint) = if d.panel.busy {
+                ("Saving…", GREY)
+            } else if rule.is_none() {
+                ("Choose a rule", GREY)
+            } else {
+                match result {
+                    Some(Verdict::Works) => ("Works", MINT),
+                    Some(Verdict::Issue) => ("Needs work", ROSE),
+                    None => ("Unchecked", WHITE),
+                }
+            };
+            self.text(x + 23., y + 70., A::LEFT_CENTER, value, 26., tint);
+            if let Some(i) = rule {
+                self.text(
+                    x + w - 24.,
+                    y + 70.,
+                    A::RIGHT_CENTER,
+                    &format!("RULE {:02}  /  {}", i + 1, d.spec.rule_count),
+                    14.,
+                    GREY,
+                );
+            }
+            self.line([x + 24., y + 99.], [x + w - 24., y + 99.], 1., pale(55));
+            for (i, (label, n, tint)) in [
+                ("work", pass, MINT),
+                ("issues", issues, ROSE),
+                ("unchecked", left, GREY),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                self.text(
+                    x + 24. + i as f32 * 169.,
+                    y + 126.,
+                    A::LEFT_CENTER,
+                    &format!("{n:02}  {label}"),
+                    17.,
+                    tint,
+                );
+            }
+            self.paragraph(self.rect(x+24.,y+157.,w-48.,57.),
+                match result {
+                    Some(Verdict::Issue)=>"Triangle prepares a repair. Add what happened by voice before you send it.",
+                    Some(Verdict::Works)=>"Saved for this deployment. Press Cross again to clear your verdict.",
+                    None=>"Try the selected behavior in your browser. Your verdict stays with this deployment."
+                },16.,WHITE,0.);
+            let mut buttons = vec![
+                ("D-PAD", "Rule / site"),
+                ("L1 R1", "Section"),
+                ("X", "Works"),
+                ("S", "Issue"),
+                ("L3", "Next issue"),
+                ("R3", "Unchecked"),
+            ];
+            if result == Some(Verdict::Issue) {
+                buttons.push(("T", "Repair"));
+            }
+            buttons.push(("O", "Back"));
+            self.legend(&buttons);
+            return;
+        }
         self.legend(&[
             ("D-PAD", "Rule / tab"),
             ("L1 R1", "Section"),
@@ -114,6 +219,7 @@ impl Glass {
             ("X", "Edit"),
             ("S", "Add rule"),
             ("R3", "Implement"),
+            ("L2", "Review app"),
             ("T", "Runs"),
             ("O", "Design"),
         ]);

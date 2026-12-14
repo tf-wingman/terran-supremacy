@@ -120,6 +120,7 @@ impl Desk {
         self.cancel();
         self.from_project = false;
         self.design_row = None;
+        self.panel.playtest = None;
         self.panel.tab = jobs::Tab::Brief;
         self.panel.route = None;
         self.panel.module = None;
@@ -597,6 +598,18 @@ impl Controls<'_, '_> {
         if desk.panel.reader.is_some() {
             self.jobs.read(desk, s, p, dt);
             return;
+        }
+        if desk.panel.tab == jobs::Tab::Spec {
+            if desk.panel.playtest.is_some() {
+                if !self.jobs.playtest_input(desk, s, p, sync) {
+                    desk.browse(s, p, &mut self.view, mic, dt);
+                }
+                return;
+            }
+            if p.connected && p.check {
+                self.jobs.start_playtest(desk, s.revision, sync);
+                return;
+            }
         }
         if !p.connected || p.circle || p.options {
             if p.connected
