@@ -15,6 +15,20 @@ use tokio::{
 const TAIL: usize = 16_384;
 const CHECK_SCHEMA: &str = include_str!("check-schema.sh");
 
+// Test hooks are fixed paths in the approved images. An optional hook present
+// in source but missing from its final image must fail, not silently disappear.
+fn suites(tree: &Tree, worker: bool) -> Vec<(&'static str, &'static str)> {
+    let mut steps = Vec::new();
+    if tree.read("backend/unit.py").is_some() {
+        steps.push(("api", "/app/backend/unit.py"));
+    }
+    if worker && tree.read("worker/check.py").is_some() {
+        steps.push(("worker", "/app/worker/check.py"));
+    }
+    steps.push(("api", "/app/backend/check.py"));
+    steps
+}
+
 // Never echo commands, log output or arbitrary image names into the activity HUD.
 fn build_step(line: &str) -> Option<String> {
     let (sequence, line) = line.trim().strip_prefix('#')?.split_once(" [")?;
@@ -172,20 +186,33 @@ impl Compose<'_> {
             .await
     }
 
-    async fn test(&self, postgres: bool) -> Result<String> {
+    async fn test(&self, tree: &Tree, spec: &serde_json::Value) -> Result<String> {
         self.call(&["down", "--volumes", "--remove-orphans"])
             .await?;
         let result = async {
-            let sql = if postgres {
+            let mut report = if spec["services"].get("postgres").is_some() {
                 self.check_schema().await?
             } else {
                 String::new()
             };
             self.start().await?;
-            let http = self
-                .call(&["exec", "-T", "api", "python", "/app/backend/check.py"])
-                .await?;
-            Ok::<_, anyhow::Error>(format!("{sql}\n{http}"))
+            for (service, script) in suites(tree, spec["services"].get("worker").is_some()) {
+                let output = self
+                    .call(&[
+                        "exec",
+                        "-T",
+                        "-e",
+                        "PYTHONPATH=/app",
+                        service,
+                        "python",
+                        "-u",
+                        script,
+                    ])
+                    .await
+                    .with_context(|| format!("Failed {service} checks in {script}"))?;
+                report.push_str(&format!("\n{service} / {script}\n{output}"));
+            }
+            Ok::<_, anyhow::Error>(report)
         }
         .await;
         let cleanup = self
@@ -272,11 +299,7 @@ impl Stack {
                 self.verify_web().await?;
                 Ok(format!("Running at {}\n{ps}", self.address()))
             }
-            Task::Test => {
-                docker
-                    .test(spec["services"].get("postgres").is_some())
-                    .await
-            }
+            Task::Test => docker.test(tree, &spec).await,
             Task::Logs => docker.call(&["logs", "--tail", "70"]).await,
             Task::Stop => {
                 docker.call(&["down", "--remove-orphans"]).await?;
@@ -297,6 +320,21 @@ impl Stack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_checks_precede_required_public_workflows() {
+        let mut tree = Tree::default();
+        let public = ("api", "/app/backend/check.py");
+        assert_eq!(suites(&tree, true), [public]);
+        tree.set("worker/check.py", Some("pass".into())).unwrap();
+        tree.set("backend/unit.py", Some("pass".into())).unwrap();
+        let unit = ("api", "/app/backend/unit.py");
+        assert_eq!(suites(&tree, false), [unit, public]);
+        assert_eq!(
+            suites(&tree, true),
+            [unit, ("worker", "/app/worker/check.py"), public]
+        );
+    }
 
     #[tokio::test]
     async fn bounded_logs_retain_the_actual_error_at_the_end() {
