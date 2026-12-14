@@ -67,7 +67,13 @@ impl Task {
     }
 
     pub fn alongside(self, other: Self) -> bool {
-        (self.disposable() && other.agent()) || (self.agent() && other.disposable())
+        // An audit or research job reads a private copy of its starting tree.
+        // It consumes a worker slot but never owns a writable directory.
+        (self.disposable() && other.agent())
+            || (self.agent() && other.disposable())
+            || (self.agent()
+                && other.agent()
+                && (self.read_only_agent() || other.read_only_agent()))
     }
 
     pub fn writable(self, role: Option<Role>, path: &str) -> bool {
@@ -361,6 +367,28 @@ impl Station {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_snapshot_readers_can_share_another_agents_write_scope() {
+        for reader in [Task::Review, Task::Research] {
+            for writer in [Task::Contract, Task::Shared, Task::Implement, Task::Repair] {
+                assert!(reader.alongside(writer));
+                assert!(writer.alongside(reader));
+                assert!(!writer.alongside(Task::Repair));
+            }
+            assert!(reader.alongside(Task::Review));
+            for preview in [
+                Task::Build,
+                Task::Stop,
+                Task::Logs,
+                Task::Upgrade,
+                Task::Discard,
+            ] {
+                assert!(!reader.alongside(preview));
+                assert!(!preview.alongside(reader));
+            }
+        }
+    }
 
     #[test]
     fn a_disposable_stack_can_run_beside_agents_but_never_another_docker_task() {

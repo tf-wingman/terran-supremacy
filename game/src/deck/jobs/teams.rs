@@ -392,6 +392,11 @@ mod tests {
         board.runs[0].job.module = Some(t.choices[0].name.clone());
         assert!(t.blocked(&t.choices[1], board).is_none());
         assert!(t.blocked(&t.choices[0], board).is_some());
+        board.runs[0].status = Status::Running;
+        assert_eq!(t.blocked(&t.choices[0], board), Some("Busy"));
+        board.runs[0].job.task = Task::Review;
+        assert!(t.blocked(&t.choices[0], board).is_none());
+        assert_eq!(Teams::available(board), MAX_ACTIVE - 1);
     }
     #[test]
     fn split_jobs_keep_the_selected_report_and_instruction_for_each_owner() {
