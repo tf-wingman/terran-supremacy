@@ -2,6 +2,7 @@
 pub mod brief;
 mod modules;
 pub mod project;
+pub mod work;
 pub use modules::{DECK_PITCH, Equipment, MAX_MODULES, Module, RING_TILT, WING_PITCH, ring_radius};
 use serde::{Deserialize, Serialize};
 
