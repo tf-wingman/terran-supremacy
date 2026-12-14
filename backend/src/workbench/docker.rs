@@ -17,7 +17,7 @@ const CHECK_SCHEMA: &str = include_str!("check-schema.sh");
 
 // Test hooks are fixed paths in the approved images. An optional hook present
 // in source but missing from its final image must fail, not silently disappear.
-fn suites(tree: &Tree, worker: bool) -> Vec<(&'static str, &'static str)> {
+fn local_suites(tree: &Tree, worker: bool) -> Vec<(&'static str, &'static str)> {
     let mut steps = Vec::new();
     if tree.read("backend/unit.py").is_some() {
         steps.push(("api", "/app/backend/unit.py"));
@@ -25,7 +25,6 @@ fn suites(tree: &Tree, worker: bool) -> Vec<(&'static str, &'static str)> {
     if worker && tree.read("worker/check.py").is_some() {
         steps.push(("worker", "/app/worker/check.py"));
     }
-    steps.push(("api", "/app/backend/check.py"));
     steps
 }
 
@@ -136,7 +135,7 @@ impl Compose<'_> {
         let out = child.stdout.take().unwrap();
         let err = child.stderr.take().unwrap();
         let (status, stdout, stderr) = timeout(Duration::from_secs(1000), async {
-            let stages = matches!(args[0], "up" | "build").then_some(self.progress);
+            let stages = matches!(args[0], "up" | "build" | "run").then_some(self.progress);
             tokio::try_join!(child.wait(), tail(out, stages), tail(err, stages))
         })
         .await
@@ -199,16 +198,27 @@ impl Compose<'_> {
             } else {
                 String::new()
             };
-            self.start().await?;
-            for (service, script) in suites(tree, spec["services"].get("worker").is_some()) {
+            let units = local_suites(tree, spec["services"].get("worker").is_some());
+            if !units.is_empty() && spec["services"].get("redis").is_some() {
+                self.call(&["up", "--wait", "--wait-timeout", "90", "redis"])
+                    .await?;
+            }
+            // Only the data services may run during local suites. A listener or
+            // a queue consumer could mutate fixtures in another transaction.
+            for &(service, script) in &units {
                 let output = self
                     .call(&[
-                        "exec",
+                        "run",
+                        "--build",
+                        "--rm",
+                        "--no-deps",
+                        "--interactive=false",
                         "-T",
                         "-e",
                         "PYTHONPATH=/app",
-                        service,
+                        "--entrypoint",
                         "python",
+                        service,
                         "-u",
                         script,
                     ])
@@ -216,6 +226,25 @@ impl Compose<'_> {
                     .with_context(|| format!("Failed {service} checks in {script}"))?;
                 report.push_str(&format!("\n{service} / {script}\n{output}"));
             }
+            if !units.is_empty() {
+                self.call(&["down", "--volumes", "--remove-orphans"])
+                    .await?;
+            }
+            self.start().await?;
+            let public = self
+                .call(&[
+                    "exec",
+                    "-T",
+                    "-e",
+                    "PYTHONPATH=/app",
+                    "api",
+                    "python",
+                    "-u",
+                    "/app/backend/check.py",
+                ])
+                .await
+                .context("Failed public checks in /app/backend/check.py")?;
+            report.push_str(&format!("\nPublic workflows\n{public}"));
             Ok::<_, anyhow::Error>(format!("Checks passed on a fresh Docker stack\n{report}"))
         }
         .await;
@@ -331,15 +360,14 @@ mod tests {
     #[test]
     fn local_checks_precede_required_public_workflows() {
         let mut tree = Tree::default();
-        let public = ("api", "/app/backend/check.py");
-        assert_eq!(suites(&tree, true), [public]);
+        assert!(local_suites(&tree, true).is_empty());
         tree.set("worker/check.py", Some("pass".into())).unwrap();
         tree.set("backend/unit.py", Some("pass".into())).unwrap();
         let unit = ("api", "/app/backend/unit.py");
-        assert_eq!(suites(&tree, false), [unit, public]);
+        assert_eq!(local_suites(&tree, false), [unit]);
         assert_eq!(
-            suites(&tree, true),
-            [unit, ("worker", "/app/worker/check.py"), public]
+            local_suites(&tree, true),
+            [unit, ("worker", "/app/worker/check.py")]
         );
     }
 
@@ -363,6 +391,65 @@ mod tests {
             "Docker  /  web  /  4 of 7  /  Running build step"
         );
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "Builds isolated Python and Redis fixtures on the configured Docker daemon."]
+    async fn suites_run_without_consumers_and_public_checks_get_fresh_volumes() -> Result<()> {
+        use station::project::Role::*;
+        let tmp = tempfile::tempdir()?;
+        let stack = Stack {
+            name: format!("terran_suite_fixture_{}", std::process::id()),
+            key: "suite-fixture".into(),
+            port: 7400,
+        };
+        let mut city = Station::workspace();
+        let mut tree = Tree::default();
+        for role in [Api, Worker, Web, Redis] {
+            city.apply(station::Command {
+                revision: city.revision,
+                edit: station::Edit::Dock(role),
+            })
+            .unwrap();
+            let command = match role {
+                Api => "python -m http.server 8000",
+                Web => "python -m http.server 8080",
+                Worker => "touch /media/live && sleep 300",
+                _ => continue,
+            };
+            tree.set(
+                &format!("{}/Dockerfile", role.directory()),
+                Some(format!(
+                    "FROM python:3.13-slim\nWORKDIR /app\nCOPY . .\nCMD {command}\n"
+                )),
+            )?;
+        }
+        tree.set("api/health", Some("ok".into()))?;
+        for (file, script) in [
+            (
+                "backend/unit.py",
+                "import socket\nsocket.gethostbyname('redis')\nassert not live.exists()\nfixture.touch()",
+            ),
+            (
+                "worker/check.py",
+                "assert fixture.exists() and not live.exists()",
+            ),
+            (
+                "backend/check.py",
+                "assert live.exists() and not fixture.exists()",
+            ),
+        ] {
+            tree.set(file, Some(format!("from pathlib import Path\nlive=Path('/media/live')\nfixture=Path('/media/fixture')\n{script}\nprint('Passed {file}')\n")))?;
+        }
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let root = tmp.path().join("project");
+        let build = stack
+            .execute(Task::Images, &city, &tree, &root, &tx)
+            .await?;
+        assert!(build.contains("No services started"));
+        let report = stack.execute(Task::Test, &city, &tree, &root, &tx).await?;
+        assert_eq!(report.matches("Passed ").count(), 3);
+        Ok(())
     }
 
     #[tokio::test]

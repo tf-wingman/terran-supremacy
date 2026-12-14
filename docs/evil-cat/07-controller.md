@@ -84,7 +84,7 @@ Use **Docker → Check images** to build the approved sources without starting t
 
 One disposable check can run beside the five agents. It checks the approved source at launch. If you apply changes while the tests are running, the report will show **Earlier input**. Test the current source again before release.
 
-Once the stack starts, the IDE runs `backend/unit.py` and `worker/check.py` if supplied, then `backend/check.py` through the Web service. Package the scripts at their source paths under `/app` in the corresponding images. Each script must exit with a failure status on a failed check. The first error stops the sequence. Inspect the run before requesting a repair. Browser checks remain a separate step.
+With only the data services running, the IDE runs `backend/unit.py` and `worker/check.py` if supplied. This prevents a live queue consumer from taking jobs out of a test. The IDE removes the test data, starts all services on fresh volumes, then runs `backend/check.py` through the Web service. Package the scripts at their source paths under `/app` in the corresponding images. Each script must exit with a failure status on a failed check. The first error stops the sequence. Inspect the run before requesting a repair. Browser checks remain a separate step.
 
 ### Read the approved implementation
 
