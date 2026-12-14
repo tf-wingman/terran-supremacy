@@ -89,7 +89,7 @@ fn label_point(camera: &Camera, view: &GlobalTransform, node: &Structure) -> Opt
                     (4.53, -1.33, -0.39),
                     (1.74, -0.39, 3.25),
                     (1.25, 1.13, 0.66),
-                    (0.91, -1.03, -3.14),
+                    (0.93, -1.03, -3.138),
                     (0., -0.461, 2.71),
                 ] {
                     include(Vec3::new(side * (half + x), y, z));
