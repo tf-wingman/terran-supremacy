@@ -52,7 +52,7 @@ fn add_browser_suite(spec: &mut serde_json::Value, task: Task, tree: &Tree) {
 
 // Show the current stage even on the compact flight HUD. Command flags
 // otherwise hide the script name at the far end of a Compose invocation.
-fn stage_label(args: &[&str]) -> &'static str {
+fn stage_label(args: &[&str], temporary: bool) -> &'static str {
     match args {
         ["exec", .., CHECK_SCHEMA] => "Compare schemas and run SQL tests",
         ["exec", .., UPGRADE] => "Back up, rehearse and upgrade Postgres",
@@ -67,6 +67,7 @@ fn stage_label(args: &[&str]) -> &'static str {
         ["build", "api"] => "Build the API test image",
         ["build", "worker"] => "Build the worker test image",
         ["build", ..] => "Check service images",
+        ["down", .., "local"] if temporary => "Remove temporary test data and images",
         ["down", .., "local"] => "Remove deployment volumes and images",
         ["down", .., "--remove-orphans"] if args.contains(&"--volumes") => "Reset test data",
         ["down", ..] => "Stop containers",
@@ -170,7 +171,7 @@ struct Compose<'a> {
 
 impl Compose<'_> {
     async fn call(&self, args: &[&str]) -> Result<String> {
-        let label = stage_label(args);
+        let label = stage_label(args, self.name != self.stack.name);
         let _ = self.progress.send(format!("Docker  /  {label}"));
         let mut cmd = Command::new("docker");
         cmd.env_clear();
@@ -567,7 +568,7 @@ mod tests {
         assert_eq!(service["environment"].as_object().unwrap().len(), 1);
         assert!(service.get("ports").is_none() && service.get("volumes").is_none());
         assert_eq!(
-            stage_label(&["run", "--rm", "browser"]),
+            stage_label(&["run", "--rm", "browser"], true),
             "Test browser workflows"
         );
         Ok(())
@@ -588,28 +589,49 @@ mod tests {
 
     #[test]
     fn flight_status_distinguishes_local_and_public_checks_without_echoing_arguments() {
+        let down = ["down", "--volumes", "--remove-orphans", "--rmi", "local"];
         assert_eq!(
-            stage_label(&["build", "browser"]),
+            stage_label(&down, true),
+            "Remove temporary test data and images"
+        );
+        assert_eq!(
+            stage_label(&down, false),
+            "Remove deployment volumes and images"
+        );
+        assert_eq!(
+            stage_label(&["build", "browser"], true),
             "Build the browser test image"
         );
         assert_eq!(
-            stage_label(&["build", "worker"]),
+            stage_label(&["build", "worker"], true),
             "Build the worker test image"
         );
-        assert_eq!(stage_label(&["build", "api"]), "Build the API test image");
         assert_eq!(
-            stage_label(&["run", "--rm", "api", "python", "/app/backend/unit.py"]),
+            stage_label(&["build", "api"], true),
+            "Build the API test image"
+        );
+        assert_eq!(
+            stage_label(
+                &["run", "--rm", "api", "python", "/app/backend/unit.py"],
+                true
+            ),
             "Run isolated API tests"
         );
         assert_eq!(
-            stage_label(&["run", "worker", "/app/worker/check.py"]),
+            stage_label(&["run", "worker", "/app/worker/check.py"], true),
             "Run isolated worker tests"
         );
         assert_eq!(
-            stage_label(&["exec", "-T", "api", "python", "/app/backend/check.py"]),
+            stage_label(
+                &["exec", "-T", "api", "python", "/app/backend/check.py"],
+                true
+            ),
             "Test public workflows through Web"
         );
-        assert_eq!(stage_label(&["exec", "-T", "unrecognized"]), "Working");
+        assert_eq!(
+            stage_label(&["exec", "-T", "unrecognized"], false),
+            "Working"
+        );
     }
 
     #[test]
