@@ -22,24 +22,24 @@ impl Dock {
         }
     }
 
-    /// If a straight corridor cuts the swept annulus, run under its track
-    /// or above its equipment until outside the rotating assembly.
-    fn bypass(self, other: Vec3, normal: Vec3) -> Option<Vec3> {
-        let r = self.radius?;
+    /// Leave the stationary docking rail radially before changing level.
+    /// The track is below the moving carriages, so even a steep link starts clear.
+    fn approach(self, other: Vec3, normal: Vec3) -> Vec<Vec3> {
+        let Some(r) = self.radius else {
+            return vec![self.center];
+        };
         let delta = other - self.center;
-        let run = delta.reject_from_normalized(normal);
-        let reach = run.length();
-        let inner = r - 1.;
-        let outer = r + 1.25;
-        if reach <= outer {
-            return None;
+        let planar = delta.reject_from_normalized(normal);
+        let dir = planar.normalize_or(Vec3::X);
+        let track = self.center + normal * backend::DOCK_HEIGHT;
+        let rim = track + dir * (r + backend::DOCK_RADIUS);
+        let bend = track + dir * (r + 1.68);
+        let mut path = vec![rim, bend];
+        if planar.length() < r + 1.68 {
+            // A station directly overhead needs a riser outside the whole wheel.
+            path.push(bend + normal * (other - bend).dot(normal) * 0.5);
         }
-        let height = delta.dot(normal) * inner / reach;
-        if !(-1.2..2.52).contains(&height) {
-            return None;
-        }
-        let level = if height > 1.0 { 2.52 } else { -1.2 };
-        Some(self.center + (run / reach + normal * (level / inner)) * outer)
+        path
     }
 }
 
@@ -52,11 +52,8 @@ pub struct Route {
 impl Route {
     pub fn new(a: Dock, b: Dock) -> Self {
         let normal = Quat::from_rotation_x(station::RING_TILT) * Vec3::Y;
-        let mut points = Vec::with_capacity(4);
-        points.push(a.center);
-        points.extend(a.bypass(b.center, normal));
-        points.extend(b.bypass(a.center, normal));
-        points.push(b.center);
+        let mut points = a.approach(b.center, normal);
+        points.extend(b.approach(a.center, normal).into_iter().rev());
         points.dedup_by(|a, b| a.distance_squared(*b) < 0.0001);
         let length = points.windows(2).map(|w| w[0].distance(w[1])).sum();
         let side = (b.center - a.center).cross(normal).normalize_or(Vec3::X);
@@ -123,9 +120,13 @@ mod tests {
                 for (a, b) in route.spans() {
                     for i in 0..=100 {
                         let p = tilt * a.lerp(b, i as f32 / 100.);
-                        if (p.x.hypot(p.z) - station::ring_radius(n)).abs() < 0.95 {
-                            assert!(p.y < -1.1 || p.y > 2.4, "{} at {p}", other.name);
-                        }
+                        let radial = p.x.hypot(p.z) - station::ring_radius(n);
+                        assert!(
+                            radial >= backend::DOCK_RADIUS - 0.001,
+                            "{} at {p}",
+                            other.name
+                        );
+                        assert!(radial > 1.35 || p.y < -0.78);
                     }
                 }
             }
@@ -133,13 +134,30 @@ mod tests {
     }
 
     #[test]
+    fn a_vertical_connection_rises_outside_the_carriages() {
+        let q = Quat::from_rotation_x(station::RING_TILT);
+        let a = Dock::new(Vec3::ZERO, Kind::Backend, 4);
+        for height in [-12., 12.] {
+            let b = Dock::new(q * Vec3::Y * height, Kind::Database, 1);
+            let route = Route::new(a, b);
+            for i in 0..=100 {
+                let p = q.inverse() * route.at(i as f32 / 100.);
+                assert!(p.y.abs() > 2.8 || p.x.hypot(p.z) > a.radius.unwrap() + 0.8);
+            }
+        }
+    }
+    #[test]
     fn a_shuttle_traverses_one_continuous_route_between_two_rings() {
         let a = Dock::new(Vec3::ZERO, Kind::Backend, 3);
         let b = Dock::new(Vec3::X * 17., Kind::Backend, 8);
         let r = Route::new(a, b);
         assert_eq!(r.joints().count(), 2);
-        assert_eq!(r.at(0.), a.center);
-        assert!(r.at(1.).distance(b.center) < 0.001);
+        let dock = Vec3::Y * backend::DOCK_HEIGHT;
+        let q = Quat::from_rotation_x(station::RING_TILT);
+        for (end, at, dir) in [(a, 0., Vec3::X), (b, 1., Vec3::NEG_X)] {
+            let p = end.center + q * dock + dir * (end.radius.unwrap() + backend::DOCK_RADIUS);
+            assert!(r.at(at).distance(p) < 0.001);
+        }
         for i in 0..100 {
             let u = i as f32 / 100.;
             assert!(r.at(u).distance(r.at(u + 0.01)) < 0.3);

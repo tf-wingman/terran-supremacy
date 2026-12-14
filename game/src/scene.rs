@@ -108,11 +108,10 @@ impl Fleet {
         paint: MeshMaterial3d<Hull>,
     ) {
         let count = modules.len();
-        let size = if kind == Kind::Backend { 0 } else { count };
         let hull = self
             .models
-            .entry((kind as usize, size))
-            .or_insert_with(|| meshes.add(shipyard::structure(kind, size)));
+            .entry((kind as usize, count))
+            .or_insert_with(|| meshes.add(shipyard::structure(kind, count)));
         base.insert((Mesh3d(hull.clone()), paint.clone()));
         match kind {
             Kind::Backend => {

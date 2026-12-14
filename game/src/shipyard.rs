@@ -1,7 +1,9 @@
 //! Procedural hard-surface models. Each rigid assembly is a single indexed mesh,
 //! shared by every instance of its class, including construction previews.
+mod backend;
 mod fittings;
 mod routes;
+pub use backend::{habitat, ring_socket};
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology},
@@ -155,18 +157,6 @@ impl Yard {
             if r > 0.5 { 32 } else { 12 },
         );
     }
-    fn ring(&mut self, r: f32, y: f32, w: f32, h: f32, c: Paint) {
-        self.lathe(
-            Vec3::Y * y,
-            &[
-                (r - w, h / 2., c),
-                (r, h / 2., c),
-                (r, -h / 2., c),
-                (r - w, -h / 2., c),
-            ],
-            192,
-        );
-    }
     /// Build an assembly in local space and orient its complete skin together.
     fn mount(&mut self, p: Vec3, q: Quat, detail: impl FnOnce(&mut Self)) {
         let first = self.pos.len();
@@ -301,39 +291,37 @@ impl Yard {
             );
         }
     }
-    /// A pressurized sector of the centrifuge with utility runs and a docking collar.
-    fn coupling(&mut self) {
-        self.cabin(Vec3::ZERO, Vec3::new(4.40, 1.38, 2.07), STEEL);
-        self.cabin(Vec3::NEG_Y * 0.10, Vec3::new(2.78, 1.41, 2.31), GRAPHITE);
+    /// Shared adapter for a module roof, with landing guides and a turntable.
+    fn plinth(&mut self) {
+        self.panel(Vec3::Y * 0.455, Vec3::new(1.21, 0.069, 0.87), GRAPHITE);
         for side in [-1., 1.] {
-            self.mount(Vec3::new(1.53 * side, 0., 0.), Quat::IDENTITY, |y| {
-                y.cabin(Vec3::ZERO, Vec3::new(0.72, 1.59, 2.36), CERAMIC);
-                y.cabin(Vec3::X * (0.26 * side), Vec3::new(0.13, 1.62, 2.39), BRASS);
-                y.panel(Vec3::Y * 0.80, Vec3::new(0.27, 0.025, 0.72), STEEL);
-            });
             self.panel(
-                Vec3::new(0., 0.01, side * 1.16),
-                Vec3::new(2.21, 0.52, 0.04),
-                GLASS,
+                Vec3::new(side * 0.479, 0.5, 0.),
+                Vec3::new(0.19, 0.087, 0.938),
+                BRASS,
             );
-            for i in [-1., 0., 1.] {
-                self.panel(
-                    Vec3::new(i * 0.74, 0.02, side * 1.19),
-                    Vec3::new(0.06, 0.67, 0.12),
-                    SILVER,
-                );
-            }
             self.panel(
-                Vec3::new(0., 0.315, side * 1.164),
-                Vec3::new(1.98, 0.032, 0.048),
-                WARM,
+                Vec3::new(side * 0.485, 0.55, 0.),
+                Vec3::new(0.14, 0.036, 0.38),
+                STEEL,
+            );
+            self.panel(
+                Vec3::new(side * 0.485, 0.58, 0.133),
+                Vec3::new(0.075, 0.025, 0.064),
+                ICE,
             );
         }
-        self.lock(Vec3::Y * 0.66, 0.68);
-        self.radiators(Vec3::new(0.76, 0.72, 0.), 9, 0.68);
-        self.mount(Vec3::Y * -0.8, Quat::from_rotation_x(PI), |y| {
-            y.lock(Vec3::ZERO, 0.55)
-        });
+        self.lathe(
+            Vec3::Y * 0.5,
+            &[
+                (0.005, 0.062, STEEL),
+                (0.309, 0.062, CERAMIC),
+                (0.369, 0.032, GRAPHITE),
+                (0.391, -0.033, GRAPHITE),
+                (0.005, -0.05, GRAPHITE),
+            ],
+            12,
+        );
     }
 
     fn service_module(&mut self) {
@@ -389,79 +377,6 @@ impl Yard {
         self.mount(Vec3::new(0., -0.93, 0.), Quat::from_rotation_x(PI), |y| {
             y.lock(Vec3::ZERO, 0.58)
         });
-    }
-
-    /// Magnetically confined axial engine with nested hot throats and coolant manifolds.
-    fn core(&mut self) {
-        for (h, r, d, c) in [
-            (0., 1.85, 1.23, GRAPHITE),
-            (0., 1.93, 0.64, GLASS),
-            (0.67, 1.96, 0.21, CERAMIC),
-            (0.84, 1.84, 0.2, STEEL),
-            (1.02, 1.36, 0.18, BRASS),
-            (1.12, 1.25, 0.23, GRAPHITE),
-            (1.27, 1.08, 0.14, SILVER),
-            (1.36, 0.88, 0.13, STEEL),
-            (1.44, 0.76, 0.04, ICE),
-            (1.48, 0.69, 0.09, GRAPHITE),
-            (1.55, 0.5, 0.16, BLUE),
-            (1.67, 0.28, 0.045, PEARL),
-            (-0.73, 1.95, 0.2, CERAMIC),
-            (-1.08, 1.52, 0.57, STEEL),
-            (-1.54, 1.23, 0.42, GRAPHITE),
-            (-1.8, 1.32, 0.12, WARM),
-            (-1.92, 1.42, 0.16, STEEL),
-            (-2.05, 1.17, 0.12, BLUE),
-            (-2.14, 0.88, 0.08, ICE),
-        ] {
-            self.drum(Vec3::Y * h, r, d, c)
-        }
-        for i in 0..16 {
-            let a = i as f32 * TAU / 16.;
-            let armor = if i % 4 == 1 { BRASS } else { CERAMIC };
-            self.mount(Vec3::ZERO, Quat::from_rotation_y(a), |y| {
-                y.panel(Vec3::new(0., 0., 1.96), Vec3::new(0.17, 1.52, 0.19), armor);
-                y.panel(
-                    Vec3::new(0., 0.91, 1.59),
-                    Vec3::new(0.29, 0.21, 0.49),
-                    armor,
-                );
-                y.beam(
-                    Vec3::new(0., 0.85, 1.9),
-                    Vec3::new(0., 1.33, 1.03),
-                    0.084,
-                    0.10,
-                    SILVER,
-                );
-                y.panel(
-                    Vec3::new(0., 1.12, 1.57),
-                    Vec3::new(0.15, 0.095, 0.21),
-                    if i % 4 == 0 { WARM } else { STEEL },
-                );
-                y.beam(
-                    Vec3::new(0., -0.82, 1.78),
-                    Vec3::new(0., -1.89, 1.26),
-                    0.09,
-                    0.11,
-                    BRASS,
-                );
-                if i % 2 == 0 {
-                    y.rib(Vec3::new(0., -1.32, 1.53), 0.22, 0.89, SILVER);
-                    y.drum(Vec3::new(0., -1.8, 1.53), 0.11, 0.06, ICE);
-                    y.panel(Vec3::new(0., 0., 2.12), Vec3::new(0.11, 0.08, 0.07), WARM);
-                }
-            });
-        }
-        self.ring(1.89, 0.45, 0.12, 0.03, ICE);
-        self.ring(1.92, -0.45, 0.16, 0.03, WARM);
-        for i in 0..4 {
-            let a = i as f32 * FRAC_PI_2;
-            self.mount(
-                radial(a) * 1.97,
-                Quat::from_rotation_y(a) * Quat::from_rotation_x(FRAC_PI_2),
-                |y| y.lock(Vec3::ZERO, 0.65),
-            );
-        }
     }
 
     /// A common glazed cabin and gold docking bands join each module to its service.
@@ -670,150 +585,10 @@ pub fn structure(kind: Kind, count: usize) -> Mesh {
     let mut y = Yard::default();
     match kind {
         Kind::Frontend => y.array(count),
-        Kind::Backend => y.core(),
+        Kind::Backend => backend::track(&mut y, count),
         Kind::Database => y.vault(count),
     };
     y.finish()
-}
-
-// Nine structural sections and one additional sector per software module.
-// The rail radius changes, while pressure shells, windows and fittings keep
-// their dimensions. This assembly uses the smaller centrifuge drawing units.
-const RING_SCALE: f32 = 0.32;
-const FIXED_SECTORS: usize = 9;
-
-pub fn ring_socket(count: usize, index: usize) -> Transform {
-    let total = FIXED_SECTORS + count;
-    let sector = index * total / count;
-    let a = sector as f32 * TAU / total as f32;
-    Transform::from_translation(polar(station::ring_radius(count), 0.32, a))
-        .with_rotation(Quat::from_rotation_y(a))
-}
-
-pub fn habitat(count: usize) -> Mesh {
-    let r = station::ring_radius(count) / RING_SCALE;
-    let sectors = FIXED_SECTORS + count;
-    let pitch = TAU / sectors as f32;
-    let mut y = Yard::default();
-    for (offset, h, w, d, c) in [
-        (-1.32, -0.27, 0.69, 0.39, GRAPHITE),
-        (-1.83, -0.02, 0.18, 0.15, STEEL),
-        (-1.98, 0.01, 0.063, 0.037, ICE),
-        (-1.79, 0.014, 0.046, 0.027, ICE),
-        (-1.54, 0.01, 0.108, 0.08, BRASS),
-        (-1.97, -0.21, 0.09, 0.06, WARM),
-        (1.42, -0.58, 0.17, 0.13, STEEL),
-        (1.39, -0.49, 0.081, 0.033, WARM),
-        (-0.06, -0.91, 0.37, 0.38, STEEL),
-        (0., -1.11, 0.08, 0.08, BRASS),
-    ] {
-        y.ring(r + offset, h, w, d, c);
-    }
-    for i in 0..5 {
-        y.mount(
-            Vec3::ZERO,
-            Quat::from_rotation_y(i as f32 * TAU / 5.),
-            |y| {
-                let end = r - 1.74;
-                y.girder(
-                    Vec3::new(0., -0.45, 1.42),
-                    Vec3::new(0., -0.45, end),
-                    0.27,
-                    (end * 1.5) as usize,
-                );
-                y.beam(
-                    Vec3::new(0., -0.23, 1.4),
-                    Vec3::new(0., -0.23, end),
-                    0.36,
-                    0.32,
-                    GRAPHITE,
-                );
-                for k in [-1., 1.] {
-                    y.beam(
-                        Vec3::new(k * 0.21, -0.073, 1.5),
-                        Vec3::new(k * 0.21, -0.073, end),
-                        0.036,
-                        0.045,
-                        ICE,
-                    );
-                    y.beam(
-                        Vec3::new(k * 0.32, -0.62, end * 0.45),
-                        Vec3::new(k * 1.75, -0.62, end + 0.2),
-                        0.13,
-                        0.13,
-                        STEEL,
-                    );
-                }
-                for j in 2..end as usize {
-                    y.panel(
-                        Vec3::new(0., -0.14, j as f32 + 0.5),
-                        Vec3::new(0.35, 0.16, 0.79),
-                        CERAMIC,
-                    );
-                }
-            },
-        );
-    }
-    for i in 0..sectors {
-        let a = i as f32 * pitch;
-        // A chord keeps the end of each tunnel attached to both neighbors.
-        let chord = r * (pitch * 0.5).cos();
-        y.mount(
-            polar(chord, 0., a + pitch * 0.5),
-            Quat::from_rotation_y(a + pitch * 0.5),
-            |y| {
-                y.mount(Vec3::ZERO, Quat::from_rotation_z(FRAC_PI_2), |y| {
-                    y.drum(Vec3::ZERO, 0.62, 2.55, GRAPHITE);
-                    for j in -3..=3 {
-                        y.drum(
-                            Vec3::Y * (j as f32 * 0.18),
-                            0.672,
-                            0.087,
-                            if j == 0 { WARM } else { SILVER },
-                        );
-                    }
-                });
-                for k in [-1., 1.] {
-                    let p = Vec3::Z * k * 0.89;
-                    y.girder(p - Vec3::X * 1.45, p + Vec3::X * 1.45, 0.21, 6);
-                    y.panel(p + Vec3::Y * 0.23, Vec3::new(2.15, 0.062, 0.064), BRASS);
-                }
-                y.panel(
-                    Vec3::new(0., -0.36, -0.68),
-                    Vec3::new(0.42, 0.32, 2.5),
-                    STEEL,
-                );
-                y.panel(
-                    Vec3::new(0., -0.31, 1.35),
-                    Vec3::new(0.31, 0.43, 1.12),
-                    SILVER,
-                );
-                y.panel(Vec3::new(0., -0.06, 1.82), Vec3::splat(0.083), RED);
-            },
-        );
-        y.mount(polar(r, 0., a), Quat::from_rotation_y(a), |y| {
-            for k in [-1., 1.] {
-                y.girder(
-                    Vec3::new(k * 0.86, -0.36, -1.93),
-                    Vec3::new(k * 0.86, -0.36, 1.25),
-                    0.13,
-                    5,
-                );
-                y.panel(
-                    Vec3::new(k * 1.03, -0.47, 1.35),
-                    Vec3::new(0.23, 0.34, 0.55),
-                    BRASS,
-                );
-                y.panel(
-                    Vec3::new(k * 1.03, -0.45, 1.68),
-                    Vec3::new(0.16, 0.15, 0.11),
-                    WARM,
-                );
-            }
-            y.coupling();
-        });
-    }
-    y.finish().scaled_by(Vec3::splat(RING_SCALE))
 }
 
 pub fn shuttle() -> Mesh {
@@ -991,7 +766,28 @@ mod tests {
                 .iter()
                 .map(|v| v[0].hypot(v[2]))
                 .fold(0.0f32, f32::max);
-            assert!((outer - station::ring_radius(n)).abs() < 0.8);
+            let r = station::ring_radius(n);
+            assert!((outer - r).abs() < 1.);
+            for (mesh, q) in [
+                (
+                    structure(Kind::Backend, n),
+                    Quat::from_rotation_x(-station::RING_TILT),
+                ),
+                (mesh, Quat::IDENTITY),
+            ] {
+                for &v in mesh
+                    .attribute(Mesh::ATTRIBUTE_POSITION)
+                    .unwrap()
+                    .as_float3()
+                    .unwrap()
+                {
+                    let p = q * Vec3::from(v);
+                    assert!(
+                        p.x.hypot(p.z) > r - 1.,
+                        "Part intrudes on the aperture at {p}"
+                    );
+                }
+            }
         }
     }
 
