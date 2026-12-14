@@ -1,6 +1,7 @@
 //! Shared rules. Coordinates are construction units in a Y-up orbital worksite.
 pub mod brief;
 mod modules;
+pub mod project;
 pub use modules::{DECK_PITCH, Equipment, MAX_MODULES, Module, RING_TILT, WING_PITCH, ring_radius};
 use serde::{Deserialize, Serialize};
 
@@ -138,6 +139,8 @@ impl Attachment {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Station {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<project::Project>,
     pub revision: i64,
     pub sky: Sky,
     pub structures: Vec<Structure>,
@@ -153,6 +156,9 @@ pub struct Command {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum Edit {
+    ProjectName(String),
+    Requirement(Option<Id>, String),
+    Forget(Option<Id>, usize),
     Add(Kind, String, Point),
     Attach(Kind, String, Point, Attachment),
     Move(Id, Point),
@@ -173,6 +179,7 @@ impl Default for Station {
         use Relation::*;
         let mut s = Station {
             name: "Port Meridian".into(),
+            project: None,
             revision: 0,
             sky: Sky::default(),
             structures: vec![],
@@ -397,15 +404,29 @@ impl Station {
                 }
                 self.require(id)?.name = name.trim().into();
             }
-            Edit::Note(id, note) => {
+            Edit::ProjectName(name) => {
+                if self.project.is_none() || !valid_text(&name, 48) {
+                    return Err("Choose a project name of 1 to 48 characters");
+                }
+                self.name = name.trim().into();
+            }
+            Edit::Note(id, note) => return self.edit(Edit::Requirement(Some(id), note)),
+            Edit::Requirement(id, note) => {
                 if !valid_text(&note, 500) {
                     return Err("Notes must be 1 to 500 characters");
                 }
-                let notes = &mut self.require(id)?.notes;
-                if notes.len() >= 32 {
+                let notes = self.requirements_mut(id)?;
+                if notes.len() >= 64 {
                     return Err("Note limit reached");
                 }
                 notes.push(note.trim().into());
+            }
+            Edit::Forget(id, index) => {
+                let notes = self.requirements_mut(id)?;
+                if index >= notes.len() {
+                    return Err("Requirement no longer exists");
+                }
+                notes.remove(index);
             }
             Edit::AddModule(id, section) => {
                 self.can_expand(id)?;
