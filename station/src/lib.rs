@@ -1,6 +1,7 @@
 //! Shared rules. Coordinates are construction units in a Y-up orbital worksite.
 pub mod brief;
 mod modules;
+pub mod notice;
 pub mod project;
 pub mod work;
 pub use modules::{DECK_PITCH, Equipment, MAX_MODULES, Module, RING_TILT, WING_PITCH, ring_radius};

@@ -110,7 +110,7 @@ fn dispatch(mut sync: ResMut<SyncState>, mut io: NonSendMut<Transport>, mut city
             .map_err(|_| "Station connection lost".to_string())
             .and_then(|response| {
                 if !response.ok {
-                    return Err(response.text().unwrap_or("Unable to save").into());
+                    return Err(station::notice::operator(response.text(), "Unable to save").into());
                 }
                 serde_json::from_slice(&response.bytes).map_err(|_| "Invalid snapshot".into())
             });

@@ -15,7 +15,7 @@ fn send<T: Send + 'static>(
     ehttp::fetch(req, move |r| {
         let result = r.map_err(|_| "Workbench unreachable".into()).and_then(|r| {
             if !r.ok {
-                return Err(r.text().unwrap_or("Workbench request failed").into());
+                return Err(station::notice::operator(r.text(), "Workbench request failed").into());
             }
             parse(&r.bytes)
         });

@@ -81,11 +81,17 @@ impl Microphone {
                 request.headers =
                     ehttp::Headers::new(&[("Content-Type", "application/octet-stream")]);
                 ehttp::fetch(request, move |r| {
-                    let response = match r {
-                        Ok(r) if r.ok => Signal::Text(r.text().unwrap_or_default().to_string()),
-                        Ok(r) => {
-                            Signal::Error(r.text().unwrap_or("Could not transcribe").to_string())
+                    let response = match &r {
+                        Ok(r)
+                            if r.ok
+                                && let Some(t) =
+                                    r.text().filter(|t| station::valid_text(t, 500)) =>
+                        {
+                            Signal::Text(t.to_string())
                         }
+                        Ok(r) => Signal::Error(
+                            station::notice::operator(r.text(), "Could not transcribe").to_string(),
+                        ),
                         Err(_) => Signal::Error("Voice service unreachable".into()),
                     };
                     let _ = tx.send(response);

@@ -39,12 +39,12 @@ where
                     e.kind(),
                     cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied
                 ) {
-                    let _ = sender.send(Signal::Error(format!("Microphone: {e}")));
+                    let _ = sender.send(Signal::Error("Microphone interrupted".into()));
                 }
             },
             None,
         )
-        .map_err(|e| e.to_string())
+        .map_err(|_| "Could not open the microphone".to_string())
 }
 
 impl Input {
@@ -52,7 +52,9 @@ impl Input {
         let device = cpal::default_host()
             .default_input_device()
             .ok_or("No microphone detected")?;
-        let settings = device.default_input_config().map_err(|e| e.to_string())?;
+        let settings = device
+            .default_input_config()
+            .map_err(|_| "Check the microphone settings")?;
         let config = settings.config();
         let rate = config.sample_rate;
         let data = Arc::new(Mutex::new(Vec::with_capacity(30 * rate as usize)));
@@ -64,7 +66,7 @@ impl Input {
             _ => return Err("Unsupported microphone format".into()),
         };
         let stream = build(&device, config, data.clone(), sender.clone())?;
-        stream.play().map_err(|e| e.to_string())?;
+        stream.play().map_err(|_| "Could not start recording")?;
         let _ = sender.send(Signal::Live);
         Ok(Self {
             stream: Some(stream),

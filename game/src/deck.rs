@@ -441,7 +441,7 @@ impl Deck {
 enum Reply {
     Generated(String, Report),
     Archive(Vec<(String, Report)>),
-    Exported(String),
+    Exported,
 }
 #[derive(Default)]
 struct Inbox(Option<Receiver<Result<Reply, String>>>);
@@ -459,15 +459,19 @@ impl Inbox {
         self.0 = Some(rx);
         request.timeout = Some(Duration::from_secs(190));
         ehttp::fetch(request, move |r| {
-            let _ = tx.send(r.and_then(|response| {
-                if !response.ok {
-                    return Err(response
-                        .text()
-                        .unwrap_or("Report request failed")
-                        .to_string());
-                }
-                handler(response.bytes)
-            }));
+            let _ = tx.send(
+                r.map_err(|_| "Report service unreachable".to_string())
+                    .and_then(|response| {
+                        if !response.ok {
+                            return Err(station::notice::operator(
+                                response.text(),
+                                "Report request failed",
+                            )
+                            .into());
+                        }
+                        handler(response.bytes)
+                    }),
+            );
         });
     }
     fn refresh(&mut self) {
@@ -493,7 +497,7 @@ impl Inbox {
     fn export(&mut self, id: &str) {
         self.request(
             link::post(&format!("/api/reports/{id}/export"), vec![]),
-            |data| Ok(Reply::Exported(String::from_utf8_lossy(&data).into_owned())),
+            |_| Ok(Reply::Exported),
         )
     }
     fn poll(&mut self, d: &mut Deck, s: &Station, sync: &mut SyncState) {
@@ -516,7 +520,7 @@ impl Inbox {
                     sync.show("New report in station settings")
                 }
             }
-            Ok(Reply::Exported(path)) => sync.show(format!("Exported {path}")),
+            Ok(Reply::Exported) => sync.show("Report exported"),
             Err(e) => sync.show(e),
         }
     }

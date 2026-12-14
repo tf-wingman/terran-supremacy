@@ -17,7 +17,8 @@ use std::sync::Arc;
 
 type Failure = (StatusCode, String);
 fn problem(e: anyhow::Error) -> Failure {
-    (StatusCode::CONFLICT, e.to_string())
+    let message = station::notice::operator(Some(&e.to_string()), "Workbench request failed");
+    (StatusCode::CONFLICT, message.into())
 }
 
 fn desk(s: &Service) -> Result<&Arc<desk::Desk>, Failure> {
