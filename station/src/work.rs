@@ -486,6 +486,13 @@ impl Station {
         let id = job.subject.ok_or("Select the module's service")?;
         let role = self.role(id).ok_or("Select a project service")?;
         match &job.module {
+            // Data modules describe one responsibility in a shared store.
+            // Reserve the owning service so two writers cannot race its schema.
+            Some(name) if matches!(role, Role::Postgres | Role::Redis) => self
+                .get(id)
+                .filter(|node| node.modules.iter().any(|m| m.name == *name))
+                .map(|_| Scope::Service(role))
+                .ok_or("Select an installed data module"),
             Some(name) => self
                 .module_directory(id, name)
                 .map(|dir| Scope::Module(role, dir))
@@ -768,6 +775,39 @@ mod tests {
         assert!(s.module_directory(1, "Image-tools").is_none());
     }
 
+    #[test]
+    fn data_modules_keep_their_identity_but_share_a_single_writer() {
+        let mut city = Station::workspace();
+        for (id, role) in [(1, Role::Postgres), (2, Role::Redis)] {
+            city.dock(role).unwrap();
+            city.edit(Edit::AddModule(
+                id,
+                Module {
+                    name: "Records".into(),
+                    equipment: Equipment::Solar,
+                    requirements: vec![],
+                },
+            ))
+            .unwrap();
+            let mut job = Job {
+                task: Task::Implement,
+                revision: city.revision,
+                subject: Some(id),
+                route: None,
+                module: Some("Records".into()),
+                model: "demo".into(),
+                effort: "medium".into(),
+            };
+            let scope = city.assignment(&job).unwrap();
+            assert_eq!(scope, Scope::Service(role));
+            assert_eq!(city.design(&job).unwrap()["selectedModule"], "Records");
+            assert!(!scope.independent(&Scope::Service(role)));
+            assert!(!scope.writable(Task::Implement, "backend/app.py"));
+            assert!(!scope.writable(Task::Implement, "frontend/app.ts"));
+            job.module = Some("Missing".into());
+            assert!(city.assignment(&job).is_err());
+        }
+    }
     #[test]
     fn jobs_on_a_connection_reserve_only_the_two_endpoints() {
         let mut s = Station::workspace();

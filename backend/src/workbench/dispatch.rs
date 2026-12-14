@@ -27,6 +27,10 @@ pub fn prompt(
     );
     let focus = match city.assignment(job).map_err(anyhow::Error::msg)? {
         Scope::Project => "Work on the complete application across service boundaries. You own integration and may edit all project source files.".to_string(),
+        Scope::Service(role) if job.module.is_some() => format!(
+            "Focus on selectedModule and its requirements in {}. The service owns one shared data contract. Write only within {}/ and preserve the behavior of its other modules.",
+            role.name(),role.directory()
+        ),
         Scope::Service(role) => format!(
             "Work on the {} service. Only write within {}/{}. Neighbors are developed by other workers. Read their interfaces and follow the agreed contract. State any required handoffs.",
             role.name(),
