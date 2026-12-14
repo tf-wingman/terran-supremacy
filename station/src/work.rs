@@ -122,6 +122,35 @@ pub enum Decision {
 }
 
 impl Station {
+    /// Code modules can be developed independently. The data services keep
+    /// a single schema and queue protocol under the owning team's control.
+    pub fn module_directory(&self, id: Id, name: &str) -> Option<String> {
+        let prefix = match self.role(id)? {
+            Role::Web => "frontend/src/modules",
+            Role::Api => "backend/modules",
+            Role::Worker => "worker/modules",
+            _ => return None,
+        };
+        let modules = &self.get(id)?.modules;
+        let slug = |label: &str| {
+            label
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|part| !part.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect::<Vec<_>>()
+                .join("_")
+        };
+        let key = slug(name);
+        if !key.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            return None;
+        }
+        let mut matches = modules.iter().filter(|m| slug(&m.name) == key);
+        if matches.next()?.name != name || matches.next().is_some() {
+            return None;
+        }
+        Some(format!("{prefix}/{key}"))
+    }
+
     /// Preserve all service intent and edges so teams can agree on interfaces.
     /// Camera angles, hardware, generated text and secrets have no place here.
     pub fn design(&self, job: &Job) -> Result<Value, &'static str> {
@@ -146,6 +175,9 @@ impl Station {
                     "directory": self.role(node.id).map(Role::directory),
                     "technology": node.specialization,
                     "modules": node.modules.iter().map(|m| &m.name).collect::<Vec<_>>(),
+                    "moduleDirectories": node.modules.iter().filter_map(|m|
+                        self.module_directory(node.id,&m.name).map(|dir|(&m.name,dir))
+                    ).collect::<std::collections::BTreeMap<_,_>>(),
                     "requirements": node.notes
                 })
             })
@@ -192,6 +224,35 @@ mod tests {
         assert!(!view.to_string().contains("Dish"));
         job.revision += 1;
         assert!(city.design(&job).is_err());
+    }
+
+    #[test]
+    fn only_installed_unambiguous_module_names_get_independent_paths() {
+        let mut s = Station::workspace();
+        s.dock(Role::Web).unwrap();
+        s.dock(Role::Postgres).unwrap();
+        let install = |s: &mut Station, id, name: &str| {
+            s.edit(Edit::AddModule(
+                id,
+                Module {
+                    name: name.into(),
+                    equipment: Equipment::Solar,
+                },
+            ))
+            .unwrap()
+        };
+        install(&mut s, 1, "Image tools");
+        assert_eq!(
+            s.module_directory(1, "Image tools").as_deref(),
+            Some("frontend/src/modules/image_tools")
+        );
+        assert!(s.module_directory(1, "../Image tools").is_none());
+        assert!(s.module_directory(1, "Unknown").is_none());
+        install(&mut s, 2, "Tables");
+        assert!(s.module_directory(2, "Tables").is_none());
+        install(&mut s, 1, "Image-tools");
+        assert!(s.module_directory(1, "Image tools").is_none());
+        assert!(s.module_directory(1, "Image-tools").is_none());
     }
 
     #[test]
