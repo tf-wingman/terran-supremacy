@@ -207,7 +207,7 @@ impl Default for Station {
                 "User App",
                 Frontend,
                 "TypeScript",
-                [-3., -1.75, 12.5],
+                [-3.25, -1.75, 13.75],
                 "Let crews reserve a berth and track arrivals.",
                 &[
                     ("Arrivals", Dish),
@@ -219,7 +219,7 @@ impl Default for Station {
                 "Postgres",
                 Database,
                 "PostgreSQL",
-                [13.75, -1.5, -2.5],
+                [13.5, -2., 2.5],
                 "Store berths, ships and reservation history.",
                 &[
                     ("Berths", Radiator),
@@ -232,7 +232,7 @@ impl Default for Station {
                 "Admin App",
                 Frontend,
                 "TypeScript",
-                [-17.5, 0.25, -0.75],
+                [-17.75, 2.25, 1.25],
                 "Let the harbor master manage assignments and delays.",
                 &[("Dashboard", Solar), ("Permissions", Dish)],
             ),
@@ -240,7 +240,7 @@ impl Default for Station {
                 "Redis",
                 Database,
                 "Redis",
-                [5., 0., -12.75],
+                [15., -2.5, -16.75],
                 "Cache berth availability. Confirm reservations against Postgres.",
                 &[("Availability", Radiator), ("Invalidation", Dish)],
             ),
@@ -476,6 +476,23 @@ mod tests {
             assert!(s.structures.iter().any(|node| node.position[axis] != 0.));
         }
     }
+    #[test]
+    fn starter_leaves_room_for_the_full_backend_ring() {
+        let mut s = Station::default();
+        for index in s.get(1).unwrap().modules.len()..MAX_MODULES {
+            s.edit(Edit::AddModule(
+                1,
+                Module {
+                    name: format!("Task {index}"),
+                    equipment: Equipment::Dish,
+                },
+            ))
+            .unwrap();
+        }
+        assert_eq!(s.get(1).unwrap().modules.len(), MAX_MODULES);
+        assert!(s.can_expand(1).is_err());
+    }
+
     #[test]
     fn legacy_pods_keep_their_identity_but_cannot_be_placed() {
         let pod = serde_json::json!({"id":8,"name":"Telemetry","kind":"Module",
