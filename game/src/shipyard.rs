@@ -2,6 +2,7 @@
 //! shared by every instance of its class, including construction previews.
 mod backend;
 mod fittings;
+mod frontend;
 mod routes;
 pub use backend::{habitat, ring_socket};
 use bevy::{
@@ -10,6 +11,7 @@ use bevy::{
     prelude::*,
 };
 pub use fittings::fitting;
+pub use frontend::wing_socket;
 pub use routes::{Dock, Route, joint};
 use station::{Kind, Relation};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -248,37 +250,6 @@ impl Yard {
             );
         }
     }
-    fn girder(&mut self, start: Vec3, end: Vec3, r: f32, bays: usize) {
-        let d = end - start;
-        let side = d.normalize().cross(Vec3::Y) * r;
-        let up = Vec3::Y * r * 0.86;
-        let t = r * 0.18;
-        for sign in [-1., 1.] {
-            for h in [-1., 1.] {
-                let off = side * sign + up * h;
-                self.beam(start + off, end + off, t, t, SILVER);
-            }
-            for j in 0..bays {
-                let a = start + d * (j as f32 / bays as f32);
-                let b = a + d / bays as f32;
-                let v = if j % 2 == 0 { 1. } else { -1. };
-                self.beam(
-                    a + side * sign + up * v,
-                    b + side * sign - up * v,
-                    t * 0.6,
-                    t * 0.6,
-                    STEEL,
-                );
-                self.beam(
-                    a + up * sign + side * v,
-                    b + up * sign - side * v,
-                    t * 0.55,
-                    t * 0.55,
-                    SILVER,
-                );
-            }
-        }
-    }
     fn radiators(&mut self, p: Vec3, count: i32, width: f32) {
         let step = width / count as f32;
         self.panel(p, Vec3::new(width, 0.11, 0.54), GRAPHITE);
@@ -407,69 +378,6 @@ impl Yard {
         self.drum(Vec3::Y * 0.335, 0.37, 0.075, BRASS);
     }
 
-    fn array(&mut self, count: usize) {
-        self.service_module();
-        let step = station::WING_PITCH / 2.;
-        let tip = 5.62 + count as f32 * step;
-        for side in [-1., 1.] {
-            self.mount(Vec3::ZERO, Quat::from_rotation_y(side * FRAC_PI_2), |y| {
-                y.girder(Vec3::Z * 2.1, Vec3::Z * tip, 0.14, 8 + 2 * count);
-                for sign in [-1., 1.] {
-                    for j in 0..(4 + count) {
-                        let inner = j < count;
-                        let length = if inner { 1.45 } else { 2.08 };
-                        let z = if inner {
-                            2.10 + (j as f32 + 0.5) * step
-                        } else {
-                            tip - 0.88 * ((j - count) as f32 + 0.5)
-                        };
-                        let center = Vec3::new(sign * (0.26 + 0.5 * length), 0., z);
-                        y.mount(center, Quat::from_rotation_z(0.31 * sign), |y| {
-                            y.panel(Vec3::ZERO, Vec3::new(length, 0.08, 0.854), BRASS);
-                            y.panel(
-                                Vec3::ZERO,
-                                Vec3::new(length - 0.07, 0.095, 0.79),
-                                [0., 0., 0., -2.],
-                            );
-                        });
-                    }
-                }
-                y.panel(Vec3::Z * tip, Vec3::splat(0.115), ICE);
-            });
-            self.mount(
-                Vec3::new(1.14 * side, 0.88, 0.15),
-                Quat::from_rotation_x(FRAC_PI_2),
-                |y| {
-                    y.drum(Vec3::ZERO, 0.32, 2.8, STEEL);
-                    for z in [-1.26, -0.6, 0.62, 1.24] {
-                        y.drum(Vec3::Y * z, 0.36, 0.12, CERAMIC)
-                    }
-                    y.drum(Vec3::Y * 1.44, 0.24, 0.09, ICE);
-                },
-            );
-            let p = Vec3::new(side * 0.83, 0.14, 1.44);
-            self.girder(p, p + Vec3::Z * 1.77, 0.09, 6);
-            self.panel(p + Vec3::Z * 1.77, Vec3::new(0.19, 0.22, 0.16), WARM);
-        }
-        if count > 0 {
-            let half = step * count as f32;
-            let p = Vec3::new(0., 0.14, 2.45);
-            self.girder(p - Vec3::X * half, p + Vec3::X * half, 0.16, 4 * count);
-            for i in 0..count {
-                let socket = wing_socket(count, i).translation;
-                self.mount(socket - Vec3::Y * 0.37, Quat::IDENTITY, Yard::section);
-                self.beam(
-                    socket - Vec3::Y * 0.6,
-                    Vec3::new(socket.x, 0., 0.),
-                    0.11,
-                    0.12,
-                    STEEL,
-                );
-            }
-        }
-        self.radiators(Vec3::new(0., 0.99, -0.83), 17, 1.46);
-    }
-
     /// Each storage deck hangs below the pressurized archive. Alternate the
     /// service bays to keep the equipment clear of the neighboring deck.
     fn vault(&mut self, count: usize) {
@@ -577,15 +485,10 @@ pub fn vault_socket(count: usize, index: usize) -> Transform {
         .with_rotation(Quat::from_rotation_z(-side * FRAC_PI_2) * Quat::from_rotation_y(FRAC_PI_2))
 }
 
-pub fn wing_socket(count: usize, index: usize) -> Transform {
-    let x = (index as f32 + 0.5 - count as f32 * 0.5) * station::WING_PITCH;
-    Transform::from_xyz(x, 0.86, 2.45)
-}
-
 pub fn structure(kind: Kind, count: usize) -> Mesh {
     let mut y = Yard::default();
     match kind {
-        Kind::Frontend => y.array(count),
+        Kind::Frontend => frontend::terminal(&mut y, count),
         Kind::Backend => backend::track(&mut y, count),
         Kind::Database => y.vault(count),
     };
@@ -740,7 +643,23 @@ mod tests {
 
     #[test]
     fn wing_extensions_add_balanced_module_docks() {
-        for n in 1..=station::MAX_MODULES {
+        for n in 0..=station::MAX_MODULES {
+            let mesh = structure(Kind::Frontend, n);
+            let extent = Vec3::from(Kind::Frontend.clearance(n));
+            for &p in mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap()
+            {
+                assert!(
+                    Vec3::from(p).abs().cmple(extent).all(),
+                    "{p:?} outside {extent:?}"
+                );
+            }
+            if n == 0 {
+                continue;
+            }
             let first = wing_socket(n, 0);
             let last = wing_socket(n, n - 1);
             assert!((first.translation.x + last.translation.x).abs() < 0.001);
