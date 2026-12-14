@@ -106,16 +106,17 @@ fn suite_summary(service: &str, output: &str) -> String {
 }
 
 // Never echo commands, log output or arbitrary image names into the activity HUD.
-fn build_step(line: &str) -> Option<String> {
+fn build_step(line: &str, service: Option<&str>) -> Option<String> {
     let (sequence, line) = line.trim().strip_prefix('#')?.split_once(" [")?;
     sequence.parse::<u32>().ok()?;
     let (stage, action) = line.split_once("] ")?;
-    let mut fields = stage.split_whitespace();
-    let role = fields.next()?;
+    // A single-image build often omits the service, e.g. [stage-1 4/7]
+    // or just [4/7]. Only use the service from our own compose command.
+    let role = service.or_else(|| stage.split_whitespace().next())?;
     if !matches!(role, "api" | "web" | "postgres" | "worker" | "browser") {
         return None;
     }
-    let (n, total) = fields.next_back()?.split_once('/')?;
+    let (n, total) = stage.split_whitespace().next_back()?.split_once('/')?;
     let (n, total) = (n.parse::<u16>().ok()?, total.parse::<u16>().ok()?);
     let label = match action.split_whitespace().next()? {
         "COPY" | "ADD" => "Copying files",
@@ -129,6 +130,7 @@ fn build_step(line: &str) -> Option<String> {
 async fn tail(
     mut pipe: impl AsyncRead + Unpin,
     progress: Option<&UnboundedSender<String>>,
+    service: Option<&str>,
 ) -> std::io::Result<String> {
     let mut buf = Vec::new();
     let mut line = Vec::new();
@@ -141,7 +143,7 @@ async fn tail(
         if let Some(progress) = progress {
             for &b in &chunk[..n] {
                 if b == b'\n' {
-                    if let Some(step) = build_step(&String::from_utf8_lossy(&line)) {
+                    if let Some(step) = build_step(&String::from_utf8_lossy(&line), service) {
                         let _ = progress.send(step);
                     }
                     line.clear();
@@ -214,7 +216,16 @@ impl Compose<'_> {
         let err = child.stderr.take().unwrap();
         let (status, stdout, stderr) = timeout(Duration::from_secs(1000), async {
             let stages = matches!(args[0], "up" | "build" | "run").then_some(self.progress);
-            tokio::try_join!(child.wait(), tail(out, stages), tail(err, stages))
+            let service = match args {
+                ["build", role] => Some(*role),
+                ["up", "--build", .., "postgres"] => Some("postgres"),
+                _ => None,
+            };
+            tokio::try_join!(
+                child.wait(),
+                tail(out, stages, service),
+                tail(err, stages, service)
+            )
         })
         .await
         .context("Docker Compose timed out")??;
@@ -618,7 +629,7 @@ mod tests {
     #[tokio::test]
     async fn bounded_logs_retain_the_actual_error_at_the_end() {
         let msg = "compile\n".repeat(TAIL) + "error\0!";
-        let out = tail(msg.as_bytes(), None).await.unwrap();
+        let out = tail(msg.as_bytes(), None, None).await.unwrap();
         assert!(out.len() <= TAIL && out.ends_with("error!"));
     }
 
@@ -629,12 +640,27 @@ mod tests {
             "{}\n#11 [web build 4/7] RUN arbitrary input\n#9 [api internal] load context\n#3 [private 1/5] COPY file\n",
             "x".repeat(4085)
         );
-        tail(log.as_bytes(), Some(&tx)).await.unwrap();
+        tail(log.as_bytes(), Some(&tx), None).await.unwrap();
         assert_eq!(
             rx.try_recv().unwrap(),
             "Docker  /  web  /  4 of 7  /  Running build step"
         );
         assert!(rx.try_recv().is_err());
+        let solo = "#10 [stage-1 6/10] RUN never show this\n#13 [7/10] COPY path .\n";
+        tail(solo.as_bytes(), Some(&tx), Some("worker"))
+            .await
+            .unwrap();
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            "Docker  /  worker  /  6 of 10  /  Running build step"
+        );
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            "Docker  /  worker  /  7 of 10  /  Copying files"
+        );
+        assert!(rx.try_recv().is_err());
+        assert!(build_step("#1 [1/2] RUN command", Some("private")).is_none());
+        assert!(build_step("#2 [stage-1 4/7] RUN command", None).is_none());
     }
 
     #[tokio::test]
