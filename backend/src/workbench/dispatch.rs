@@ -1,12 +1,36 @@
 //! Turn an explicit controller action into a reproducible job. No product
 //! templates, IDE source files, reference material or chat history are added.
 use super::stack::CONTRACT;
+use crate::worktree::Tree;
 use anyhow::{Result, ensure};
 use station::{
     Station,
     project::Role,
-    work::{Job, Scope, Task},
+    work::{AuditPoint, Job, Scope, Task},
 };
+
+pub fn audit_focus(point: &AuditPoint, source: &str, scope: &Scope, tree: &Tree) -> Result<String> {
+    ensure!(
+        point.source == source,
+        "Approved files changed. Reload the file and choose the line again"
+    );
+    ensure!(
+        scope.writable(Task::Implement, &point.path),
+        "The file is outside this assignment"
+    );
+    let path = &point.path;
+    let line = point.line;
+    ensure!(
+        line > 0
+            && tree
+                .read(path)
+                .is_some_and(|s| s.lines().nth(line - 1).is_some()),
+        "Select a line in an approved file"
+    );
+    Ok(format!(
+        "\n\nThe operator selected {path} at line {line} in source {source}. Start the read-only audit there. Follow relevant callers and tests. Cite exact paths and line numbers for findings."
+    ))
+}
 
 pub fn prompt(
     city: &Station,
@@ -72,6 +96,33 @@ pub fn prompt(
 mod tests {
     use super::*;
     use station::{Command, Edit};
+    #[test]
+    fn a_selected_line_must_still_exist_in_the_same_scope_and_snapshot() {
+        let mut tree = Tree::default();
+        let path = "frontend/src/index.ts";
+        tree.set(path, Some("one\ntwo\n".into())).unwrap();
+        let hash = tree.fingerprint();
+        let mut point = AuditPoint {
+            source: hash.clone(),
+            path: path.into(),
+            line: 2,
+        };
+        let web = Scope::Service(Role::Web);
+        assert!(
+            audit_focus(&point, &hash, &web, &tree)
+                .unwrap()
+                .contains("frontend/src/index.ts at line 2")
+        );
+        assert!(audit_focus(&point, "new", &web, &tree).is_err());
+        assert!(audit_focus(&point, &hash, &Scope::Service(Role::Api), &tree).is_err());
+        point.path = "frontend/gone.ts".into();
+        assert!(audit_focus(&point, &hash, &web, &tree).is_err());
+        point.path = path.into();
+        for line in [0, 3] {
+            point.line = line;
+            assert!(audit_focus(&point, &hash, &web, &tree).is_err());
+        }
+    }
     #[test]
     fn only_repair_and_review_receive_diagnostics() {
         let mut s = Station::workspace();

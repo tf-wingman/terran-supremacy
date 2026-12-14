@@ -124,6 +124,14 @@ pub struct Job {
     pub effort: String,
 }
 
+/// The visible location in an approved file, before the user started dictation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditPoint {
+    pub source: String,
+    pub path: String,
+    pub line: usize,
+}
+
 /// A short instruction for this run goes into the recorded input only.
 /// Keep the persistent architecture and the public run list free of it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,10 +147,15 @@ pub struct Launch {
         skip_serializing_if = "Option::is_none"
     )]
     pub report_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audit_point: Option<AuditPoint>,
 }
 
 impl Launch {
     pub fn validate(&self) -> Result<(), &'static str> {
+        if self.audit_point.is_some() && self.job.task != Task::Review {
+            return Err("File selections are only for read-only audits");
+        }
         if let Some(id) = &self.report_from
             && (!matches!(self.job.task, Task::Repair | Task::Implement)
                 || id.len() != 36

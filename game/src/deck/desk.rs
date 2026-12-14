@@ -540,6 +540,7 @@ mod tests {
                 model: "test".into(),
                 effort: "medium".into(),
             },
+            audit_point: None,
             report_from: Some("failure".into()),
             instruction: Some("Keep the old palette".into()),
         });
@@ -563,6 +564,7 @@ mod tests {
         let s = Station::workspace();
         let mut d = Desk::default();
         d.panel.pending = Some(Launch {
+            audit_point: None,
             report_from: None,
             job: Job {
                 revision: s.revision,

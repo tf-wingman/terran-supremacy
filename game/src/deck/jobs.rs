@@ -184,6 +184,7 @@ impl Panel {
                 return;
             }
             self.pending = Some(Launch {
+                audit_point: None,
                 report_from: None,
                 instruction: None,
                 job: Job {
