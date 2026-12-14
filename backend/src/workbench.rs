@@ -31,6 +31,14 @@ pub(super) async fn board(State(s): State<Service>) -> Result<Json<Board>, Failu
     desk(&s)?.board().await.map(Json).map_err(problem)
 }
 
+pub(super) async fn mark(
+    State(s): State<Service>,
+    Json(mark): Json<station::work::playtest::Mark>,
+) -> Result<StatusCode, Failure> {
+    desk(&s)?.store.mark(mark).await.map_err(problem)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub(super) async fn launch(
     State(s): State<Service>,
     Json(request): Json<Launch>,

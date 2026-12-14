@@ -1,3 +1,4 @@
+mod observations;
 use crate::worktree::{Change, Tree};
 use anyhow::{Context, Result, ensure};
 use sqlx::{PgPool, Postgres, pool::PoolConnection, types::Json};

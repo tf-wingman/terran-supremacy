@@ -21,6 +21,7 @@ pub fn operator(input: Option<&str>, fallback: &'static str) -> &'static str {
         "Route no longer exists",
         "Station capacity reached",
         "Station changed. Review and retry",
+        "Browser review changed. Check the version and rule again.",
         "Architecture changed. Review the selection",
         "Service module limit reached",
         "This service already contains that module",

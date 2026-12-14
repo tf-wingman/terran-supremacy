@@ -84,7 +84,7 @@ impl Desk {
         // Keep Docker controls and history available if Codex is offline.
         let models = self.models().await.unwrap_or_default().to_owned();
         let tree = self.store.tree().await?;
-        Ok(Board {
+        let mut board = Board {
             source: tree.fingerprint(),
             address: self.stack.address(),
             trial_address: self.stack.trial().address(),
@@ -92,7 +92,9 @@ impl Desk {
             runs: self.store.history().await?,
             observations: Vec::new(),
             models,
-        })
+        };
+        board.observations = self.store.observations(&board).await?;
+        Ok(board)
     }
 
     pub async fn launch(self: &Arc<Self>, city: Station, request: Launch) -> Result<String> {
