@@ -260,6 +260,7 @@ impl Jobs {
             if let Some(parent) = &revision {
                 d.scope = parent.subject;
                 panel.module = parent.module.clone();
+                panel.route = parent.route;
             }
             panel.reader = None;
             panel.error = None;
@@ -275,6 +276,7 @@ impl Jobs {
             {
                 request.job.subject = None;
                 request.job.module = None;
+                request.job.route = None;
             }
             if let Some(request) = &mut panel.pending {
                 request.report_from = Some(id);

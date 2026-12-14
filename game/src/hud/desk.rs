@@ -19,12 +19,17 @@ impl Glass {
         let y = 116.;
         let h = self.h - y - 78.;
         self.pane(x, y, 464., h);
-        let title = d.scope_name(s);
+        let title = d.title(s);
         let role = d
             .scope
             .and_then(|id| s.role(id))
             .map_or("PROJECT", |r| r.name());
-        let section = if d.panel.module.is_some() {
+        let section = if let Some(route) = d.panel.route {
+            format!(
+                "CONNECTION    /    {}",
+                route.relation.name().to_uppercase()
+            )
+        } else if d.panel.module.is_some() {
             format!("{}    /    MODULE", role.to_uppercase())
         } else {
             format!("WORKBENCH    /    {}", role.to_uppercase())
@@ -34,7 +39,7 @@ impl Glass {
             x + 22.,
             y + 65.,
             A::LEFT_CENTER,
-            &shorten(title, 22),
+            &shorten(&title, 22),
             29.,
             WHITE,
         );
@@ -78,6 +83,10 @@ impl Glass {
             let selected = i == d.row;
             let y = y + 24. + (i - start) as f32 * 48.;
             let (label, caption) = match *field {
+                Field::Route(l) => (
+                    shorten(&s.route_name(l), 27),
+                    format!("LINK  {:02}", s.route_notes(l).len()),
+                ),
                 Field::Note(n) => (shorten(&notes[n], 32), format!("{:02}", n + 1)),
                 f => (f.label(d.scope.is_some()).into(), "VOICE".into()),
             };
@@ -110,11 +119,12 @@ impl Glass {
         }
         let (tag,body)=match field{
             Field::Instruction=>return,
+            Field::Route(link)=>(format!("{}   /   {} SHARED RULES", link.relation.name().to_uppercase(),s.route_notes(link).len()), s.route_notes(link).last().cloned().unwrap_or_else(||"Describe what should happen between these two services. Both teams will see the same requirement.".into())),
             Field::Note(i)=>(if d.remove.is_some(){"REMOVE THIS REQUIREMENT?".into()}else{format!("REQUIREMENT   {:02} / {:02}",i+1,notes.len())},notes[i].clone()),
             Field::Name=>("CURRENT NAME".into(),d.scope.and_then(|id|s.get(id)).map_or_else(||s.name.clone(),|n|n.name.clone())),
             Field::Module=>(d.equipment(s).name().to_uppercase(),"Say the name of one responsibility. The service grows by one module when you accept.".into()),
             Field::Requirement=>{
-                let header=format!("{}   /   {} REQUIREMENTS",shorten(d.scope_name(s),24).to_uppercase(),notes.len());
+                let header=format!("{}   /   {} REQUIREMENTS",shorten(&d.title(s),24).to_uppercase(),notes.len());
                 let body=notes.last().cloned().unwrap_or_else(||"Say one thing the software should do. Review the transcript before adding it to the brief.".into());
                 (header,body)
             }
@@ -158,7 +168,9 @@ impl Glass {
                 ("D-PAD", "Select"),
                 (
                     "X",
-                    if matches!(field, Field::Note(_)) {
+                    if matches!(field, Field::Route(_)) {
+                        "Open link"
+                    } else if matches!(field, Field::Note(_)) {
                         "Remove"
                     } else {
                         "Record"

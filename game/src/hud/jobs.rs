@@ -7,6 +7,12 @@ fn change_scope(job: &Job, s: &Station) -> Option<String> {
     if !matches!(job.task, Task::Implement | Task::Repair) {
         return None;
     }
+    if let Some(link) = job.route {
+        return Some(format!(
+            "One agent    /    {}    /    Both services",
+            s.route_name(link)
+        ));
+    }
     let area = match job.subject {
         None => match s.project.as_ref()?.services.len() {
             0 => "Whole project".into(),
@@ -212,6 +218,8 @@ impl Glass {
                         "DATABASE"
                     } else if !task.agent() || task == &Task::Contract || d.scope.is_none() {
                         "PROJECT"
+                    } else if p.route.is_some() {
+                        "LINK"
                     } else if p.module.is_some() {
                         "MODULE"
                     } else {
@@ -347,9 +355,9 @@ impl Glass {
                 || task == Task::Contract
                 || d.scope.is_none()
             {
-                &s.name
+                s.name.clone()
             } else {
-                d.scope_name(s)
+                d.title(s)
             };
             let dest = if task.agent() {
                 format!("{}   /   {}", p.model, p.effort)
@@ -397,7 +405,7 @@ impl Glass {
             }
             (
                 label,
-                format!("{}    /    {}", shorten(scope, 24), dest),
+                format!("{}    /    {}", shorten(&scope, 24), dest),
                 body,
             )
         } else {
@@ -493,7 +501,7 @@ impl Glass {
             ];
             if p.tab == Tab::Codex && !d.modules(s).is_empty() {
                 legend.insert(1, ("L3", "Module"));
-                if p.module.is_none() {
+                if p.module.is_none() && p.route.is_none() {
                     legend.insert(4, ("S", "Assign modules"));
                 }
             }

@@ -11,6 +11,7 @@ pub enum Field {
     Requirement,
     Name,
     Module,
+    Route(Link),
     Note(usize),
 }
 
@@ -22,6 +23,7 @@ impl Field {
             Self::Name if service => "Rename service",
             Self::Name => "Name project",
             Self::Module => "Install module",
+            Self::Route(_) => "Connection",
             Self::Note(_) => "Requirement",
         }
     }
@@ -58,6 +60,7 @@ impl Desk {
     pub fn enter(&mut self, scope: Option<Id>, s: &Station) {
         self.cancel();
         self.panel.tab = jobs::Tab::Brief;
+        self.panel.route = None;
         self.panel.module = None;
         self.panel.error = None;
         self.panel.pending = None;
@@ -85,7 +88,15 @@ impl Desk {
             .and_then(|id| s.get(id))
             .map_or("Whole project", |n| &n.name)
     }
+    pub fn title(&self, s: &Station) -> String {
+        self.panel
+            .route
+            .map_or_else(|| self.scope_name(s).to_owned(), |link| s.route_name(link))
+    }
     pub fn notes<'a>(&self, s: &'a Station) -> &'a [String] {
+        if let Some(link) = self.panel.route {
+            return s.route_notes(link);
+        }
         if let Some(m) = self.selected_module(s) {
             return &m.requirements;
         }
@@ -97,10 +108,16 @@ impl Desk {
     }
     pub fn fields(&self, s: &Station) -> Vec<Field> {
         let mut fields = vec![Field::Requirement];
-        if self.panel.module.is_none() {
+        if self.panel.module.is_none() && self.panel.route.is_none() {
             fields.push(Field::Name);
-            if self.scope.is_some() {
+            if let Some(id) = self.scope {
                 fields.push(Field::Module);
+                fields.extend(
+                    s.touching(id)
+                        .copied()
+                        .filter(|l| s.role(l.from).is_some() && s.role(l.to).is_some())
+                        .map(Field::Route),
+                );
             }
         }
         fields.extend((0..self.notes(s).len()).rev().map(Field::Note));
@@ -120,6 +137,9 @@ impl Desk {
                 Some(id) => Edit::Rename(id, text),
                 None => Edit::ProjectName(text),
             },
+            Field::Requirement if let Some(route) = self.panel.route => {
+                Edit::RouteNote(route, text)
+            }
             Field::Requirement => match self.panel.module.as_ref() {
                 Some(name) => Edit::ModuleNote(self.scope?, name.clone(), text),
                 None => Edit::Requirement(self.scope, text),
@@ -132,7 +152,7 @@ impl Desk {
                     equipment: self.equipment(s),
                 },
             ),
-            Field::Instruction | Field::Note(_) => return None,
+            Field::Instruction | Field::Note(_) | Field::Route(_) => return None,
         })
     }
     fn record(&mut self, field: Field, mic: &mut Microphone) {
@@ -249,6 +269,7 @@ impl Desk {
             .collect()
     }
     fn next_module(&mut self, s: &Station) {
+        self.panel.route = None;
         let modules = self.modules(s);
         let next = modules
             .iter()
@@ -260,6 +281,7 @@ impl Desk {
     }
     fn cycle(&mut self, s: &Station, f: &mut Flight, step: i32) {
         self.panel.module = None;
+        self.panel.route = None;
         let ids: Vec<_> = std::iter::once(None)
             .chain(s.structures.iter().map(|n| Some(n.id)))
             .collect();
@@ -282,6 +304,7 @@ impl Desk {
                     && matches!(r.job.task, Task::Implement | Task::Repair)
                     && r.job.revision == s.revision
                     && r.job.subject == self.scope
+                    && r.job.route.is_none()
                     && r.job.module.is_none()
             })
     }
@@ -322,6 +345,14 @@ impl Controls<'_, '_> {
         if desk.revision != s.revision {
             desk.revision = s.revision;
             desk.row = 0;
+            if desk.panel.route.is_some_and(|l| !s.links.contains(&l)) {
+                desk.panel.route = None;
+                desk.panel.pending = None;
+                desk.cancel();
+                mic.cancel();
+                sync.show("Connection changed. Select a service again.");
+                return;
+            }
             if let Some(name) = desk.panel.module.as_deref()
                 && !desk.modules(s).contains(&name)
             {
@@ -373,6 +404,15 @@ impl Controls<'_, '_> {
             if desk.remove.is_some() {
                 desk.cancel();
                 mic.cancel();
+            } else if p.circle
+                && desk.panel.tab == jobs::Tab::Brief
+                && let Some(link) = desk.panel.route.take()
+            {
+                desk.row = desk
+                    .fields(s)
+                    .iter()
+                    .position(|f| *f == Field::Route(link))
+                    .unwrap_or_default();
             } else if p.circle || p.options {
                 d.back();
             }
@@ -387,6 +427,7 @@ impl Controls<'_, '_> {
         }
         if let Some(index) = desk.remove {
             let edit = match (&desk.panel.module, desk.scope) {
+                _ if let Some(route) = desk.panel.route => Edit::ForgetRouteNote(route, index),
                 (Some(name), Some(id)) => Edit::ForgetModuleNote(id, name.clone(), index),
                 _ => Edit::Forget(desk.scope, index),
             };
@@ -437,7 +478,11 @@ impl Controls<'_, '_> {
             return;
         }
         self.view.orbit(p.right, dt);
-        if p.square && desk.panel.tab == jobs::Tab::Codex && desk.panel.module.is_none() {
+        if p.square
+            && desk.panel.tab == jobs::Tab::Codex
+            && desk.panel.module.is_none()
+            && desk.panel.route.is_none()
+        {
             desk.panel.error = None;
             desk.panel.teams = jobs::teams::Teams::open(desk, s);
             if desk.panel.teams.is_none() {
@@ -456,6 +501,10 @@ impl Controls<'_, '_> {
             desk.record(Field::Requirement, mic);
         } else if p.cross {
             match fields[desk.row] {
+                Field::Route(link) => {
+                    desk.panel.route = Some(link);
+                    desk.row = 0;
+                }
                 Field::Note(i) => desk.remove = Some(i),
                 Field::Module
                     if let Some(id) = desk.scope
@@ -472,6 +521,37 @@ impl Controls<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn either_end_can_record_and_read_a_shared_connection_requirement() {
+        let mut s = Station::workspace();
+        for role in [Role::Web, Role::Api] {
+            s.apply(station::Command {
+                revision: s.revision,
+                edit: Edit::Dock(role),
+            })
+            .unwrap();
+        }
+        let link = s.links[0];
+        let mut d = Desk::default();
+        d.enter(Some(link.from), &s);
+        assert!(d.fields(&s).contains(&Field::Route(link)));
+        d.panel.route = Some(link);
+        assert_eq!(d.fields(&s), [Field::Requirement]);
+        d.voice = Some(Field::Requirement);
+        d.draft = Some("Share only selected text".into());
+        s.apply(station::Command {
+            revision: s.revision,
+            edit: d.edit(&s).unwrap(),
+        })
+        .unwrap();
+        d.enter(Some(link.to), &s);
+        assert!(d.notes(&s).is_empty());
+        d.panel.route = Some(link);
+        assert_eq!(d.notes(&s), ["Share only selected text"]);
+        assert_eq!(d.title(&s), "Web → API");
+        d.cycle(&s, &mut Flight::default(), 1);
+        assert!(d.panel.route.is_none() && d.notes(&s).is_empty());
+    }
     #[test]
     fn cycling_modules_targets_both_voice_and_code_without_leaking_to_the_next_service() {
         let mut s = Station::workspace();

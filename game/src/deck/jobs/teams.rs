@@ -22,7 +22,7 @@ pub struct Teams {
 impl Teams {
     pub fn split_label(d: &desk::Desk, s: &Station) -> Option<&'static str> {
         let request = d.panel.pending.as_ref()?;
-        if request.revise {
+        if request.revise || request.job.route.is_some() {
             return None;
         }
         let job = &request.job;
@@ -40,6 +40,9 @@ impl Teams {
         }
     }
     pub fn open(d: &desk::Desk, s: &Station) -> Option<Self> {
+        if d.panel.route.is_some() {
+            return None;
+        }
         let template = if let Some(pending) = &d.panel.pending {
             Self::split_label(d, s)?;
             pending.clone()

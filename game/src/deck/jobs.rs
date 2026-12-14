@@ -60,6 +60,7 @@ impl Tab {
 pub struct Panel {
     pub teams: Option<teams::Teams>,
     pub module: Option<String>,
+    pub route: Option<Link>,
     pub reader: Option<review::Reader>,
     pub tab: Tab,
     pub board: Board,
@@ -155,9 +156,11 @@ impl Panel {
             _ => self.tasks().len(),
         }
     }
-    fn select(&mut self, row: usize, revision: i64, scope: Option<Id>) {
+    pub(super) fn select(&mut self, row: usize, revision: i64, scope: Option<Id>) {
         if let Some(&task) = self.tasks().get(row) {
-            if task == Task::Shared && (self.module.is_some() || scope.is_none()) {
+            if task == Task::Shared
+                && (self.route.is_some() || self.module.is_some() || scope.is_none())
+            {
                 self.error = Some("Select an entire code service with L1 or R1.".into());
                 return;
             }
@@ -171,7 +174,11 @@ impl Panel {
                 instruction: None,
                 job: Job {
                     revision,
-                    route: None,
+                    route: if task.agent() && task != Task::Contract {
+                        self.route
+                    } else {
+                        None
+                    },
                     module: if task.agent() && task != Task::Contract {
                         self.module.clone()
                     } else {
@@ -319,6 +326,51 @@ impl Jobs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_route_assignment_tracks_both_teams_and_stays_out_of_docker_and_planning() {
+        let link = Link {
+            from: 1,
+            to: 2,
+            relation: Relation::Uses,
+        };
+        let mut p = Panel {
+            tab: Tab::Codex,
+            route: Some(link),
+            ..default()
+        };
+        p.update(Board {
+            models: vec![Model {
+                id: "sample".into(),
+                efforts: vec!["medium".into()],
+            }],
+            ..default()
+        });
+        p.select(1, 5, Some(2));
+        let job = p.pending.take().unwrap().job;
+        assert_eq!(job.route, Some(link));
+        p.board.runs.push(station::work::Run {
+            id: "sample".into(),
+            trial: None,
+            source: None,
+            scope: "Web".into(),
+            elapsed: 0,
+            job,
+            status: Status::Running,
+            phase: None,
+            impact: default(),
+        });
+        assert_eq!(p.counts_for(Some(1)), (1, 0));
+        assert_eq!(p.counts_for(Some(2)), (1, 0));
+        assert_eq!(p.counts_for(Some(3)), (0, 0));
+        p.select(4, 5, Some(2));
+        assert!(p.pending.is_none());
+        p.select(0, 5, Some(2));
+        assert!(p.pending.take().unwrap().job.route.is_none());
+        p.tab = Tab::Docker;
+        p.select(0, 5, Some(2));
+        assert!(p.pending.take().unwrap().job.route.is_none());
+    }
+
     #[test]
     fn select_jobs_by_role_and_keep_the_selected_model_across_polls() {
         let board = Board {
