@@ -33,8 +33,21 @@ The default connection uses the socket and role shown above. If your host
 requires different authentication, supply `TERRAN_DATABASE_URL` to the
 server through your environment. Keep credentials out of source control.
 The server applies SQLx migrations from `backend/migrations/` at startup
-and seeds Port Meridian on its first run. The current schema is in
+and creates Port Meridian for each new save key. The current schema is in
 `backend/db/terran_supremacy.sql`. Use the migrations for normal setup.
+
+The default key, `services`, starts with five service stations. A previous
+save under `meridian` stays separate. To reopen it alongside the default
+city, use an unused port so the script starts a second server.
+
+```bash
+TERRAN_STATION=meridian TERRAN_PORT=7411 scripts/play
+```
+
+Older saves can have standalone module nodes with their own IDs and routes.
+The loader treats each as a dedicated backend service. A missing module list
+loads as empty. New construction offers only frontend, backend and database.
+Changing a save requires a confirmed edit.
 
 ## Desktop
 
@@ -75,13 +88,16 @@ Generated browser files live in the ignored `web/pkg/` directory.
 | Environment variable | Effect |
 | --- | --- |
 | `TERRAN_PORT` | Loopback port, default 7410. Set the same value for the desktop client and server. |
+| `TERRAN_STATION` | Save key for the city and its report archive. Defaults to `services`. |
 | `TERRAN_WEB` | Static file directory. Defaults to the source tree's `web/` directory. |
 | `TERRAN_PROJECT` | Working directory for agent requests and root for Markdown exports. Defaults to `$HOME/.local/share/terran-supremacy/port-meridian`. |
 
 The server stores the station and reports in PostgreSQL. Changing the
 project directory changes the export destination and runtime working
-directory while keeping the same saved station. To run an isolated
-playtest, use a separate database, project directory and port.
+directory while keeping the same saved station. For an independent playtest,
+choose a fresh save key, project directory and unused port. A separate
+database also isolates schema migrations. Only one server should manage
+a given key at a time. The desktop and browser clients share that server.
 
 **Local outline** works without any coding tool. For **Codex**, install and
 sign in to the Codex CLI on the server's PATH. The service starts an
@@ -92,6 +108,21 @@ service environment. OpenCode uses its own tool permissions. Use a trusted
 workspace and check the runtime before generating a report. A model request
 may send design data to a provider and incur charges.
 
+## From software to geometry
+
+The station snapshot is the source of truth. `station/src/modules.rs` defines
+the three envelopes, their growth pitches and the 16-module limit. A module
+has a software name and a cosmetic fitting. Only its owning service has a
+graph ID. `station/src/brief.rs` passes module names to report generation and
+keeps fittings, meshes and game coordinates out of agent context.
+
+The three station builders live in `game/src/shipyard/`. Frontend concourses
+move apart to make room for each pier. A backend has six permanent sections
+plus one sector per module. Its rotating sections and equipment share a
+moving frame, while city traffic uses the stationary outer track. The data
+station lengthens by one deck per module. Ports, animated traffic and
+construction previews use the same route calculation.
+
 ## Verification
 
 ```bash
@@ -100,9 +131,20 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-For a manual check, open both clients. With Harbor Core selected, confirm
-the floating tag reads **Backend** and the lower-left panel reads **Harbor
-Core**. Add a structure above an existing one and verify that the route
-appears in the second client. Use Triangle to specify the selected subject
-with Local outline. Confirm the report identifies its source revision.
-Press Square to export and verify the new file under `DIRECTIVES/SPECS/`.
+Check the same city in both clients with **Local outline** selected.
+
+1. Verify that the floating tag reads **Backend** and the lower-left panel
+   reads **Harbor Core**. Select **Square → Modules → Add module**. Preview
+   **Accounts** with each fitting, zoom with R2, orbit and cancel. The
+   second client should still show six modules on a fresh save.
+2. Install Accounts. Confirm the wheel gets one more sector, its center
+   stays open and all four bridges still dock at the rim. Refit the bay and
+   verify that both clients show the same equipment.
+3. Use **Triangle → Specify** on Harbor Core. Export with Square and verify
+   the new file under `DIRECTIVES/SPECS/`. Check the revision, the Accounts
+   responsibility and the four service relationships. Equipment names
+   should be absent.
+4. Remove Accounts and confirm that the other modules and routes survive.
+   Expand a frontend and a data station. Verify that the former gets a new
+   pier and the latter gains a deck. Add a service above another station
+   and verify the vertical route from the other client.
