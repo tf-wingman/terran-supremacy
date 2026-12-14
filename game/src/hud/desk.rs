@@ -169,7 +169,15 @@ impl Glass {
         let x = self.w - w - 36.;
         let review = d.draft.is_some();
         let (status, body, color) = if let Some(t) = &d.draft {
-            ("Review transcript", t.clone(), MINT)
+            (
+                if d.selection.is_some() {
+                    "Select words"
+                } else {
+                    "Review transcript"
+                },
+                t.clone(),
+                MINT,
+            )
         } else if let Some(e) = &d.error {
             ("Try again", e.clone(), ROSE)
         } else {
@@ -180,7 +188,11 @@ impl Glass {
                     GREY,
                 ),
                 Phase::Live => (
-                    "Listening",
+                    if d.selection.is_some() {
+                        "Say the replacement"
+                    } else {
+                        "Listening"
+                    },
                     format!("{:.1} s    /    26 s", d.seconds),
                     ROSE,
                 ),
@@ -191,17 +203,29 @@ impl Glass {
                 ),
             }
         };
-        let height = self
-            .p
-            .layout(
-                body.clone(),
-                FontId::proportional(20. * self.k),
-                WHITE,
-                (w - 50.) * self.k,
-            )
-            .size()
-            .y
-            / self.k;
+        let font = FontId::proportional(20. * self.k);
+        let width = (w - 50.) * self.k;
+        let layout = if review && let Some(sel) = &d.selection {
+            let mut job = egui::text::LayoutJob::default();
+            job.wrap.max_width = width;
+            let normal = egui::TextFormat::simple(font, WHITE);
+            let (a, b, c) = sel.parts();
+            job.append(a, 0., normal.clone());
+            job.append(
+                b,
+                0.,
+                egui::TextFormat {
+                    background: AMBER,
+                    color: BASE,
+                    ..normal.clone()
+                },
+            );
+            job.append(c, 0., normal);
+            self.p.layout_job(job)
+        } else {
+            self.p.layout(body, font, WHITE, width)
+        };
+        let height = layout.size().y / self.k;
         let h = height + 156.;
         let y = self.h - h - 78.;
         self.pane(x, y, w, h);
@@ -218,15 +242,33 @@ impl Glass {
         );
         self.circle(x + 33., y + 75., 6., color);
         self.text(x + 54., y + 75., A::LEFT_CENTER, status, 27., color);
-        self.paragraph(
-            self.rect(x + 25., y + 114., w - 50., height + 6.),
-            &body,
-            20.,
+        self.p.galley(
+            self.rect(x + 25., y + 114., w - 50., height).min,
+            layout,
             WHITE,
-            0.,
         );
-        if review {
-            self.legend(&[("X", "Accept"), ("S", "Retake"), ("O", "Cancel")]);
+        if review && let Some(sel) = &d.selection {
+            let mut buttons = vec![
+                ("LEFT RIGHT", "Word"),
+                ("DOWN UP", "Extend or shrink"),
+                ("X", "Replace"),
+                ("O", "Back"),
+            ];
+            if sel.revised(None).is_some() {
+                buttons.insert(3, ("S", "Delete"));
+            }
+            self.legend(&buttons);
+        } else if review {
+            let mut buttons = vec![
+                ("X", "Accept"),
+                ("LEFT RIGHT", "Edit words"),
+                ("S", "Retake"),
+                ("O", "Cancel"),
+            ];
+            if d.undo.is_some() {
+                buttons.insert(2, ("T", "Undo"));
+            }
+            self.legend(&buttons);
         } else if d.phase == Phase::Live {
             self.box_at(
                 x + 24.,

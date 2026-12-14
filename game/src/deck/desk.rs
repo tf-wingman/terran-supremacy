@@ -1,6 +1,8 @@
 //! The controller selects scope and intent. Voice only supplies editable facts.
 use super::*;
 use crate::voice::{Microphone, Phase};
+mod selection;
+use selection::Selection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -43,6 +45,8 @@ pub struct Desk {
     pub phase: Phase,
     pub seconds: f32,
     pub draft: Option<String>,
+    pub selection: Option<Selection>,
+    pub undo: Option<String>,
     pub error: Option<String>,
     pub remove: Option<usize>,
     revision: i64,
@@ -66,6 +70,8 @@ impl Desk {
         self.phase = Phase::Idle;
         self.seconds = 0.;
         self.draft = None;
+        self.selection = None;
+        self.undo = None;
         self.error = None;
         self.remove = None;
     }
@@ -145,12 +151,46 @@ impl Desk {
         }
         false
     }
+    fn revise(&mut self, p: &Pad, mic: &mut Microphone) -> bool {
+        let Some(text) = self.draft.as_deref() else {
+            return false;
+        };
+        if let Some(sel) = &mut self.selection {
+            sel.step(p.x, p.y);
+            if p.cross {
+                self.draft = None;
+                self.error = mic.open().err();
+                self.phase = mic.phase;
+                self.seconds = 0.;
+            } else if p.square
+                && let Some(text) = sel.revised(None)
+            {
+                self.undo = self.draft.replace(text);
+                self.selection = None;
+            }
+            return true;
+        }
+        if p.x != 0 {
+            self.selection = Selection::start(text, p.x);
+            return true;
+        }
+        if p.triangle && self.undo.is_some() {
+            self.draft = self.undo.take();
+            return true;
+        }
+        false
+    }
     fn speak(&mut self, p: &Pad, s: &Station, dt: f32, mic: &mut Microphone, sync: &mut SyncState) {
         let Some(field) = self.voice else {
             return;
         };
+        if self.revise(p, mic) {
+            return;
+        }
         if p.square {
-            self.record(field, mic);
+            if self.selection.is_none() {
+                self.record(field, mic);
+            }
         } else if p.cross {
             if self.attach_instruction() {
                 return;
@@ -164,12 +204,23 @@ impl Desk {
             if mic.phase == Phase::Live {
                 self.error = mic.finish().err();
             } else if self.error.is_some() {
-                self.record(field, mic);
+                self.error = mic.open().err();
             }
         }
         if let Some(result) = mic.tick(dt) {
             match result {
-                Ok(text) => self.draft = Some(field.normalize(&text)),
+                Ok(text) => {
+                    if let Some(sel) = &self.selection {
+                        if let Some(revised) = sel.revised(Some(&text)) {
+                            self.draft = Some(field.normalize(&revised));
+                            self.undo = self.selection.take().map(Selection::original);
+                        } else {
+                            self.error = Some("Try a shorter replacement".into());
+                        }
+                    } else {
+                        self.draft = Some(field.normalize(&text));
+                    }
+                }
                 Err(e) => self.error = Some(e),
             }
         }
@@ -267,6 +318,16 @@ impl Controls<'_, '_> {
             return;
         }
         if !p.connected || p.circle || p.options {
+            if p.connected
+                && p.circle
+                && let Some(sel) = desk.selection.take()
+            {
+                mic.cancel();
+                desk.phase = Phase::Idle;
+                desk.error = None;
+                desk.draft = Some(sel.original());
+                return;
+            }
             if desk.voice.is_some() {
                 if !p.connected {
                     desk.panel.pending = None;
@@ -430,6 +491,35 @@ mod tests {
         assert!(d.voice.is_none() && d.draft.is_none());
         d.enter(None, &s);
         assert!(d.panel.pending.is_none() && d.notes(&s).is_empty());
+    }
+    #[test]
+    fn deleting_a_misheard_word_and_undoing_stays_in_review() {
+        let mut d = Desk {
+            voice: Some(Field::Requirement),
+            draft: Some("Keep every every file".into()),
+            ..Default::default()
+        };
+        let mut mic = Microphone::default();
+        for x in [-1, -1] {
+            assert!(d.revise(&Pad { x, ..default() }, &mut mic));
+        }
+        assert!(d.revise(
+            &Pad {
+                square: true,
+                ..default()
+            },
+            &mut mic
+        ));
+        assert_eq!(d.draft.as_deref(), Some("Keep every file"));
+        assert!(d.revise(
+            &Pad {
+                triangle: true,
+                ..default()
+            },
+            &mut mic
+        ));
+        assert_eq!(d.draft.as_deref(), Some("Keep every every file"));
+        assert!(d.undo.is_none() && d.selection.is_none());
     }
     #[test]
     fn only_a_reviewed_draft_becomes_a_scoped_edit() {
