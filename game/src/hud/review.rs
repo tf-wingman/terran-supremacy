@@ -173,9 +173,11 @@ impl Glass {
                 Decision::Apply => {
                     if board.newer_draft(run) {
                         "A newer draft is waiting. Apply this earlier version anyway?"
-                    } else if r.verification == Some(Verification::Current(Status::Failed)) {
-                        "The proposal test failed. Apply anyway?"
-                    } else if r.verification == Some(Verification::Earlier) {
+                    } else if r.has_result(Verification::Current(Status::Failed)) {
+                        "A check failed. Apply this proposal anyway?"
+                    } else if r.has_result(Verification::Current(Status::Running)) {
+                        "Checks are still running. Apply this proposal anyway?"
+                    } else if r.has_result(Verification::Earlier) {
                         "The test is out of date. Apply anyway?"
                     } else if run.job.revision == revision {
                         "Apply the proposed changes to the workspace?"

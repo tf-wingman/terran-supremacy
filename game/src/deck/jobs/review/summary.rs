@@ -51,6 +51,7 @@ pub(super) fn render(
     r: &Details,
     impact: bool,
     verification: Option<Verification>,
+    focused: &[(Task, Verification)],
 ) -> (Vec<String>, Vec<usize>) {
     let run = &r.run;
     let mut lines = vec![];
@@ -195,6 +196,20 @@ pub(super) fn render(
             if run.impact.tests {
                 section("Coverage", "The proposal includes changes to checks.");
             }
+            if !focused.is_empty() {
+                let rows = focused
+                    .iter()
+                    .map(|(task, result)| {
+                        let state = match result {
+                            Verification::Current(Status::Succeeded) => "Passed",
+                            Verification::Current(status) => status.name(),
+                            Verification::Earlier => "Earlier version",
+                        };
+                        format!("{state}    /    {}", task.name())
+                    })
+                    .collect::<Vec<_>>();
+                section("Individual checks", &rows.join("\n"));
+            }
             let status = match verification {
                 Some(Verification::Earlier) => {
                     "The project has changed since this test. Run it again."
@@ -207,11 +222,9 @@ pub(super) fn render(
                     "Proposal checks failed. Open the test in Runs before deciding."
                 }
                 Some(_) => "The last proposal test did not finish.",
-                None => {
-                    "No recent test for this proposal. Triangle prepares a test on a separate copy."
-                }
+                None => "No recent full test. Triangle prepares a check on a separate copy.",
             };
-            section("Verification", status);
+            section("Full test", status);
             section(
                 "Decision",
                 "Accept updates the working version. Test it before deployment.\nDecline keeps the current version and leaves the preview alone.",

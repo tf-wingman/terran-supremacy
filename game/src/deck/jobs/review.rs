@@ -21,6 +21,7 @@ pub struct Reader {
     pub confirm: Option<Decision>,
     pub loading: bool,
     pub verification: Option<Verification>,
+    focused: Vec<(Task, Verification)>,
     pub error: Option<String>,
 }
 pub const TABS: [&str; 2] = ["Outcome", "Impact"];
@@ -33,7 +34,8 @@ impl Reader {
     }
     fn reflow(&mut self) {
         if let Some(r) = &self.report {
-            (self.lines, self.headings) = summary::render(r, self.tab == 1, self.verification);
+            (self.lines, self.headings) =
+                summary::render(r, self.tab == 1, self.verification, &self.focused);
         }
     }
     fn track_trial(&mut self, board: &Board, revision: i64) {
@@ -44,27 +46,40 @@ impl Reader {
         else {
             return;
         };
-        let state = board.runs.iter().find_map(|run| {
-            if run.job.task != Task::Test {
-                return None;
+        let mut full = None;
+        let mut focused = Vec::new();
+        // Newest first. A passing full run supersedes older individual checks.
+        for run in &board.runs {
+            let task = run.job.task;
+            let Some(trial) = &run.trial else { continue };
+            if !task.disposable() || trial.proposal != r.run.id {
+                continue;
             }
-            let trial = run.trial.as_ref()?;
-            if trial.proposal != r.run.id {
-                return None;
+            let result = if trial.base == board.source && run.job.revision == revision {
+                Verification::Current(run.status)
+            } else {
+                Verification::Earlier
+            };
+            if task == Task::Test {
+                if full.is_none() {
+                    full = Some(result);
+                    if result == Verification::Current(Status::Succeeded) {
+                        break;
+                    }
+                }
+            } else if !focused.iter().any(|(t, _)| *t == task) {
+                focused.push((task, result));
             }
-            Some(
-                if trial.base == board.source && run.job.revision == revision {
-                    Verification::Current(run.status)
-                } else {
-                    Verification::Earlier
-                },
-            )
-        });
-        if state != self.verification {
-            self.verification = state;
+        }
+        if full != self.verification || focused != self.focused {
+            self.verification = full;
+            self.focused = focused;
             self.confirm = None;
             self.reflow();
         }
+    }
+    pub fn has_result(&self, result: Verification) -> bool {
+        self.verification == Some(result) || self.focused.iter().any(|(_, state)| *state == result)
     }
     pub fn can_apply(&self) -> bool {
         self.tab == 1
@@ -643,6 +658,59 @@ mod tests {
         assert_eq!(d.panel.focus(d.row).unwrap().subject, Some(5));
         assert!(request.job.subject.is_none() && !request.revise);
         assert!(jobs.launched.is_none() && d.panel.reader.is_none());
+    }
+
+    #[test]
+    fn focused_failures_are_visible_even_when_another_check_passed() {
+        let mut reader = Reader::default();
+        let mut proposal = report(Status::Proposed);
+        proposal.run.impact.shared = true;
+        reader.open(proposal);
+        reader.tab = 1;
+        let mut board = Board::default();
+        let run = |task, status| {
+            let mut check = report(status).run;
+            check.job.task = task;
+            check.job.revision = 4;
+            check.trial = Some(station::work::Trial {
+                proposal: "run".into(),
+                base: String::new(),
+            });
+            check
+        };
+        board.runs = vec![
+            run(Task::Browser, Status::Succeeded),
+            run(Task::TestWorker, Status::Failed),
+            run(Task::Browser, Status::Failed),
+        ];
+        reader.confirm = Some(Decision::Apply);
+        reader.track_trial(&board, 4);
+        assert!(reader.confirm.is_none());
+        assert!(reader.verification.is_none());
+        assert_eq!(reader.focused.len(), 2);
+        assert!(reader.has_result(Verification::Current(Status::Failed)));
+        assert!(
+            reader
+                .lines
+                .iter()
+                .any(|l| l.contains("Worker") && l.contains("Failed"))
+        );
+        assert!(
+            reader
+                .lines
+                .iter()
+                .any(|l| l.contains("No recent full test"))
+        );
+        board.runs.insert(0, run(Task::Test, Status::Succeeded));
+        reader.track_trial(&board, 4);
+        assert!(reader.focused.is_empty());
+        board.runs.insert(0, run(Task::TestApi, Status::Failed));
+        reader.track_trial(&board, 4);
+        assert!(reader.has_result(Verification::Current(Status::Failed)));
+        board.source = "new input".into();
+        reader.track_trial(&board, 4);
+        assert!(!reader.has_result(Verification::Current(Status::Failed)));
+        assert!(reader.has_result(Verification::Earlier));
     }
 
     #[test]
