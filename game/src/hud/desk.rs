@@ -109,7 +109,7 @@ impl Glass {
             return;
         }
         if let Some(reader) = &d.panel.reader {
-            self.review(reader, s.revision, &d.panel.board.source);
+            self.review(reader, s.revision, &d.panel.board);
             return;
         }
         let x = 37.;

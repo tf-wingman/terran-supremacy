@@ -3,7 +3,7 @@ use crate::deck::jobs::review::{Reader, TABS, Verification};
 use station::work::{Decision, Status, Task};
 
 impl Glass {
-    pub(super) fn review(&self, r: &Reader, revision: i64, current: &str) {
+    pub(super) fn review(&self, r: &Reader, revision: i64, board: &station::work::Board) {
         let w = 1100.;
         let h = self.h - 191.;
         let x = (self.w - w) * 0.5;
@@ -51,8 +51,17 @@ impl Glass {
         let pitch = 27.;
         let visible = ((h - 130.) / pitch).floor() as usize;
         if let Some(source) = &run.source {
-            let matches = source == current;
-            let tag = if run.trial.is_some() && run.job.task == Task::Review {
+            let matches = source == &board.source;
+            let tag = if run.job.task == Task::TryApp {
+                if board
+                    .browser_trial()
+                    .is_some_and(|trial| trial.id == run.id)
+                {
+                    &board.trial_address
+                } else {
+                    "BROWSER TRIAL"
+                }
+            } else if run.trial.is_some() && run.job.task == Task::Review {
                 "PROPOSAL REVIEW"
             } else if run.trial.is_some() && run.job.task == Task::Repair {
                 "REVISION"
@@ -63,12 +72,11 @@ impl Glass {
             } else {
                 "EARLIER INPUT"
             };
-            let short: String = source.chars().take(12).collect();
             self.text(
                 x + w - 246.,
                 y + 84.,
                 A::RIGHT_CENTER,
-                &format!("{tag}   /   {short}"),
+                tag,
                 14.,
                 if matches { MINT } else { GOLD },
             );
@@ -124,6 +132,9 @@ impl Glass {
         if let Some((task, _)) = r.follow_up() {
             if task == Task::Test {
                 legend.push(("L3", "Ask reviewer"));
+                if !board.trial_address.is_empty() {
+                    legend.push(("R3", "Try in browser"));
+                }
             }
             legend.push((
                 "T",

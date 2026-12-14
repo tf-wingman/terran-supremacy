@@ -87,7 +87,7 @@ impl Panel {
     /// controller and camera should still point at the proposed feature.
     pub fn focus(&self, row: usize) -> Option<&Job> {
         if let Some(request) = &self.pending {
-            if matches!(request.job.task, Task::Test | Task::Review)
+            if matches!(request.job.task, Task::Test | Task::Review | Task::TryApp)
                 && let Some(parent) = request.report_from.as_deref().and_then(|id| self.run(id))
             {
                 return Some(&parent.job);
@@ -174,6 +174,9 @@ impl Panel {
                     if self.board.available.contains(&task) {
                         actions.push(task);
                     }
+                }
+                if !self.board.trial_address.is_empty() {
+                    actions.extend([TryApp, EndTrial]);
                 }
                 actions.push(Discard);
                 actions
@@ -321,7 +324,7 @@ impl Jobs {
             if job.revision != s.revision {
                 panel.pending = None;
                 panel.error = Some("Station changed. Review again.".into());
-            } else if if matches!(job.task, Task::Discard | Task::Upgrade) {
+            } else if if matches!(job.task, Task::Discard | Task::Upgrade | Task::EndTrial) {
                 p.square
             } else {
                 p.cross

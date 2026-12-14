@@ -301,23 +301,25 @@ impl Glass {
                     ),
                     {
                         let activity = crate::deck::jobs::review::outcome(r);
-                        let hash = r.source.as_deref().map_or_else(
-                            || "Untracked input".to_string(),
-                            |id| {
-                                format!(
-                                    "{} input   {}",
-                                    if r.trial.is_some() {
-                                        "Proposal"
-                                    } else if id == p.board.source {
-                                        "Current"
-                                    } else {
-                                        "Earlier"
-                                    },
-                                    id.chars().take(12).collect::<String>()
-                                )
-                            },
-                        );
-                        format!("{activity}\n{hash}")
+                        if r.job.task == Task::TryApp && r.status == Status::Succeeded {
+                            if p.board
+                                .browser_trial()
+                                .is_some_and(|trial| trial.id == r.id)
+                            {
+                                format!("{activity}\n{}", p.board.trial_address)
+                            } else {
+                                "This was an earlier browser trial. Check the most recent trial in Runs.".into()
+                            }
+                        } else {
+                            let version = if r.trial.is_some() {
+                                "Proposal"
+                            } else if r.source.as_deref() == Some(&p.board.source) {
+                                "Current version"
+                            } else {
+                                "Earlier version"
+                            };
+                            format!("{activity}\n{version}")
+                        }
                     },
                 )
             } else {
@@ -333,7 +335,9 @@ impl Glass {
             .map(|request| request.job.task)
             .or_else(|| tasks.get(d.row).copied())
         {
-            warning = matches!(task, Task::Discard | Task::Upgrade);
+            warning = matches!(task, Task::Discard | Task::Upgrade | Task::EndTrial);
+            let try_proposal =
+                task == Task::TryApp && p.pending.as_ref().is_some_and(|r| r.report_from.is_some());
             let test_proposal =
                 task == Task::Test && p.pending.as_ref().is_some_and(|r| r.report_from.is_some());
             let review_proposal =
@@ -343,6 +347,8 @@ impl Glass {
                 "Revise this proposal?".into()
             } else if review_proposal {
                 "Review this proposal?".into()
+            } else if try_proposal {
+                "Try this proposal?".into()
             } else if test_proposal {
                 "Test this proposal?".into()
             } else if project_edit {
@@ -366,7 +372,11 @@ impl Glass {
             let dest = if task.agent() {
                 format!("{}   /   {}", p.model, p.effort)
             } else {
-                p.board.address.clone()
+                if task.browser_trial() {
+                    p.board.trial_address.clone()
+                } else {
+                    p.board.address.clone()
+                }
             };
             let mut body = hint(task).to_string();
             if let Some(note) = p.pending.as_ref().and_then(|r| r.instruction.as_ref()) {
@@ -393,6 +403,8 @@ impl Glass {
                         "Give the original team its draft and this report. The team can propose a replacement. Your preview stays live."
                     } else if review_proposal {
                         "An independent agent compares the proposed behavior and checks with the approved version. This is read-only."
+                    } else if try_proposal {
+                        "Start this proposal with fresh data. Any previous trial and its temporary data will be removed. The working version and live app stay unchanged."
                     } else if test_proposal {
                         "Run all scheduled checks on a disposable copy with this proposal. Keep the approved version and the preview unchanged."
                     } else if task == Task::Implement {
@@ -483,6 +495,8 @@ impl Glass {
             self.legend(&[
                 if request.job.task == Task::Discard {
                     ("S", "Delete build and data")
+                } else if request.job.task == Task::EndTrial {
+                    ("S", "End trial and erase trial data")
                 } else if request.job.task == Task::Upgrade {
                     ("S", "Back up and upgrade")
                 } else {

@@ -357,6 +357,17 @@ pub struct Board {
     pub models: Vec<Model>,
 }
 
+impl Board {
+    /// Only the last browser operation can own this address. A new attempt,
+    /// including a failed one, may already have removed the previous copy.
+    pub fn browser_trial(&self) -> Option<&Run> {
+        self.runs
+            .iter()
+            .find(|r| r.job.task.browser_trial() || r.job.task == Task::Discard)
+            .filter(|r| r.job.task == Task::TryApp && r.status == Status::Succeeded)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
     pub run: Run,

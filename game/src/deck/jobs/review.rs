@@ -95,6 +95,7 @@ impl Reader {
             | Task::TestPublic
             | Task::Browser
             | Task::Build
+            | Task::TryApp
             | Task::Upgrade
             | Task::Logs
             | Task::Review => Task::Repair,
@@ -236,11 +237,13 @@ impl Jobs {
             }
             return;
         }
-        if (p.triangle || p.center)
+        if (p.triangle || p.center || (p.detail && !panel.board.trial_address.is_empty()))
             && let Some((mut task, id)) = reader.follow_up()
             && (p.triangle || task == Task::Test)
         {
-            if p.center && task == Task::Test {
+            if p.detail && task == Task::Test && !panel.board.trial_address.is_empty() {
+                task = Task::TryApp;
+            } else if p.center && task == Task::Test {
                 task = Task::Review;
             }
             let id = id.to_owned();
@@ -264,7 +267,7 @@ impl Jobs {
             }
             panel.reader = None;
             panel.error = None;
-            panel.tab = if task == Task::Test {
+            panel.tab = if matches!(task, Task::Test | Task::TryApp) {
                 Tab::Docker
             } else {
                 Tab::Codex
@@ -536,6 +539,35 @@ mod tests {
         r.open(report(Status::Proposed));
         assert_eq!(r.follow_up(), Some((Task::Test, "run")));
     }
+    #[test]
+    fn trying_a_proposal_uses_the_focused_draft_and_awaits_confirmation() {
+        let mut jobs = Jobs::default();
+        let mut d = desk::Desk::default();
+        let s = Station::workspace();
+        let mut proposal = report(Status::Proposed);
+        proposal.run.job.subject = Some(5);
+        d.panel.board.runs.push(proposal.run.clone());
+        let mut reader = Reader::default();
+        reader.open(proposal);
+        d.panel.reader = Some(reader);
+        let pad = Pad {
+            connected: true,
+            detail: true,
+            ..default()
+        };
+        jobs.read(&mut d, &s, &pad, 0.);
+        assert!(d.panel.pending.is_none());
+        d.panel.board.trial_address = "separate".into();
+        jobs.read(&mut d, &s, &pad, 0.);
+        assert_eq!(d.panel.tab, Tab::Docker);
+        let request = d.panel.pending.as_ref().unwrap();
+        assert_eq!(request.job.task, Task::TryApp);
+        assert_eq!(request.report_from.as_deref(), Some("run"));
+        assert_eq!(d.panel.focus(d.row).unwrap().subject, Some(5));
+        assert!(request.job.subject.is_none() && !request.revise);
+        assert!(jobs.launched.is_none() && d.panel.reader.is_none());
+    }
+
     #[test]
     fn testing_proposals_requires_a_separate_confirmation_and_honors_the_target() {
         let mut jobs = Jobs::default();

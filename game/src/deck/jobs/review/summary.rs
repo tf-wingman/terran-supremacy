@@ -17,6 +17,9 @@ pub(crate) fn outcome(r: &Run) -> &'static str {
         Running if r.job.task.disposable() => "Checking a separate copy",
         Running => "Operation in progress",
         Failed if r.job.task.agent() => "The agent stopped before completing the assignment.",
+        Failed if r.job.task.browser_trial() => {
+            "The trial operation failed. The live app was left alone."
+        }
         Failed if r.job.task.disposable() => "Check failed. The live preview was left alone.",
         Failed => "Operation failed. Check the preview before continuing.",
         Proposed => "A proposal is ready. Nothing has been applied.",
@@ -116,7 +119,10 @@ pub(super) fn render(
         }
         let step = match run.status {
             Status::Proposed => {
-                "Triangle tests a copy. L3 asks another agent to review. Move right to decide."
+                "R3 prepares a browser trial. Triangle tests a copy. L3 asks for review. Move right to decide."
+            }
+            Status::Succeeded if run.job.task == Task::TryApp => {
+                "Try the app at the trial address in Runs. Press Triangle to send feedback by voice."
             }
             Status::Succeeded if run.trial.is_some() && run.job.task == Task::Review => {
                 "Triangle sends this assessment to the original team if the proposal is pending."
@@ -208,6 +214,11 @@ pub(super) fn render(
                 "Accept updates the working version. Test it before deployment.\nDecline keeps the current version and leaves the preview alone.",
             );
         }
+    } else if run.job.task == Task::TryApp {
+        section(
+            "Browser trial",
+            "This copy uses its own data and sign-in. Replacing or ending the trial deletes that temporary data.",
+        );
     } else if run.trial.is_some() && run.job.task == Task::Review {
         section(
             "Access",

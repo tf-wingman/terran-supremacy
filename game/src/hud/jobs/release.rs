@@ -141,6 +141,24 @@ mod tests {
         assert_eq!(events(&board)[0].color, MINT);
     }
     #[test]
+    fn browser_trials_never_replace_release_evidence_or_claim_an_old_address() {
+        let mut board = Board {
+            runs: vec![run(Task::TryApp, "candidate"), run(Task::Test, "source")],
+            ..Default::default()
+        };
+        assert!(board.browser_trial().is_some());
+        assert_eq!(events(&board)[1].text, "No recent run");
+        let mut next = run(Task::TryApp, "another");
+        next.status = Status::Failed;
+        board.runs.insert(0, next);
+        assert!(board.browser_trial().is_none());
+        board.runs.insert(0, run(Task::TryApp, "new"));
+        board.runs.insert(0, run(Task::EndTrial, "source"));
+        assert!(board.browser_trial().is_none());
+        assert_eq!(events(&board)[1].text, "No recent run");
+    }
+
+    #[test]
     fn only_full_tests_and_live_events_identify_a_release() {
         let source = "0000000000b";
         let mut board = Board {
