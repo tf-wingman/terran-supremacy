@@ -28,6 +28,24 @@ fn axis(value: Vec2) -> Vec2 {
     value.normalize_or_zero() * ((r - 0.15) / 0.85).clamp(0., 1.).powf(1.5)
 }
 
+// Generic Linux controllers can expose triggers as Z axes instead of buttons.
+// Ignore negative rest values and keep the analog range for flight controls.
+fn triggers(p: &Gamepad) -> f32 {
+    let right = p
+        .get(Button::RightTrigger2)
+        .unwrap_or_default()
+        .max(p.get(GamepadAxis::RightZ).unwrap_or_default());
+    let left = p
+        .get(Button::LeftTrigger2)
+        .unwrap_or_default()
+        .max(p.get(GamepadAxis::LeftZ).unwrap_or_default());
+    right - left
+}
+
+fn trigger_step(before: f32, now: f32) -> i32 {
+    (now >= 0.65 && before < 0.65) as i32 - (now <= -0.65 && before > -0.65) as i32
+}
+
 pub fn read_pad(pads: Query<&Gamepad>, mut pad: ResMut<Pad>) {
     use Button::*;
     let Some(p) = pads
@@ -36,6 +54,7 @@ pub fn read_pad(pads: Query<&Gamepad>, mut pad: ResMut<Pad>) {
             p.get_pressed().next().is_some()
                 || p.left_stick().length() > 0.18
                 || p.right_stick().length() > 0.18
+                || triggers(p).abs() > 0.18
         })
         .or_else(|| pads.iter().next())
     else {
@@ -44,11 +63,12 @@ pub fn read_pad(pads: Query<&Gamepad>, mut pad: ResMut<Pad>) {
     };
     let hit = |b| p.just_pressed(b);
     let pair = |a, b| hit(a) as i32 - hit(b) as i32;
+    let lift = triggers(p);
     *pad = Pad {
         connected: true,
         left: axis(p.left_stick()),
         right: axis(p.right_stick()),
-        lift: p.get(RightTrigger2).unwrap_or(0.) - p.get(LeftTrigger2).unwrap_or(0.),
+        lift,
         cross: hit(South),
         circle: hit(East),
         square: hit(West),
@@ -56,7 +76,7 @@ pub fn read_pad(pads: Query<&Gamepad>, mut pad: ResMut<Pad>) {
         triangle_released: p.just_released(North),
         options: hit(Start),
         cycle: pair(RightTrigger, LeftTrigger),
-        trigger: pair(RightTrigger2, LeftTrigger2),
+        trigger: trigger_step(pad.lift, lift),
         x: pair(DPadRight, DPadLeft),
         y: pair(DPadDown, DPadUp),
         center: hit(LeftThumb),
@@ -397,6 +417,18 @@ impl Plugin for FlightPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn z_axes_and_trigger_buttons_move_one_folder_per_press() {
+        let mut p = Gamepad::default();
+        p.analog_mut().set(GamepadAxis::LeftZ, -1.);
+        assert_eq!(triggers(&p), 0.);
+        p.analog_mut().set(GamepadAxis::RightZ, 0.8);
+        assert_eq!(trigger_step(0., triggers(&p)), 1);
+        assert_eq!(trigger_step(1., triggers(&p)), 0);
+        p.analog_mut().set(GamepadAxis::RightZ, -1.);
+        p.analog_mut().set(Button::LeftTrigger2, 1.);
+        assert_eq!(trigger_step(0., triggers(&p)), -1);
+    }
     #[test]
     fn solar_overview_reframes_once_and_preserves_stick_input() {
         let mut view = Flight::default();
