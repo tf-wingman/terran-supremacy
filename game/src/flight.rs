@@ -76,7 +76,32 @@ pub struct Flight {
     pub pivot: Vec3,
     pub locked: bool,
     pub overview: bool,
-    workshop_orbit: Option<Vec2>,
+    workshop_orbit: Option<WorkshopOrbit>,
+}
+
+struct WorkshopOrbit {
+    angles: Vec2,
+    capacity: usize,
+}
+
+impl WorkshopOrbit {
+    fn new(kind: Kind, installed: usize) -> Self {
+        let yaw = match kind {
+            Kind::Frontend => 0.42,
+            Kind::Backend => 0.57,
+            Kind::Database => -0.19,
+        };
+        Self {
+            angles: Vec2::new(yaw, viewing_pitch(kind)),
+            capacity: (installed + 1).min(station::MAX_MODULES),
+        }
+    }
+    // Keep a fixed scale through one comparison. Reframe after repeated
+    // additions or removals so a small service still fills the preview.
+    fn distance(&mut self, kind: Kind, count: usize, q: Quat, aspect: f32, offset: f32) -> f32 {
+        self.capacity = self.capacity.clamp(count, count + 2);
+        framing(kind, self.capacity, q, aspect, offset)
+    }
 }
 
 impl Default for Flight {
@@ -123,8 +148,8 @@ fn framing(kind: Kind, count: usize, rotation: Quat, aspect: f32, offset: f32) -
 fn viewing_pitch(kind: Kind) -> f32 {
     match kind {
         Kind::Backend => 0.59,
-        Kind::Frontend => 0.43,
-        Kind::Database => 0.26,
+        Kind::Frontend => 0.69,
+        Kind::Database => 0.40,
     }
 }
 
@@ -269,22 +294,15 @@ pub fn track(
         && let Some(node) = city.0.get(preview.owner)
     {
         // Keep the flight camera and target untouched while editing this service.
-        let angles = rig.workshop_orbit.get_or_insert_with(|| {
-            Vec2::new(
-                if node.kind == Kind::Frontend {
-                    0.34
-                } else {
-                    0.57
-                },
-                viewing_pitch(node.kind),
-            )
-        });
-        *angles -= pad.right * Vec2::new(1.72, 1.18) * time.delta_secs().min(0.06);
-        angles.y = angles.y.clamp(-1.5, 1.5);
-        let q = Quat::from_rotation_y(angles.x) * Quat::from_rotation_x(-angles.y);
+        let orbit = rig
+            .workshop_orbit
+            .get_or_insert_with(|| WorkshopOrbit::new(node.kind, node.modules.len()));
+        orbit.angles -= pad.right * Vec2::new(1.72, 1.18) * time.delta_secs().min(0.06);
+        orbit.angles.y = orbit.angles.y.clamp(-1.5, 1.5);
+        let q = Quat::from_rotation_y(orbit.angles.x) * Quat::from_rotation_x(-orbit.angles.y);
         let aspect = (window.width() / window.height().max(1.)).max(0.1);
         let offset = (0.51 / aspect).min(0.37);
-        let distance = framing(node.kind, preview.modules.len(), q, aspect, offset);
+        let distance = orbit.distance(node.kind, preview.modules.len(), q, aspect, offset);
         let right = offset * aspect * (0.77_f32 * 0.5).tan() * distance;
         let eye = Vec3::from(node.position) + q * Vec3::new(-right, 0., distance);
         pose.translation = pose.translation.lerp(eye, fraction);
@@ -331,6 +349,21 @@ impl Plugin for FlightPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_workshop_preview_shows_real_growth_at_the_same_scale() {
+        for kind in Kind::ALL {
+            let mut view = WorkshopOrbit::new(kind, 5);
+            let q = Quat::from_rotation_y(view.angles.x) * Quat::from_rotation_x(-view.angles.y);
+            let distance = view.distance(kind, 5, q, 1.77, 0.27);
+            for count in [4, 5, 6, 5] {
+                assert_eq!(distance, view.distance(kind, count, q, 1.77, 0.27));
+            }
+            let later = view.distance(kind, 10, q, 1.77, 0.27);
+            assert!(later > distance);
+            assert!(view.distance(kind, 0, q, 1.77, 0.27) < distance);
+        }
+    }
+
     #[test]
     fn free_look_keeps_eye_stationary_and_focus_wraps() {
         let city = Station::default();
