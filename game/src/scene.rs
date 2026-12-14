@@ -451,7 +451,7 @@ fn build(
         let (Some(a), Some(b)) = (s.get(l.from), s.get(l.to)) else {
             continue;
         };
-        let route = Route::new(Dock::from(a), Dock::from(b));
+        let route = Route::new(Dock::from(a), Dock::from(b)).avoiding(s, *l);
         for (start, end) in route.spans() {
             let lane = Lane(start, end, l.relation);
             if let Some(run) = lane.carriage() {
@@ -543,7 +543,7 @@ fn preview(
             let (Some(from), Some(to)) = (endpoint(link.from), endpoint(link.to)) else {
                 return;
             };
-            for (a, b) in Route::new(from, to).spans() {
+            for (a, b) in Route::new(from, to).avoiding(&city.0, link).spans() {
                 let delta = b - a;
                 commands.spawn((
                     Blueprint,

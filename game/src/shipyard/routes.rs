@@ -1,4 +1,5 @@
 //! A route has a single software meaning even when the pressure tube bends.
+mod clearance;
 use super::*;
 use station::Structure;
 
