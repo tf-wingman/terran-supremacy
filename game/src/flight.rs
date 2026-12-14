@@ -77,6 +77,7 @@ pub struct Flight {
     pub locked: bool,
     pub overview: bool,
     workshop_orbit: Option<WorkshopOrbit>,
+    viewing_sun: bool,
 }
 
 struct WorkshopOrbit {
@@ -117,6 +118,7 @@ impl Default for Flight {
             locked: true,
             overview: true,
             workshop_orbit: None,
+            viewing_sun: false,
         }
     }
 }
@@ -154,6 +156,17 @@ fn viewing_pitch(kind: Kind) -> f32 {
 }
 
 impl Flight {
+    // Keep the actual solar direction in view without steering a free camera.
+    // Apply the change once so the player can still orbit and return to it.
+    fn light_frame(&mut self, sky: station::Sky) {
+        let viewing = sky == station::Sky::Sun;
+        if viewing != self.viewing_sun {
+            let sign = if viewing { 1. } else { -1. };
+            self.yaw -= sign * 0.254;
+            self.pitch = (self.pitch + sign * 0.594).clamp(-1.5, 1.5);
+            self.viewing_sun = viewing;
+        }
+    }
     pub fn rotation(&self) -> Quat {
         Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.pitch)
     }
@@ -329,6 +342,7 @@ pub fn track(
     if rig.overview
         && let Projection::Perspective(lens) = projection
     {
+        rig.light_frame(preview.sky.unwrap_or(city.0.sky));
         rig.fit(&city.0, window.width() / window.height().max(1.), lens.fov);
     }
     let target = rig.position();
@@ -349,6 +363,18 @@ impl Plugin for FlightPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn solar_overview_reframes_once_and_preserves_stick_input() {
+        let mut view = Flight::default();
+        view.light_frame(station::Sky::Sun);
+        view.yaw += 0.105;
+        let adjusted = view.rotation();
+        view.light_frame(station::Sky::Sun);
+        assert_eq!(view.rotation(), adjusted);
+        view.light_frame(station::Sky::Earth);
+        assert!((view.yaw - OVERVIEW_YAW - 0.105).abs() < 0.0001);
+        assert!((view.pitch - Flight::default().pitch).abs() < 0.0001);
+    }
     #[test]
     fn a_workshop_preview_shows_real_growth_at_the_same_scale() {
         for kind in Kind::ALL {

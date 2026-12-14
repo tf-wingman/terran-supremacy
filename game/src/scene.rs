@@ -370,7 +370,7 @@ fn setup(
             shadow_normal_bias: 1.1,
             ..default()
         },
-        Transform::from_rotation(solar_attitude(0.)),
+        Transform::from_rotation(solar_attitude(0., Sky::BlackHole)),
         bevy::light::CascadeShadowConfigBuilder {
             num_cascades: if cfg!(feature = "webgl") { 1 } else { 2 },
             first_cascade_far_bound: 17.,
@@ -595,19 +595,26 @@ fn reticle(
 
 // Compressed, bounded change in solar elevation relative to the city.
 // Bevy directional lights shine along local -Z. The cells face local +Z.
-fn solar_attitude(t: f32) -> Quat {
-    Quat::from_rotation_x(-0.87 - 0.13 * (t * 0.032).sin())
+fn solar_attitude(t: f32, sky: Sky) -> Quat {
+    let season = (t * 0.032).sin();
+    let roll = if sky == Sky::Sun {
+        std::f32::consts::PI - 0.802 - 0.061 * season
+    } else {
+        -0.87 - 0.13 * season
+    };
+    Quat::from_rotation_x(roll)
 }
 
 fn animate(
     time: Res<Time>,
+    city: Res<City>,
     camera: Single<&Transform, With<Camera3d>>,
     preview: Res<Preview>,
     mut rotation: Local<Option<Quat>>,
     mut objects: Query<(&Motion, &mut Transform), Without<Camera3d>>,
 ) {
     let t = time.elapsed_secs();
-    let sun = solar_attitude(t);
+    let sun = solar_attitude(t, preview.sky.unwrap_or(city.0.sky));
     let tilt = Quat::from_rotation_x(station::RING_TILT);
     // In flight both decks are bolted together, with fixed pressure ports.
     // The isolated workshop can turn the entire assembly to show a module.
@@ -637,7 +644,7 @@ mod tests {
     fn solar_faces_and_radiator_edges_track_the_same_sun() {
         for i in 0..96 {
             let t = i as f32 * 3.1;
-            let sun = solar_attitude(t);
+            let sun = solar_attitude(t, if i % 2 == 0 { Sky::Sun } else { Sky::Earth });
             let wheel = Quat::from_rotation_x(station::RING_TILT) * Quat::from_rotation_y(t * 0.13);
             for (on_ring, base) in [
                 (true, shipyard::ring_socket(7, i % 7)),

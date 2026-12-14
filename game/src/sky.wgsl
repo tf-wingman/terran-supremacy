@@ -192,6 +192,34 @@ fn orbit(dir:vec3<f32>, sun:vec3<f32>, bg:vec3<f32>, t:f32)->vec3<f32> {
     return (albedo*(1.-haze)+blue)*(daylight*0.79+0.26)+glow;
 }
 
+// Filtered view of a photosphere. The projected disk, shadows, solar
+// blankets and radiator pointing all use the same directional light.
+fn photosphere(ray:vec3<f32>,axis:vec3<f32>,bg:vec3<f32>,t:f32)->vec3<f32> {
+    let along=dot(axis,ray);
+    if along<0.59 {return bg;}
+    let tangent=normalize(cross(axis,vec3(0.,1.,0.)));
+    let p=vec2(dot(tangent,ray),dot(cross(tangent,axis),ray))/(0.115*along);
+    let r=length(p);
+    let outwards=p/max(0.001,r);
+    let band=clouds(6.*outwards+vec2(0.,t*0.058));
+    let plume=clouds(outwards*25.+outwards*(r*4.-t*0.48)+band*2.4);
+    let above=max(0.,r-1.);
+    let corona=(0.26+1.64*plume*plume)*exp(-above*(5.9-4.2*band));
+    let limb=exp(-abs(r-1.)*30.);
+    var light=bg+vec3(1.,0.31,0.058)*(0.3*exp(-above*1.72)+corona+limb*0.9);
+    if r<1.02 {
+        let mu=sqrt(max(0.,1.-r*r));
+        let surface=p+vec2(t*0.012*mu,0.);
+        let activity=clouds(surface*7.4+mu*0.78);
+        let granules=clouds(surface*89.+activity*3.);
+        let spots=1.-smoothstep(0.789,0.869,activity+0.052*granules)*0.7;
+        let intensity=(0.4+0.6*mu)*(0.788+0.47*granules)*spots;
+        let disk=vec3(4.2,2.22,0.63)*intensity*intensity+vec3(0.56,0.142,0.05);
+        light=mix(disk,light,smoothstep(0.994,1.004,r));
+    }
+    return light;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let ray=normalize(in.world_position.xyz-view.world_position);
@@ -200,7 +228,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dir=vec3(c_yaw*ray.x-s_yaw*ray.z,ray.y,s_yaw*ray.x+c_yaw*ray.z);
     let t=globals.time;
     let bg=deep_space(dir,t);
-    if sky.x>2.5 && sky.x<3.5 {
+    if sky.x>3.5 {
+        return vec4(photosphere(ray,normalize(lights.directional_lights[0].direction_to_light),bg*0.46,t),1.);
+    }
+    if sky.x>2.5 {
         let light=lights.directional_lights[0].direction_to_light;
         let sun=vec3(c_yaw*light.x-s_yaw*light.z,light.y,s_yaw*light.x+c_yaw*light.z);
         return vec4(orbit(dir,sun,bg*0.18,t),1.);
@@ -214,7 +245,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if facing>0.42 {
         if sky.x<1.5 {
             c=singularity(pos/0.072,bg,sky.x>0.5,t);
-        } else if sky.x<2.5 {
+        } else {
             let p=pos/0.056;
             let beam=abs(p.x+0.41*p.y);
             let r=length(p);
@@ -223,16 +254,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             c+=vec3(0.11,0.33,1.)*(jets*4.+exp(-r*0.79)*2.)*pulse;
             c+=vec3(0.52,0.94,1.)*(3.5*exp(-beam*25.-r*0.26)+exp(-abs(p.y)*40.-r*0.72));
             c+=vec3(6.)*(1.-smoothstep(0.77,1.04,r));
-        } else {
-            let p=pos/0.167;
-            let r=length(p);
-            let a=atan2(p.y,p.x);
-            let flame=clouds(vec2(a*14.+0.13*t,r*6.-0.43*t));
-            let surface=clouds(p*22.+0.05*t);
-            let temp=(0.21+flame)*exp(-max(0.,r-1.)*7.);
-            c+=vec3(1.,0.23,0.018)*exp(-r*1.42)*1.4;
-            c+=vec3(1.,0.32,0.046)*temp*temp*3.;
-            c+=vec3(1.,0.58,0.19)*(1.-smoothstep(0.994,1.003,r))*(0.12+surface*2.);
         }
         c=mix(bg,c,smoothstep(0.42,0.7,facing));
     }

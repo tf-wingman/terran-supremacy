@@ -95,7 +95,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         lit=paint*(light*(0.29+folds)+glint+sheen)+vec3(1.,0.72,0.3)*sheen*0.23;
     } else if finish< -4.5 {
         let circuit=conductor(pos*vec2(6.4,8.),footprint*vec2(6.4,8.),vec2(0.022));
-        lit=mix(paint,vec3(0.022,0.019,0.027),circuit)*light+glint*0.19;
+        // Amber substrate shows through the gaps behind the dark cell strings.
+        let through=max(0.,-dot(n,sun));
+        let gaps=conductor(pos*vec2(32.,48.),footprint*vec2(32.,48.),vec2(0.024,0.029));
+        let transmitted=paint*through*(0.16+1.08*gaps);
+        lit=mix(paint*light+transmitted,vec3(0.026,0.019,0.027)*light,circuit)+glint*0.19;
     } else if finish< -3.5 {
         let lines=conductor(pos*vec2(3.1,29.),footprint*vec2(3.1,29.),vec2(0.015,0.034));
         lit=paint*(light+0.125)*(1.-0.39*lines)+glint*0.14;
