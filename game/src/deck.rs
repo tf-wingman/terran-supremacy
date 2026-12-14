@@ -816,8 +816,7 @@ impl Controls<'_, '_> {
                         self.inbox.generate(job)
                     } else if deck.runtime == Runtime::Local && sync.sandbox {
                         if let Ok(b) = s.brief(job) {
-                            deck.archive
-                                .insert(0, (String::new(), b.report(b.outline.clone())));
+                            deck.archive.insert(0, (String::new(), b.report()));
                             deck.reading = Some(deck.archive[0].clone());
                             deck.close();
                             deck.open(Page::Read, s);

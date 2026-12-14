@@ -88,7 +88,70 @@ pub struct Request {
 pub struct Report {
     pub request: Request,
     pub title: String,
-    pub content: String,
+    #[serde(default)]
+    design: Snapshot,
+}
+
+/// Only the accepted diagram crosses the wire. Free-form output is kept by
+/// the archive, including for reports created by older versions of Terran.
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+struct Snapshot {
+    structures: Vec<Subject>,
+    relationships: Vec<crate::Link>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Subject {
+    id: Id,
+    name: String,
+    #[serde(default)]
+    modules: Vec<String>,
+    #[serde(default)]
+    notes: Vec<String>,
+}
+
+impl Report {
+    pub fn from_design(request: Request, title: String, design: Value) -> Self {
+        Self {
+            request,
+            title,
+            design: serde_json::from_value(design).unwrap_or_default(),
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        let scope = &self.design.structures;
+        let mut text = format!("{}    /    {}\n\n", self.title, self.request.action.name());
+        if self.request.runtime != Runtime::Local {
+            text.push_str("The report is ready to export. The agent worked from this diagram.\n\n");
+        }
+        for service in scope
+            .iter()
+            .filter(|n| self.request.subject.is_none_or(|id| id == n.id))
+        {
+            let _ = writeln!(text, "{}", service.name);
+            if !service.modules.is_empty() {
+                let _ = writeln!(text, "{}", service.modules.join("   •   "));
+            }
+            for rule in &service.notes {
+                let _ = writeln!(text, "–   {rule}");
+            }
+            text.push('\n');
+        }
+        for link in &self.design.relationships {
+            let find = |id| scope.iter().find(|n| n.id == id);
+            if let (Some(a), Some(b)) = (find(link.from), find(link.to)) {
+                let _ = writeln!(
+                    text,
+                    "{} {} {}",
+                    a.name,
+                    link.relation.name().to_lowercase(),
+                    b.name
+                );
+            }
+        }
+        text
+    }
 }
 
 pub struct Brief {
@@ -107,12 +170,8 @@ impl Brief {
             self.context
         )
     }
-    pub fn report(&self, content: String) -> Report {
-        Report {
-            request: self.request,
-            title: self.title.clone(),
-            content,
-        }
+    pub fn report(&self) -> Report {
+        Report::from_design(self.request, self.title.clone(), self.context.clone())
     }
 }
 
@@ -275,6 +334,26 @@ impl Station {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn archive_uses_only_diagram_facts_even_for_legacy_markdown() {
+        let brief = Station::default()
+            .brief(Request {
+                revision: 0,
+                action: Action::Plan,
+                runtime: Runtime::Codex,
+                subject: Some(1),
+            })
+            .unwrap();
+        let mut wire = serde_json::to_value(brief.report()).unwrap();
+        assert!(wire.get("content").is_none());
+        wire["content"] = json!("private implementation");
+        let report: Report = serde_json::from_value(wire).unwrap();
+        assert!(!report.summary().contains("private"));
+        assert!(report.summary().contains("Coordinate ships"));
+        assert!(report.summary().contains("Reservations"));
+        assert!(!serde_json::to_string(&report).unwrap().contains("private"));
+    }
+
     #[test]
     fn modules_are_scoped_to_their_service_without_visual_hardware() {
         use crate::{Edit, Equipment, Module};

@@ -885,9 +885,11 @@ impl Glass {
         let y = 91.;
         let h = self.h - y - 80.;
         self.pane(x, y, w, h);
+        let summary;
         let (label, text) = if d.page == Page::Help {
             ("FLIGHT MANUAL".into(), HELP)
         } else if let Some((_, r)) = &d.reading {
+            summary = r.summary();
             (
                 format!(
                     "{}   /   {}   /   R{:03}",
@@ -896,7 +898,7 @@ impl Glass {
                     r.request.revision
                 )
                 .to_uppercase(),
-                r.content.as_str(),
+                summary.as_str(),
             )
         } else {
             return;
@@ -919,7 +921,7 @@ impl Glass {
         if d.page == Page::Read {
             self.legend(&[
                 ("LS", "Scroll"),
-                ("S", "Export Markdown"),
+                ("S", "Export report"),
                 ("T", "Agent"),
                 ("O", "Back"),
             ]);

@@ -46,27 +46,20 @@ pub(super) async fn create(
     if text.trim().is_empty() || text.len() > 131072 {
         return Err((StatusCode::BAD_GATEWAY, "Invalid agent response"));
     }
-    let report = brief.report(text);
+    let report = brief.report();
     let context = serde_json::json!({"design":brief.context,"request":job,"title":report.title});
     sqlx::query("INSERT INTO engineering.report(id,station_id,revision,subject,action,runtime,context,content)
         SELECT $1::text::uuid,id,$2,$3,$4,$5,$6,$7 FROM orbit.station WHERE slug=$8")
         .bind(&key).bind(job.revision).bind(job.subject.map(i64::from)).bind(job.action.name()).bind(job.runtime.name())
-        .bind(context).bind(&report.content).bind(&s.slug).execute(&s.db).await.map_err(internal)?;
+        .bind(context).bind(&text).bind(&s.slug).execute(&s.db).await.map_err(internal)?;
     Ok(Json((key, report)))
 }
 
-type Record = (String, DbJson<Job>, String, String);
-fn decode((id, DbJson(request), title, content): Record) -> (String, Report) {
-    (
-        id,
-        Report {
-            request,
-            title,
-            content,
-        },
-    )
+type Record = (String, DbJson<Job>, String, DbJson<serde_json::Value>);
+fn decode((id, DbJson(request), title, DbJson(design)): Record) -> (String, Report) {
+    (id, Report::from_design(request, title, design))
 }
-const SELECT: &str = "SELECT r.id::text, r.context->'request', r.context->>'title', r.content
+const SELECT: &str = "SELECT r.id::text, r.context->'request', r.context->>'title', coalesce(r.context->'design','{}'::jsonb)
     FROM engineering.report r JOIN orbit.station s ON r.station_id=s.id WHERE s.slug=$1";
 
 pub(super) async fn archive(
@@ -85,16 +78,18 @@ pub(super) async fn export(
     State(s): State<Service>,
     Path(id): Path<String>,
 ) -> Result<String, Failure> {
-    let row = sqlx::query_as::<_, Record>(&format!("{SELECT} AND r.id::text=$2"))
-        .bind(&s.slug)
-        .bind(id)
-        .fetch_optional(&s.db)
-        .await
-        .map_err(internal)?
-        .ok_or((StatusCode::NOT_FOUND, "Report not found"))?;
+    let (key, DbJson(request), content) = sqlx::query_as::<_, (String, DbJson<Job>, String)>(
+        "SELECT r.id::text, r.context->'request', r.content FROM engineering.report r
+         JOIN orbit.station s ON r.station_id=s.id WHERE s.slug=$1 AND r.id::text=$2",
+    )
+    .bind(&s.slug)
+    .bind(id)
+    .fetch_optional(&s.db)
+    .await
+    .map_err(internal)?
+    .ok_or((StatusCode::NOT_FOUND, "Report not found"))?;
     // Only use the database-generated UUID and a closed set of directory names.
-    let (key, report) = decode(row);
-    let dir = match report.request.action {
+    let dir = match request.action {
         Action::Research => "RESEARCH",
         Action::Specify => "SPECS",
         Action::Plan => "PLANS",
@@ -117,11 +112,7 @@ pub(super) async fn export(
             return Err((StatusCode::CONFLICT, "Invalid export directory"));
         }
     }
-    let filename = format!(
-        "{}-{}.md",
-        report.request.action.name().to_ascii_lowercase(),
-        key
-    );
+    let filename = format!("{}-{}.md", request.action.name().to_ascii_lowercase(), key);
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -136,13 +127,12 @@ pub(super) async fn export(
         })?;
     let text = format!(
         "<!-- Terran Supremacy | station revision {} | subject {} | {} -->\n\n{}\n",
-        report.request.revision,
-        report
-            .request
+        request.revision,
+        request
             .subject
             .map_or_else(|| "station".to_string(), |id| id.to_string()),
-        report.request.runtime.name(),
-        report.content
+        request.runtime.name(),
+        content
     );
     file.write_all(text.as_bytes()).await.map_err(internal)?;
     file.flush().await.map_err(internal)?;
