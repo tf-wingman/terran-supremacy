@@ -52,6 +52,17 @@ Go left from Design to **Spec**. Up and Down move through requirements. **L1 / R
 
 Rule numbers belong to the current design revision. Adding or removing another requirement can move a number. A confirmation that has gone out of date needs a fresh selection.
 
+## Check the product against the diagram
+
+Start a preview or trial first. In Spec press **L2** for **Browser review**. Check the address in the lower right and open it in your browser. Left and Right switch between the preview and the trial when both exist. Up and Down move between rules. **L1 / R1** move between sections.
+
+- Try the behavior. Press **Cross** for working or **Square** for an issue. Press the same button again to clear a verdict. Leave untried rules unchecked.
+- **R3** jumps to the next unchecked rule. **L3** goes to the next issue. The camera follows the requirement.
+- Press **Triangle** on an issue to prepare a repair. Check the rule and the attached deployment. A pending proposal goes to its original team. **Square** adds your spoken reproduction steps. Check the confirmation before sending.
+- **Circle** leaves Browser review. The regular Spec controls return.
+
+A mark is a human observation about one deployment. It has no effect on automatic checks, approvals or release status. A rule moving to another position keeps its result. Rewording a rule, moving it to another owner or replacing a deployment starts a fresh check. Marks are shared by clients on the same workbench.
+
 ## Divide the work
 
 Go right from Design to **Codex**. Choose a model and reasoning effort from the available account. For a first experiment, give the entire project to one agent. For the larger build, use the following order.

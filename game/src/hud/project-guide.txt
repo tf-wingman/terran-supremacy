@@ -35,6 +35,12 @@ R3 on a proposal prepares a temporary browser trial. Confirm and wait for the ad
 
 To report a problem, open that trial in Runs. Triangle prepares a follow-up. Square adds your observation. Describe what you did, what happened and what you expected. The team receives the technical details privately.
 
+Review against the spec
+
+In Spec press L2. Check the address. Left and right change sites. Try a rule in the browser. Cross marks it working. Square marks an issue. Repeat to clear. Each deployment has its own marks.
+
+R3 jumps to an unchecked rule. L3 finds an issue. Triangle prepares a repair with the selected rule and deployment. Add what went wrong by voice. Circle leaves the review.
+
 Decide and release
 
 Move right to Impact on a proposal. Cross previews approval and a second Cross accepts it into the working version. Square prepares a decline. Accepting a proposal leaves the live app alone.

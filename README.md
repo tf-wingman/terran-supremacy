@@ -63,6 +63,11 @@ task. Avoid putting secrets into notes, code or logs.
    start** publishes the local preview. **Discard build** removes managed
    files, pending work and deployment data. Keep unrelated work elsewhere.
 
+From **Spec**, press **L2** to review a running preview or trial. Try the
+selected requirement in your browser and press **Cross** for working or
+**Square** for an issue. **Triangle** on an issue prepares a repair with
+the rule and deployment attached. **Circle** returns to the spec.
+
 The launcher creates a private state directory beneath `XDG_STATE_HOME`
 (default `~/.local/state`) and a matching PostgreSQL 18 Docker volume.
 The metadata service uses a random loopback port. Reuse the same directory,
