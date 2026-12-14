@@ -1,0 +1,269 @@
+//! Only these fixed commands reach Docker. Build context is a fresh projection
+//! of the reviewed sources. No ambient .env, host path or generated CLI flags.
+use super::stack::Stack;
+use crate::worktree::Tree;
+use anyhow::{Context, Result, bail, ensure};
+use station::{Station, work::Task};
+use std::{path::Path, process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    sync::mpsc::UnboundedSender,
+    time::timeout,
+};
+
+const TAIL: usize = 16_384;
+
+async fn tail(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<String> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = pipe.read(&mut chunk).await?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.len() > TAIL {
+            buf.drain(..buf.len() - TAIL);
+        }
+    }
+    Ok(String::from_utf8_lossy(&buf).replace('\0', ""))
+}
+
+struct Compose<'a> {
+    stack: &'a Stack,
+    dir: &'a Path,
+    spec: Vec<u8>,
+    name: String,
+    progress: &'a UnboundedSender<String>,
+}
+
+impl Compose<'_> {
+    async fn call(&self, args: &[&str]) -> Result<String> {
+        let _ = self.progress.send(format!("Docker  /  {}", args.join(" ")));
+        let mut cmd = Command::new("docker");
+        cmd.env_clear();
+        for name in [
+            "HOME",
+            "PATH",
+            "DOCKER_HOST",
+            "DOCKER_CONFIG",
+            "XDG_RUNTIME_DIR",
+        ] {
+            if let Some(value) = std::env::var_os(name) {
+                cmd.env(name, value);
+            }
+        }
+        cmd.env("COMPOSE_PARALLEL_LIMIT", "3")
+            .args([
+                "compose",
+                "--ansi",
+                "never",
+                "--progress",
+                "plain",
+                "--project-name",
+                &self.name,
+                "--file",
+                "-",
+            ])
+            .args(args)
+            .current_dir(self.dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd.spawn().context("Start Docker Compose")?;
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(&self.spec).await?;
+        drop(input);
+        let out = child.stdout.take().unwrap();
+        let err = child.stderr.take().unwrap();
+        let (status, stdout, stderr) = timeout(Duration::from_secs(1000), async {
+            tokio::try_join!(child.wait(), tail(out), tail(err))
+        })
+        .await
+        .context("Docker Compose timed out")??;
+        let text = format!("{stderr}\n{stdout}").replace(&self.stack.key, "[redacted]");
+        ensure!(
+            status.success(),
+            "Docker {} failed\n{}",
+            args[0],
+            text.trim()
+        );
+        Ok(text.trim().to_owned())
+    }
+
+    async fn start(&self) -> Result<String> {
+        let result = self
+            .call(&[
+                "up",
+                "--build",
+                "--wait",
+                "--wait-timeout",
+                "90",
+                "--remove-orphans",
+            ])
+            .await;
+        if let Err(failure) = result {
+            let logs = self
+                .call(&["logs", "--tail", "36"])
+                .await
+                .unwrap_or_default();
+            bail!("{failure}\n{logs}");
+        }
+        self.call(&["ps", "--all"]).await
+    }
+
+    async fn test(&self) -> Result<String> {
+        self.call(&["down", "--volumes", "--remove-orphans"])
+            .await?;
+        let result = async {
+            self.start().await?;
+            self.call(&["exec", "-T", "api", "python", "/app/backend/check.py"])
+                .await
+        }
+        .await;
+        let cleanup = self
+            .call(&["down", "--volumes", "--remove-orphans", "--rmi", "local"])
+            .await;
+        let output = result?;
+        cleanup.context("Tests passed but test stack cleanup failed")?;
+        Ok(format!("Checks passed on a fresh Docker stack\n{output}"))
+    }
+}
+
+impl Stack {
+    async fn verify_web(&self) -> Result<()> {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(3))
+            .build()?;
+        for path in ["/", "/api/health"] {
+            let mut ok = false;
+            for _ in 0..10 {
+                if client
+                    .get(format!("{}{path}", self.address()))
+                    .send()
+                    .await
+                    .is_ok_and(|r| r.status().is_success())
+                {
+                    ok = true;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            ensure!(
+                ok,
+                "The web service did not serve {path}. Check its listener and API proxy."
+            );
+        }
+        Ok(())
+    }
+
+    pub async fn execute(
+        &self,
+        task: Task,
+        city: &Station,
+        tree: &Tree,
+        root: &Path,
+        progress: &UnboundedSender<String>,
+    ) -> Result<String> {
+        ensure!(
+            std::env::var("DOCKER_HOST").is_ok_and(|v| v.starts_with("unix://")),
+            "Set DOCKER_HOST to a local Docker socket"
+        );
+        let test = task == Task::Test;
+        let lifecycle = matches!(task, Task::Stop | Task::Discard | Task::Logs);
+        let spec = if lifecycle {
+            // Include all possible services so teardown still works after a graph edit.
+            let mut all = Station::workspace();
+            for role in station::project::Role::ALL {
+                all.apply(station::Command {
+                    revision: all.revision,
+                    edit: station::Edit::Dock(role),
+                })
+                .map_err(anyhow::Error::msg)?;
+            }
+            self.spec(&all, false)?
+        } else {
+            self.spec(city, test)?
+        };
+        let stage = tree.stage(root)?;
+        let mut docker = Compose {
+            stack: self,
+            dir: stage.path(),
+            spec: serde_json::to_vec(&spec)?,
+            name: if test {
+                format!("{}_qa", self.name)
+            } else {
+                self.name.clone()
+            },
+            progress,
+        };
+        match task {
+            Task::Build => {
+                let ps = docker.start().await?;
+                self.verify_web().await?;
+                Ok(format!("Running at {}\n{ps}", self.address()))
+            }
+            Task::Test => docker.test().await,
+            Task::Logs => docker.call(&["logs", "--tail", "70"]).await,
+            Task::Stop => {
+                docker.call(&["down", "--remove-orphans"]).await?;
+                Ok("Stack stopped. Project files and data retained.".into())
+            }
+            Task::Discard => {
+                let down = ["down", "--volumes", "--remove-orphans", "--rmi", "local"];
+                docker.call(&down).await?;
+                docker.name.push_str("_qa");
+                docker.call(&down).await?;
+                Ok("Build and its Docker volumes discarded. Architecture and requirements retained.".into())
+            }
+            _ => bail!("Choose a Docker operation"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn bounded_logs_retain_the_actual_error_at_the_end() {
+        let msg = "compile\n".repeat(TAIL) + "error\0!";
+        let out = tail(msg.as_bytes()).await.unwrap();
+        assert!(out.len() <= TAIL && out.ends_with("error!"));
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires Docker Compose. Validates the generated configuration without running a service."]
+    async fn compose_accepts_all_services_without_a_bind_mount() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let stack = Stack {
+            name: "terran_spec_check".into(),
+            port: 7778,
+            key: "testpassword".into(),
+        };
+        let mut city = Station::workspace();
+        for role in station::project::Role::ALL {
+            city.apply(station::Command {
+                revision: city.revision,
+                edit: station::Edit::Dock(role),
+            })
+            .unwrap();
+        }
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let compose = Compose {
+            stack: &stack,
+            dir: root.path(),
+            spec: serde_json::to_vec(&stack.spec(&city, false)?)?,
+            name: stack.name.clone(),
+            progress: &tx,
+        };
+        let text = compose.call(&["config"]).await?;
+        assert!(!text.contains("type: bind") && !text.contains(&stack.key));
+        assert!(text.contains("127.0.0.1"));
+        Ok(())
+    }
+}
