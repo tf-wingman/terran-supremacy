@@ -213,9 +213,19 @@ mod tests {
             &mut Microphone::default(),
             0.,
         );
+        d.voice = Some(Field::Instruction);
+        d.draft = Some("Keep the original photo visible".into());
+        assert!(d.attach_instruction());
         let focus = d.panel.pending.unwrap();
         assert_eq!(focus.job.subject, Some(1));
         assert_eq!(focus.job.module.as_deref(), Some("Gallery"));
-        assert_eq!(focus.instruction.as_deref(), Some("Compare images"));
+        assert_eq!(
+            d.spec.rule(focus.rule_index.unwrap()).unwrap().1,
+            "Compare images"
+        );
+        assert_eq!(
+            focus.instruction.as_deref(),
+            Some("Keep the original photo visible")
+        );
     }
 }

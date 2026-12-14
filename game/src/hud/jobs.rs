@@ -390,6 +390,22 @@ impl Glass {
             if let Some(note) = p.pending.as_ref().and_then(|r| r.instruction.as_ref()) {
                 body = format!("This run only   /   {note}");
             }
+            if let Some(request) = &p.pending
+                && let Some(i) = request.rule_index
+                && request.job.revision == s.revision
+                && let Some((page, text)) = d.spec.rule(i)
+            {
+                let rule = format!(
+                    "Rule {:02}   /   {}\n{text}",
+                    i + 1,
+                    shorten(&page.title, 38)
+                );
+                body = if request.instruction.is_none() {
+                    rule
+                } else {
+                    format!("{rule}\n\n{body}")
+                };
+            }
             if let Some(id) = p.pending.as_ref().and_then(|r| r.report_from.as_ref()) {
                 let description = runs.iter().find(|r| r.id == *id).map_or_else(
                     || "Earlier report".into(),

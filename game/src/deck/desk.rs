@@ -271,7 +271,11 @@ impl Desk {
         use station::work::Task;
         self.open_part(field, s, view);
         let focus = if let Field::Note(i) = field {
-            self.notes(s).get(i).cloned()
+            self.spec = station::project::Specification::read(s);
+            self.spec.locate(&self.rule_scope()).and_then(|at| {
+                let page = &self.spec.sections[at];
+                (i < page.rules.len()).then_some(page.first + i)
+            })
         } else {
             None
         };
@@ -286,7 +290,7 @@ impl Desk {
             .unwrap();
         self.panel.select(self.row, s.revision, self.scope);
         if let Some(request) = &mut self.panel.pending {
-            request.instruction = focus;
+            request.rule_index = focus;
         } else {
             self.design_row = None;
         }
@@ -836,8 +840,11 @@ mod tests {
         d.row = d.fields(&s).len() - 1;
         d.implement(Field::Note(0), &s, &mut view);
         assert_eq!(
-            d.panel.pending.as_ref().unwrap().instruction.as_deref(),
-            Some("Save drafts")
+            d.spec
+                .rule(d.panel.pending.as_ref().unwrap().rule_index.unwrap())
+                .unwrap()
+                .1,
+            "Save drafts"
         );
         d.cancel_assignment(&s);
         assert_eq!(d.fields(&s)[d.row], Field::Note(0));

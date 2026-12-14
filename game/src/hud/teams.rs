@@ -111,6 +111,11 @@ impl Glass {
                 )
             })
             .unwrap_or_else(|| {
+                if let Some(i) = t.request().rule_index
+                    && let Some((page, _)) = d.spec.rule(i)
+                {
+                    return format!("Rule {:02}   /   {}", i + 1, shorten(&page.title, 23));
+                }
                 if repair {
                     "Recent checks"
                 } else {
@@ -140,6 +145,7 @@ impl Glass {
         } else if repair
             || job.subject.is_none()
             || t.request().report_from.is_some()
+            || t.request().rule_index.is_some()
             || t.request().instruction.is_some()
         {
             format!(
