@@ -121,11 +121,11 @@ pub struct Launch {
 impl Launch {
     pub fn validate(&self) -> Result<(), &'static str> {
         if let Some(id) = &self.report_from
-            && (self.job.task != Task::Repair
+            && (!matches!(self.job.task, Task::Repair | Task::Implement)
                 || id.len() != 36
                 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
         {
-            return Err("Choose a completed check for the repair");
+            return Err("Choose a completed report that supports this action");
         }
         if let Some(note) = self.instruction.as_deref() {
             if !self.job.task.agent() {
@@ -518,6 +518,10 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(old.report_from, r.report_from);
+        r.job.task = Task::Implement;
+        assert!(r.validate().is_ok());
+        r.job.task = Task::Research;
+        assert!(r.validate().is_err());
         r.report_from = None;
         for text in [" ".into(), "x".repeat(501), "one\ntwo".into()] {
             r.instruction = Some(text);

@@ -109,6 +109,28 @@ impl Store {
         })
     }
 
+    /// Research is attached explicitly. Never turn a speculative finding into
+    /// a standing requirement or an automatic repair instruction.
+    pub async fn research(&self, key: &str) -> Result<String> {
+        let (revision, source, body) = sqlx::query_as::<_, (i64, String, String)>(
+            "SELECT revision, request->>'source', message FROM engineering.run
+             WHERE workspace_id=$1::text::uuid AND id::text=$2
+               AND request->>'task'='Research' AND status='Succeeded'
+               AND created_at > COALESCE(
+                 (SELECT max(created_at) FROM engineering.run WHERE workspace_id=$1::text::uuid
+                  AND request->>'task'='Discard' AND status='Succeeded'), '-infinity')",
+        )
+        .bind(&self.id)
+        .bind(key)
+        .fetch_optional(&self.db)
+        .await?
+        .context("Select a completed research report from this build")?;
+        ensure!(!body.trim().is_empty(), "Research report is empty");
+        Ok(format!(
+            "Research / R{revision} / source {source} / run {key}\n{body}"
+        ))
+    }
+
     pub async fn diagnostics(&self, selected: Option<&str>) -> Result<String> {
         let rows = sqlx::query_as::<_, (String,String)>(
             "SELECT concat(request->>'task',' / R',revision,' / ',status,' / source ',coalesce(request->>'source','unknown'),' / run ',id),right(message,CASE WHEN $2::text IS NULL THEN 6500 ELSE 16384 END) FROM engineering.run
@@ -322,12 +344,26 @@ mod tests {
                 && attached.contains(&input)
                 && !attached.contains("different test")
         );
+        assert!(store.research(&check).await.is_err());
+        job.task = Task::Research;
+        let research = store
+            .begin(&job, "Project", "Compare options", &input)
+            .await?;
+        assert!(store.research(&research).await.is_err());
+        store
+            .finish(&research, Status::Succeeded, "Owner plan", &[])
+            .await?;
+        let brief = store.research(&research).await?;
+        assert!(brief.contains("Owner plan") && brief.contains(&input));
+        assert!(store.diagnostics(Some(&research)).await.is_err());
+        assert!(!store.diagnostics(None).await?.contains("Owner plan"));
         job.task = Task::Discard;
         let discard = store.begin(&job, "Project", "", &input).await?;
         store
             .finish(&discard, Status::Succeeded, "Reset", &[])
             .await?;
         assert!(store.diagnostics(Some(&check)).await.is_err());
+        assert!(store.research(&research).await.is_err());
         Ok(())
     }
 }
