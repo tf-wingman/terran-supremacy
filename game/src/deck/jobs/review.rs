@@ -11,6 +11,7 @@ pub struct Reader {
     pub confirm: Option<Decision>,
     pub loading: bool,
     pub error: Option<String>,
+    pub picker: Option<usize>,
     files: Vec<usize>,
     saw_diff: bool,
 }
@@ -49,8 +50,16 @@ impl Reader {
             }
             _ => r.prompt.clone(),
         };
-        for line in text.lines() {
-            if self.tab == 1 && line.starts_with("--- ") {
+        for (n, line) in text.lines().enumerate() {
+            // Allow a web or desktop upgrade while an older server finishes its runs.
+            let boundary = if r.sections.is_empty() {
+                line.starts_with("--- ")
+            } else {
+                r.sections
+                    .get(self.files.len())
+                    .is_some_and(|f| f.line == n)
+            };
+            if self.tab == 1 && boundary {
                 self.files.push(self.lines.len());
             }
             if line.is_empty() {
@@ -77,6 +86,15 @@ impl Reader {
             );
         }
     }
+    pub fn current_file(&self) -> Option<usize> {
+        let report = self.report.as_ref()?;
+        if self.files.len() != report.run.files.len() {
+            return None;
+        }
+        self.files
+            .partition_point(|&line| line <= self.scroll as usize)
+            .checked_sub(1)
+    }
     pub fn can_apply(&self) -> bool {
         self.saw_diff
             && self
@@ -98,6 +116,24 @@ impl Reader {
         }
         if self.confirm.is_some() {
             return if p.cross { self.confirm.take() } else { None };
+        }
+        if let Some(row) = self.picker {
+            if p.cross {
+                self.scroll = self.files[row] as f32;
+                self.picker = None;
+            } else if p.triangle {
+                self.picker = None;
+            } else if p.x != 0 {
+                self.picker =
+                    Some((row as i32 + p.x * 10).clamp(0, self.files.len() as i32 - 1) as usize);
+            } else if p.y != 0 {
+                self.picker = Some((row as i32 + p.y).rem_euclid(self.files.len() as i32) as usize);
+            }
+            return None;
+        }
+        if p.triangle {
+            self.picker = self.current_file();
+            return None;
         }
         if p.x != 0 {
             self.tab = (self.tab as i32 + p.x).rem_euclid(TABS.len() as i32) as usize;
@@ -216,6 +252,9 @@ impl Jobs {
             return;
         }
         if !p.connected || p.circle || p.options {
+            if reader.picker.take().is_some() {
+                return;
+            }
             if reader.confirm.take().is_none() && (p.circle || p.options) {
                 panel.reader = None;
                 self.review.details = None;
@@ -307,6 +346,50 @@ mod tests {
         assert_eq!(r.lines[r.scroll as usize], "--- b");
         assert!(r.input(&x, 0.).is_none());
         assert!(matches!(r.input(&x, 0.), Some(Decision::Apply)));
+    }
+    #[test]
+    fn jump_to_the_indexed_file_after_wrapping_without_accepting_or_declining() {
+        let mut r = Reader::default();
+        let mut data = report(Status::Proposed);
+        data.diff.insert_str(12, "--- a comment\n");
+        data.sections = [("a", 0), ("b", 4)]
+            .into_iter()
+            .map(|(name, line)| station::work::Delta {
+                path: name.into(),
+                line,
+                added: 1,
+                removed: 0,
+            })
+            .collect();
+        r.open(data);
+        let toggle = Pad {
+            triangle: true,
+            ..default()
+        };
+        r.input(&toggle, 0.);
+        assert!(r.picker.is_none());
+        r.input(&Pad { x: 1, ..default() }, 0.);
+        r.input(&toggle, 0.);
+        assert_eq!(r.picker, Some(0));
+        r.input(
+            &Pad {
+                x: 1,
+                square: true,
+                ..default()
+            },
+            0.,
+        );
+        assert_eq!(r.picker, Some(1));
+        r.input(
+            &Pad {
+                cross: true,
+                ..default()
+            },
+            0.,
+        );
+        assert_eq!(r.lines[r.scroll as usize], "--- b");
+        assert_eq!(r.current_file(), Some(1));
+        assert!(r.picker.is_none() && r.confirm.is_none());
     }
     #[test]
     fn docker_operations_cannot_be_canceled() {
