@@ -356,7 +356,7 @@ fn setup(
         },
     ));
     #[cfg(feature = "webgl")]
-    camera.insert(Msaa::Off);
+    camera.insert((Msaa::Off, bevy::anti_alias::fxaa::Fxaa::default()));
     commands.spawn((
         Motion::Sun,
         DirectionalLight {

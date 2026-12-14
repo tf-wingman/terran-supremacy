@@ -108,6 +108,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     } else if finish< -0.5 {
         lit=paint*(0.47+0.32*light)+glint+vec3(0.055,0.133,0.184)*pow(bounce,4.);
     }
+#ifdef WEBGL2
+    // The fallback uses an LDR target. Roll off the shoulder here so small
+    // highlights do not burn through the wires and cell gaps before FXAA.
+    lit=lit/(1.+lit*0.82);
+#endif
     let scan=0.52+0.23*sin(15.*in.world_position.y-t*3.);
     return vec4(mix(lit,tint.rgb*(scan+fresnel+direct),tint.a),1.);
 }

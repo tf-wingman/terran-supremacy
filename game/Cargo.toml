@@ -7,7 +7,7 @@ license.workspace = true
 [features]
 default = ["webgpu"]
 webgpu = ["bevy/webgpu"]
-webgl = ["bevy/webgl2"]
+webgl = ["bevy/webgl2", "bevy/bevy_anti_alias"]
 
 [dependencies]
 station.workspace = true
