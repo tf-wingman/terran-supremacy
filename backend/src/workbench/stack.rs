@@ -19,13 +19,29 @@ Once built, disposable tests use a private Docker network with no external route
 
 pub struct Stack {
     pub name: String,
+    pub(super) host: std::net::Ipv4Addr,
     pub port: u16,
     pub(super) key: String,
 }
 
 impl Stack {
     pub fn address(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
+        format!("http://{}:{}", self.host, self.port)
+    }
+
+    /// A different port alone would share cookies. Each trial also gets a
+    /// different local address, Compose project and database credential.
+    pub(super) fn trial(&self) -> Self {
+        use sha2::{Digest, Sha256};
+        let mut key = Sha256::new();
+        key.update(b"terran-supremacy/trial/");
+        key.update(self.key.as_bytes());
+        Self {
+            name: format!("{}_trial", self.name),
+            key: format!("{:x}", key.finalize()),
+            host: std::net::Ipv4Addr::new(127, 0, 0, 2),
+            port: self.port.checked_add(1).unwrap_or(u16::MAX - 1),
+        }
     }
 
     pub fn spec(&self, city: &Station, testing: bool) -> Result<Value> {
@@ -86,7 +102,7 @@ impl Stack {
                     if role == Web {
                         ensure!(dependencies.contains(&Api), "Connect Web to API");
                         if !testing {
-                            entry["ports"] = json!([format!("127.0.0.1:{}:8080", self.port)]);
+                            entry["ports"] = json!([format!("{}:{}:8080", self.host, self.port)]);
                         }
                     } else {
                         entry["environment"] = json!({"MEDIA_DIR":"/media","WEB_URL":"http://web:8080","PYTHONUNBUFFERED":"1"});
@@ -128,6 +144,7 @@ mod tests {
     #[test]
     fn container_boundaries_follow_the_live_graph() {
         let stack = Stack {
+            host: std::net::Ipv4Addr::LOCALHOST,
             name: "test".into(),
             port: 7710,
             key: "test-secret".into(),
@@ -153,6 +170,14 @@ mod tests {
                 .count(),
             1
         );
+        let trial = stack.trial();
+        assert_eq!(trial.address(), "http://127.0.0.2:7711");
+        assert_ne!(stack.name, trial.name);
+        let copy = trial.spec(&city, false).unwrap();
+        assert_eq!(copy["services"]["web"]["ports"][0], "127.0.0.2:7711:8080");
+        assert_ne!(trial.key, stack.key);
+        assert!(!copy.to_string().contains(&stack.key));
+        assert_eq!(stack.trial().key, trial.key);
         let test = stack.spec(&city, true).unwrap();
         assert_eq!(test["networks"]["default"]["internal"], true);
         assert!(spec.get("networks").is_none());

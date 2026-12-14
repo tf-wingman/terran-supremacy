@@ -54,6 +54,7 @@ impl Desk {
     pub async fn open(store: Store, port: u16) -> Result<Arc<Self>> {
         ensure!(port >= 1024, "Choose a non-privileged application port");
         let stack = Stack {
+            host: std::net::Ipv4Addr::LOCALHOST,
             name: format!("terran_{}", store.id.replace('-', "")),
             port,
             key: store.database_key().await?,
@@ -86,6 +87,7 @@ impl Desk {
         Ok(Board {
             source: tree.fingerprint(),
             address: self.stack.address(),
+            trial_address: self.stack.trial().address(),
             available: super::docker::available(&tree),
             runs: self.store.history().await?,
             models,

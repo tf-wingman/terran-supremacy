@@ -333,6 +333,8 @@ pub struct Board {
     #[serde(default)]
     pub source: String,
     pub address: String,
+    #[serde(default)]
+    pub trial_address: String,
     /// Optional actions supported by this approved version.
     #[serde(default)]
     pub available: Vec<Task>,

@@ -769,6 +769,7 @@ mod tests {
         use station::project::Role::*;
         let tmp = tempfile::tempdir()?;
         let stack = Stack {
+            host: std::net::Ipv4Addr::LOCALHOST,
             name: format!("terran_suite_fixture_{}", std::process::id()),
             key: "suite-fixture".into(),
             port: 7400,
@@ -887,6 +888,7 @@ print('Ran 1 test')
             "INSERT INTO example DEFAULT VALUES;\n",
         )?;
         let stack = Stack {
+            host: std::net::Ipv4Addr::LOCALHOST,
             name: format!("terran_schema_fixture_{}", std::process::id()),
             key: "local-fixture".into(),
             port: 7400,
@@ -1010,6 +1012,7 @@ print('Ran 1 test')
 "#,
         )?;
         let stack = Stack {
+            host: std::net::Ipv4Addr::LOCALHOST,
             name: format!("terran_upgrade_fixture_{}", std::process::id()),
             port: 7400,
             key: "local-fixture".into(),
@@ -1092,6 +1095,7 @@ print('Ran 1 test')
     async fn compose_accepts_all_services_without_a_bind_mount() -> Result<()> {
         let root = tempfile::tempdir()?;
         let stack = Stack {
+            host: std::net::Ipv4Addr::LOCALHOST,
             name: "terran_spec_check".into(),
             port: 7778,
             key: "testpassword".into(),
