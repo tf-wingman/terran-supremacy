@@ -6,6 +6,85 @@ use crate::{
 };
 
 impl Glass {
+    /// Anchor the labels to the visible hulls. The arrows follow the same
+    /// physical path as the route's shuttles, including obstacle detours.
+    pub(super) fn diagram(&self, d: &Desk, data: &Readout) {
+        use crate::scene::Diagram;
+        let Some(diagram) = data.preview.diagram else {
+            return;
+        };
+        if d.panel.teams.is_some() || d.panel.reader.is_some() {
+            return;
+        }
+        let city = &data.city.0;
+        let (camera, pose) = *data.camera;
+        let mut occupied = vec![
+            Rect::from_min_max(pos2(0., 0.), pos2(512., self.h)),
+            Rect::from_min_max(pos2(self.w - 656., self.h - 216.), pos2(self.w, self.h)),
+        ];
+        if let Diagram::Route(link) = diagram
+            && let Some(path) = crate::shipyard::Route::plan(city, link, None)
+        {
+            let project = |p| camera.world_to_viewport(pose, p).ok().map(|v| v / self.k);
+            let mut offset = self
+                .p
+                .ctx()
+                .input(|i| (i.time * 47.).rem_euclid(54.) as f32);
+            for (a, b) in path.spans() {
+                let (Some(a), Some(b)) = (project(a), project(b)) else {
+                    continue;
+                };
+                let delta = b - a;
+                let len = delta.length();
+                if len < 0.5 || len > self.w {
+                    continue;
+                }
+                self.line(a.to_array(), b.to_array(), 6., ink(190));
+                self.line(a.to_array(), b.to_array(), 1.7, AMBER);
+                let v = delta / len;
+                let normal = v.perp();
+                while offset < len {
+                    let tip = a + v * offset;
+                    let tail = tip - v * 10.;
+                    let arrow = [
+                        (tail + normal * 5.).to_array(),
+                        tip.to_array(),
+                        (tail - normal * 5.).to_array(),
+                    ];
+                    self.path(&arrow, BASE, 5.);
+                    self.path(&arrow, MINT, 2.75);
+                    offset += 54.;
+                }
+                offset -= len;
+            }
+        }
+        for node in city.structures.iter().filter(|n| diagram.contains(n.id)) {
+            let Some(tip) = label_point(camera, pose, node) else {
+                continue;
+            };
+            let at = tip / self.k + Vec2::Y * 5.;
+            if at.x < 514. || at.x > self.w - 8. || at.y < 90. || at.y > self.h - 127. {
+                continue;
+            }
+            let title = match diagram {
+                Diagram::Route(link) => format!(
+                    "{}   /   {}",
+                    if link.from == node.id { "FROM" } else { "TO" },
+                    node.name
+                ),
+                _ => node.name.clone(),
+            };
+            self.marker(
+                at.x,
+                at.y,
+                &title,
+                diagram != Diagram::Project,
+                d.panel.counts_for(Some(node.id)),
+                &mut occupied,
+            );
+        }
+    }
+
     pub(super) fn desk(&self, d: &Desk, s: &Station) {
         if let Some(teams) = &d.panel.teams {
             self.teams(d, s, teams);

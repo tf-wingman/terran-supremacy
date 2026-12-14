@@ -1042,7 +1042,10 @@ fn draw(
                 ui.activity(&deck.desk.panel);
             }
         }
-        Page::Desk => ui.desk(&deck.desk, city),
+        Page::Desk => {
+            ui.diagram(&deck.desk, &data);
+            ui.desk(&deck.desk, city);
+        }
         Page::Wheel => ui.wheel(&deck, city, f),
         Page::Read | Page::Help => ui.reader(&mut deck),
         Page::Place => {
