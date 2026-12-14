@@ -1,9 +1,10 @@
 # Terran Supremacy
 
-**Draw a software architecture by building a station in orbit.** Fly through
-the system, dock a new service, connect it to a database and turn the design
-into a specification, plan or audit. One Bevy game runs on desktop and web.
-Both clients share a local PostgreSQL station through the same Rust service.
+**Build a software architecture as a city in orbit.** Each independently
+placeable station represents one service. Its modules describe what the
+service does. Transit bridges between stations show software dependencies.
+The same Bevy game runs on desktop and web. Both clients share a city
+through a local Rust server and PostgreSQL.
 
 ## Play
 
@@ -21,26 +22,34 @@ Both clients can use the same station at once.
 
 ## First flight
 
-Port Meridian plans berths for arriving ships. Its **Backend** tag identifies
-the software role. **Harbor Core** in the lower-left panel identifies the
-specific Rust service. The other tags distinguish the frontend, API, Postgres,
-SQLite, authentication, notifications, monitoring and queue.
+Port Meridian manages berth reservations. Five stations make up the starter
+city. The **User App** and **Admin App** both use **Harbor Core**, the Rust
+monolith. Harbor Core writes to **Postgres** and reads from **Redis**.
+The floating **Backend** tag gives its architectural role. Its name stays
+in the lower-left panel.
 
-1. Press **Cross** to inspect Harbor Core. Read its booking rule and follow
-   one of the listed relationships to its neighbor.
-2. Press **Square** and choose **Add structure**. Pick a type and technology.
-   Each structure has six docking directions. **L1 / R1** cycle open docks.
-   Use the left stick and triggers to place a structure anywhere in 3D.
-3. Read the proposed relationship below the preview. **Triangle** cycles
-   the relationship, including no route. **Square** reverses its direction.
-   **Cross** saves the structure and route in one edit. **Circle** cancels.
-4. Use **Cross → Add requirement** to attach a design note. Use **Square →
-   Draw route** to connect two existing systems. Light pulses travel from
-   the source to the destination.
-5. Press **Triangle**, select **Specify** and choose the subject or the
-   whole station under **Scope**. Confirm **Generate report**. Press
-   **Square** in the reader to export a new Markdown file under
-   `DIRECTIVES/SPECS/` in the configured project.
+1. Press **Cross** to inspect Harbor Core. Read its booking rule and review
+   the connected services. Press **Circle** to close the inspector.
+2. Choose **Square → Modules → Add module**. Pick a responsibility such as
+   **Accounts**. Preview a radar dish, solar array or cooling radiator with
+   **L1 / R1**. Use the right stick to orbit and hold **R2** for a close-up.
+   **Cross** installs the module and **Circle** discards the preview.
+3. Select an installed module to refit it or confirm removal. The station
+   grows or shrinks in place and keeps its routes. If there is too little
+   clearance for a new bay, move one of the neighboring stations first.
+4. To create an independent station, choose **Square → Add service**, pick
+   a family and choose its technology. **L1 / R1** cycle open docks on all
+   three axes. Use the left stick and triggers for free placement.
+5. **Triangle** cycles the proposed relationship, including no route.
+   **Square** reverses its direction. **Cross** saves the service and its
+   first route in one edit. **Circle** cancels.
+6. Use **Cross → Add requirement** to attach a design note or **Square →
+   Draw route** to link existing services. Light pulses and ferries travel
+   from the source toward the destination.
+7. Press **Triangle**, select **Specify** and choose the service or the
+   whole city under **Scope**. Confirm **Generate report**. Press **Square**
+   in the reader to export a new Markdown file under `DIRECTIVES/SPECS/`
+   in the configured project.
 
 ## Controls
 
@@ -49,13 +58,13 @@ SQLite, authentication, notifications, monitoring and queue.
 | Left stick | Fly and release the target lock |
 | Right stick | Orbit a locked target or look around in free flight |
 | L2 / R2 | Descend / ascend |
-| L1 / R1 | Focus the previous / next structure |
-| L3 | Focus the structure in the reticle |
+| L1 / R1 | Focus the previous / next service |
+| L3 | Focus the service in the reticle |
 | Cross | Focus or inspect |
-| Circle or D-pad up | Fit the entire station into view |
+| Circle or D-pad up | Fit the city into view |
 | D-pad left / right | Zoom out / in |
 | D-pad down | Toggle software tags |
-| Square | Add, move, connect or remove structures and routes |
+| Square | Build, refit, move or connect services |
 | Triangle | Open agent actions, or hold and flick the right stick to choose one |
 | R3 | Hide the HUD for cinematic flight. Press a face button to restore it |
 | Options | Background, runtime, report archive, flight manual and view settings |
@@ -67,22 +76,26 @@ controller touchpad are unnecessary for this loop.
 
 ## What the agent reads
 
-A station is a graph of structures and directed routes. Each structure has a
-stable ID, name, type, specialization and notes. A route records **Depends on**,
-**Reads from**, **Writes to** or **Publishes to**. Moving a structure keeps
-its ID, relationships and notes. Removing it also removes its routes. These
-edits only update the diagram.
+The city is a graph of services and directed routes. Each service has a stable
+ID, name, type, technology, notes and up to 16 internal modules. A route
+records **Depends on**, **Reads from**, **Writes to** or **Publishes to**.
+Moving a service preserves its identity and routes. Removing it removes its
+routes and modules from the diagram.
 
-| Structure | Available choices |
-| --- | --- |
-| Frontend | TypeScript, Slint, Electron |
-| Backend | Rust, Python, TypeScript, Go |
-| Database | PostgreSQL, SQLite |
-| Module | Authentication, scheduling, notifications, search, analytics, storage, payments, messaging, monitoring, AI |
+| Service | Technologies | Physical expansion per internal module |
+| --- | --- | --- |
+| Frontend | TypeScript, Slint, Electron | A boarding pier between the two terminal concourses |
+| Backend | Rust, Python, TypeScript, Go | A new section in the rotating wheel and a larger fixed docking track |
+| Database | PostgreSQL, Redis, SQLite | Another storage level with an exterior bay on alternating sides |
+
+Modules have no independent position or routes. For example, adding **Search**
+to the backend adds a section to that station. Building a separate search
+service creates another station that can have its own dependencies.
 
 `station/src/brief.rs` extracts the selected system, its incoming and outgoing
 routes, and the systems at the other ends. Station scope includes the entire
-graph. The prompt excludes positions, the backdrop and display aliases.
+graph. The agent sees module names under their owning services. Equipment,
+positions, the backdrop and display aliases stay out of the prompt.
 The station revision travels with the request and the archived result.
 
 | Action | Purpose | Export folder under `DIRECTIVES` |
@@ -102,15 +115,15 @@ configured provider. See `notes.md` for configuration and current limitations.
 
 ## Project status
 
-This build supports one shared station, up to 64 structures and 192 routes,
-and five animated backdrops. Choose a black hole, white hole, neutron star,
-Earth or the Sun. Construction saves on confirmation. The recent reports
+Each server hosts a shared city of up to 64 services and 192 routes.
+The game includes five animated backdrops. Choose a black hole, white hole,
+neutron star, Earth or the Sun. Construction saves on confirmation. The recent reports
 menu shows the last 24 reports.
 
 The longer-term design includes free-form speech, spoken responses, model
 selection, persistent agent conversations, code implementation and managed
 project databases. The terminal client is deferred. The current build uses
-preset notes and call signs and produces design documents. A Postgres module
+preset notes and call signs and produces design documents. A Postgres station
 in the station represents an architectural choice and never provisions or
 changes a project database.
 
