@@ -118,15 +118,15 @@ impl Glass {
             current.job.task.name()
         );
         let description = if current.status == Status::Running {
-            shorten(&current.activity, 56)
+            shorten(crate::deck::jobs::review::outcome(current), 56)
         } else if matches!(current.job.task, Task::Build | Task::Upgrade)
             && current.status == Status::Succeeded
         {
             p.board.address.clone()
         } else {
             format!(
-                "{} files in workspace   /   R{:03}",
-                p.board.files.len(),
+                "{}    /    R{:03}",
+                current.status.name(),
                 current.job.revision
             )
         };
@@ -290,12 +290,7 @@ impl Glass {
                         r.duration()
                     ),
                     {
-                        let activity = shorten(&r.activity, 100);
-                        let changes = if r.status == Status::Running {
-                            String::new()
-                        } else {
-                            format!("{} changed files   /   ", r.files.len())
-                        };
+                        let activity = crate::deck::jobs::review::outcome(r);
                         let hash = r.source.as_deref().map_or_else(
                             || "Untracked input".to_string(),
                             |id| {
@@ -310,7 +305,7 @@ impl Glass {
                                 )
                             },
                         );
-                        format!("{activity}\n{changes}{hash}")
+                        format!("{activity}\n{hash}")
                     },
                 )
             } else {

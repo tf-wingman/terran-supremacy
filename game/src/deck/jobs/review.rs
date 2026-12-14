@@ -3,6 +3,7 @@ use super::*;
 use station::work::{Decision, Report as Details};
 
 mod summary;
+pub(crate) use summary::outcome;
 
 #[derive(Default)]
 pub struct Reader {
@@ -11,16 +12,11 @@ pub struct Reader {
     pub scroll: f32,
     pub lines: Vec<String>,
     pub headings: Vec<usize>,
-    pub prose: bool,
     pub confirm: Option<Decision>,
     pub loading: bool,
     pub error: Option<String>,
-    pub picker: Option<usize>,
-    files: Vec<usize>,
-    saw_diff: bool,
 }
-pub const TABS: [&str; 3] = ["Summary", "Changes", "Input"];
-pub const WIDTH: usize = 105;
+pub const TABS: [&str; 2] = ["Outcome", "Impact"];
 
 impl Reader {
     pub fn open(&mut self, report: Details) {
@@ -29,74 +25,12 @@ impl Reader {
         self.reflow();
     }
     fn reflow(&mut self) {
-        self.lines.clear();
-        self.files.clear();
-        self.headings.clear();
-        self.prose = false;
-        let Some(r) = &self.report else {
-            return;
-        };
-        if self.tab == 0 && r.run.job.task.agent() && !r.message.trim().is_empty() {
-            self.prose = true;
-            (self.lines, self.headings) = summary::render(r, self.saw_diff);
-            return;
+        if let Some(r) = &self.report {
+            (self.lines, self.headings) = summary::render(r, self.tab == 1);
         }
-        let text = match self.tab {
-            0 if r.message.trim().is_empty() => r.run.activity.clone(),
-            0 => r.message.clone(),
-            1 => {
-                self.saw_diff |= r.run.status == Status::Proposed;
-                r.diff.clone()
-            }
-            _ => r.prompt.clone(),
-        };
-        for (n, line) in text.lines().enumerate() {
-            // Allow a web or desktop upgrade while an older server finishes its runs.
-            let boundary = if r.sections.is_empty() {
-                line.starts_with("--- ")
-            } else {
-                r.sections
-                    .get(self.files.len())
-                    .is_some_and(|f| f.line == n)
-            };
-            if self.tab == 1 && boundary {
-                self.files.push(self.lines.len());
-            }
-            if line.is_empty() {
-                self.lines.push(String::new());
-                continue;
-            }
-            for chunk in line
-                .replace('\t', "    ")
-                .chars()
-                .collect::<Vec<_>>()
-                .chunks(WIDTH)
-            {
-                self.lines.push(chunk.iter().collect());
-            }
-        }
-        if self.lines.is_empty() {
-            self.lines.push(
-                if self.tab == 1 {
-                    "No file changes."
-                } else {
-                    "No agent input for this operation."
-                }
-                .into(),
-            );
-        }
-    }
-    pub fn current_file(&self) -> Option<usize> {
-        let report = self.report.as_ref()?;
-        if self.files.len() != report.run.files.len() {
-            return None;
-        }
-        self.files
-            .partition_point(|&line| line <= self.scroll as usize)
-            .checked_sub(1)
     }
     pub fn can_apply(&self) -> bool {
-        self.saw_diff
+        self.tab == 1
             && self
                 .report
                 .as_ref()
@@ -143,35 +77,13 @@ impl Reader {
         if self.confirm.is_some() {
             return if p.cross { self.confirm.take() } else { None };
         }
-        if let Some(row) = self.picker {
-            if p.cross {
-                self.scroll = self.files[row] as f32;
-                self.picker = None;
-            } else if p.triangle {
-                self.picker = None;
-            } else if p.x != 0 {
-                self.picker =
-                    Some((row as i32 + p.x * 10).clamp(0, self.files.len() as i32 - 1) as usize);
-            } else if p.y != 0 {
-                self.picker = Some((row as i32 + p.y).rem_euclid(self.files.len() as i32) as usize);
-            }
-            return None;
-        }
-        if p.triangle {
-            self.picker = self.current_file();
-            return None;
-        }
         if p.x != 0 {
             self.tab = (self.tab as i32 + p.x).rem_euclid(TABS.len() as i32) as usize;
             self.scroll = 0.;
             self.reflow();
-        } else if p.cycle != 0 && (!self.files.is_empty() || self.headings.len() > 1) {
+        } else if p.cycle != 0 && self.headings.len() > 1 {
             let i = self.scroll as usize;
-            let marks = if self.prose {
-                &self.headings
-            } else {
-                &self.files
-            };
+            let marks = &self.headings;
             let target = if p.cycle > 0 {
                 marks.iter().find(|&&row| row > i).or(marks.first())
             } else {
@@ -277,9 +189,6 @@ impl Jobs {
             return;
         }
         if !p.connected || p.circle || p.options {
-            if reader.picker.take().is_some() {
-                return;
-            }
             if reader.confirm.take().is_none() && (p.circle || p.options) {
                 panel.reader = None;
                 self.review.details = None;
@@ -387,36 +296,36 @@ mod tests {
         assert_eq!(panel.counts_for(Some(3)), (0, 0));
     }
     #[test]
-    fn summary_navigation_preserves_the_original_input_and_changes() {
-        let mut r = Reader::default();
-        let mut draft = report(Status::Proposed);
-        draft.message = "# Overview\n\nFirst paragraph\n## Next steps\n- Verify".into();
-        draft.run.activity = "# Overview".into();
-        r.open(draft.clone());
-        assert_eq!(
-            r.lines.iter().filter(|s| s.as_str() == "Overview").count(),
-            1
-        );
-        r.input(
-            &Pad {
-                cycle: 1,
-                ..default()
-            },
-            0.,
-        );
-        assert_eq!(r.lines[r.scroll as usize], "Next steps");
-        assert!(!r.can_apply() && r.current_file().is_none());
-        assert_eq!(r.report.as_ref().unwrap().message, draft.message);
-        r.input(&Pad { x: 1, ..default() }, 0.);
-        assert!(r.can_apply() && !r.prose && r.headings.is_empty());
-        r.input(&Pad { x: 1, ..default() }, 0.);
-        assert_eq!(r.lines, [draft.prompt]);
+    fn no_review_tab_renders_raw_messages_paths_prompts_or_diffs() {
+        for status in [
+            Status::Proposed,
+            Status::Running,
+            Status::Failed,
+            Status::Succeeded,
+        ] {
+            for task in [Task::Implement, Task::Test, Task::Research, Task::Logs] {
+                let mut r = Reader::default();
+                let mut draft = report(status);
+                draft.run.job.task = task;
+                draft.run.files = vec!["frontend/SECRET.ts".into(), "backend/db/SECRET.sql".into()];
+                draft.run.activity = "SECRET".into();
+                draft.message = "SECRET".into();
+                draft.diff = "SECRET".into();
+                draft.prompt = "SECRET".into();
+                r.open(draft);
+                for _ in 0..TABS.len() {
+                    assert!(!r.lines.is_empty() && !r.lines.join(" ").contains("SECRET"));
+                    r.input(&Pad { x: 1, ..default() }, 0.);
+                }
+            }
+        }
     }
     #[test]
-    fn cross_requires_viewing_the_patch_and_separate_confirmation() {
+    fn impact_is_required_and_confirmed_separately() {
         let mut r = Reader::default();
-        r.open(report(Status::Proposed));
-        assert_eq!(r.report.as_ref().unwrap().run.duration(), "01:05");
+        let mut details = report(Status::Proposed);
+        details.run.files = vec!["frontend/web".into(), "backend/db/schema".into()];
+        r.open(details);
         let x = Pad {
             cross: true,
             ..default()
@@ -424,7 +333,7 @@ mod tests {
         assert!(r.input(&x, 0.).is_none() && r.confirm.is_none());
         r.input(&Pad { x: 1, ..default() }, 0.);
         assert!(r.can_apply());
-        assert_eq!(r.lines[2].chars().count(), WIDTH);
+        assert_eq!(r.lines[1], "Web    /    Postgres");
         r.input(
             &Pad {
                 cycle: 1,
@@ -432,53 +341,9 @@ mod tests {
             },
             0.,
         );
-        assert_eq!(r.lines[r.scroll as usize], "--- b");
+        assert_eq!(r.lines[r.scroll as usize], "Stored data");
         assert!(r.input(&x, 0.).is_none());
         assert!(matches!(r.input(&x, 0.), Some(Decision::Apply)));
-    }
-    #[test]
-    fn jump_to_the_indexed_file_after_wrapping_without_accepting_or_declining() {
-        let mut r = Reader::default();
-        let mut data = report(Status::Proposed);
-        data.diff.insert_str(12, "--- a comment\n");
-        data.sections = [("a", 0), ("b", 4)]
-            .into_iter()
-            .map(|(name, line)| station::work::Delta {
-                path: name.into(),
-                line,
-                added: 1,
-                removed: 0,
-            })
-            .collect();
-        r.open(data);
-        let toggle = Pad {
-            triangle: true,
-            ..default()
-        };
-        r.input(&toggle, 0.);
-        assert!(r.picker.is_none());
-        r.input(&Pad { x: 1, ..default() }, 0.);
-        r.input(&toggle, 0.);
-        assert_eq!(r.picker, Some(0));
-        r.input(
-            &Pad {
-                x: 1,
-                square: true,
-                ..default()
-            },
-            0.,
-        );
-        assert_eq!(r.picker, Some(1));
-        r.input(
-            &Pad {
-                cross: true,
-                ..default()
-            },
-            0.,
-        );
-        assert_eq!(r.lines[r.scroll as usize], "--- b");
-        assert_eq!(r.current_file(), Some(1));
-        assert!(r.picker.is_none() && r.confirm.is_none());
     }
     #[test]
     fn preparing_a_repair_keeps_the_chosen_module_and_requires_confirmation() {
