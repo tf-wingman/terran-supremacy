@@ -15,7 +15,7 @@ use bevy::{
     prelude::*,
 };
 pub use bridge::{Lane, joint};
-pub use data::vault_socket;
+pub use data::{vault_axis, vault_socket, vault_wing};
 pub use fittings::{PIVOT, fitting, mast};
 pub use frontend::{power_axis, power_length, power_wings, wing_socket};
 pub use routes::{Dock, Route, shuttle};
@@ -34,7 +34,6 @@ const FOIL: Paint = [0.95, 0.43, 0.035, -6.];
 const BRASS: Paint = [0.989, 0.54, 0.049, -8.];
 const ICE: Paint = [0.055, 0.91, 0.95, 3.4];
 const WARM: Paint = [1., 0.62, 0.084, 4.];
-const BLUE: Paint = [0.02, 0.46, 0.62, 2.6];
 const RED: Paint = [1., 0.027, 0.012, 6.];
 
 #[derive(Default)]
@@ -179,38 +178,6 @@ impl Yard {
     }
     fn panel(&mut self, p: Vec3, size: Vec3, c: Paint) {
         self.block(p, size, 0., c)
-    }
-    /// Shared adapter for a module roof, with landing guides and a turntable.
-    fn plinth(&mut self) {
-        self.panel(Vec3::Y * 0.455, Vec3::new(1.21, 0.069, 0.87), GRAPHITE);
-        for side in [-1., 1.] {
-            self.panel(
-                Vec3::new(side * 0.479, 0.5, 0.),
-                Vec3::new(0.19, 0.087, 0.938),
-                BRASS,
-            );
-            self.panel(
-                Vec3::new(side * 0.485, 0.55, 0.),
-                Vec3::new(0.14, 0.036, 0.38),
-                STEEL,
-            );
-            self.panel(
-                Vec3::new(side * 0.485, 0.58, 0.133),
-                Vec3::new(0.075, 0.025, 0.064),
-                ICE,
-            );
-        }
-        self.lathe(
-            Vec3::Y * 0.5,
-            &[
-                (0.005, 0.062, STEEL),
-                (0.309, 0.062, CERAMIC),
-                (0.369, 0.032, GRAPHITE),
-                (0.391, -0.033, GRAPHITE),
-                (0.005, -0.05, GRAPHITE),
-            ],
-            12,
-        );
     }
 }
 

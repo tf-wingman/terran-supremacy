@@ -92,6 +92,7 @@ struct Fleet {
     joint: Handle<Mesh>,
     mast: Handle<Mesh>,
     wings: [Handle<Mesh>; 2],
+    vault_wing: Handle<Mesh>,
     fittings: [Handle<Mesh>; 3],
     spans: [Handle<Mesh>; 4],
     rings: std::collections::HashMap<usize, Handle<Mesh>>,
@@ -191,18 +192,28 @@ impl Fleet {
                     self.equip(&mut frame, modules, &paint, kind);
                 });
             }
-            Kind::Frontend => {
+            Kind::Frontend | Kind::Database => {
+                let (wing, axis) = if kind == Kind::Frontend {
+                    (
+                        &self.wings[usize::from(count > 0)],
+                        shipyard::power_axis as fn(usize, f32) -> Vec3,
+                    )
+                } else {
+                    (
+                        &self.vault_wing,
+                        shipyard::vault_axis as fn(usize, f32) -> Vec3,
+                    )
+                };
                 for side in [-1., 1.] {
                     base.with_child((
                         Motion::Sun,
-                        Mesh3d(self.wings[usize::from(count > 0)].clone()),
+                        Mesh3d(wing.clone()),
                         paint.clone(),
-                        Transform::from_translation(shipyard::power_axis(count, side)),
+                        Transform::from_translation(axis(count, side)),
                     ));
                 }
                 self.equip(base, modules, &paint, kind);
             }
-            Kind::Database => self.equip(base, modules, &paint, kind),
         }
     }
 
@@ -370,6 +381,7 @@ fn setup(
         shuttle: meshes.add(shipyard::shuttle()),
         joint: meshes.add(shipyard::joint()),
         mast: meshes.add(shipyard::mast()),
+        vault_wing: meshes.add(shipyard::vault_wing()),
         wings: [true, false].map(|compact| meshes.add(shipyard::power_wings(compact))),
         fittings: Equipment::ALL.map(|gear| meshes.add(shipyard::fitting(gear))),
         // Reuse a unit corridor for each route type while the sticks are moving.

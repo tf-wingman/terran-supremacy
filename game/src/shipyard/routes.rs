@@ -39,7 +39,7 @@ impl Dock {
             }
             Kind::Database => {
                 let out = if delta.z < 0. { Vec3::NEG_Z } else { Vec3::Z };
-                return port(out * 1.232, out * 1.135);
+                return port(out * data::DOCK_Z, out * 1.135);
             }
             Kind::Backend => station::ring_radius(self.count),
         };
