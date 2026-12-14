@@ -155,6 +155,9 @@ impl Status {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Run {
     pub id: String,
+    /// Whole seconds spent in the worker. Stops on completion, before review.
+    #[serde(default)]
+    pub elapsed: u64,
     #[serde(default)]
     pub source: Option<String>,
     pub job: Job,
@@ -162,6 +165,12 @@ pub struct Run {
     pub status: Status,
     pub activity: String,
     pub files: Vec<String>,
+}
+
+impl Run {
+    pub fn duration(&self) -> String {
+        format!("{:02}:{:02}", self.elapsed / 60, self.elapsed % 60)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

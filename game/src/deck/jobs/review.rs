@@ -194,6 +194,7 @@ impl Review {
         let Some(current) = panel.board.runs.iter().find(|r| r.id == report.run.id) else {
             return;
         };
+        report.run.elapsed = current.elapsed;
         if current.status != report.run.status && self.decision.is_none() {
             let id = current.id.clone();
             self.show(panel, &id);
@@ -243,6 +244,7 @@ mod tests {
     fn report(status: Status) -> Details {
         Details {
             run: station::work::Run {
+                elapsed: 65,
                 source: None,
                 id: "run".into(),
                 job: Job {
@@ -267,6 +269,7 @@ mod tests {
     fn cross_requires_viewing_the_patch_and_separate_confirmation() {
         let mut r = Reader::default();
         r.open(report(Status::Proposed));
+        assert_eq!(r.report.as_ref().unwrap().run.duration(), "01:05");
         let x = Pad {
             cross: true,
             ..default()

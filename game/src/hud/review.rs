@@ -48,9 +48,10 @@ impl Glass {
             format!("{} FILES", run.files.len())
         };
         let tag = format!(
-            "R{:03}   /   {}   /   {}",
+            "R{:03}   /   {}   /   {}   /   {}",
             run.job.revision,
             run.status.name().to_uppercase(),
+            run.duration(),
             tail
         );
         self.text(

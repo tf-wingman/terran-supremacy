@@ -53,7 +53,10 @@ impl Glass {
             .unwrap_or(latest);
         let (status, color) = match current.status {
             Status::Running => (
-                format!("{running} ACTIVE    /    {waiting} TO REVIEW"),
+                format!(
+                    "{running} ACTIVE    /    {waiting} TO REVIEW    /    {}",
+                    current.duration()
+                ),
                 MINT,
             ),
             Status::Proposed => (format!("{waiting} TO REVIEW"), AMBER),
@@ -177,10 +180,11 @@ impl Glass {
                 (
                     r.job.task.name().into(),
                     format!(
-                        "R{:03}   /   {}   /   {}",
+                        "R{:03}   /   {}   /   {}   /   {}",
                         r.job.revision,
                         shorten(&r.scope, 22),
-                        r.status.name()
+                        r.status.name(),
+                        r.duration()
                     ),
                     {
                         let activity = shorten(&r.activity, 100);

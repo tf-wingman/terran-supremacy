@@ -12,6 +12,7 @@ pub struct Store {
 }
 
 const SUMMARY: &str = "SELECT jsonb_build_object('id', id, 'scope',scope, 'job',request,
+    'elapsed', greatest(0, floor(extract(epoch from coalesce(finished_at,now()) - created_at)))::bigint,
     'status',status, 'files',paths, 'activity',activity, 'source',request->>'source')
     FROM engineering.run WHERE workspace_id=$1::text::uuid";
 
@@ -261,6 +262,9 @@ mod tests {
         };
         let source = Tree::default().fingerprint();
         let id = store.begin(&job, "Project", "Test note", &source).await?;
+        sqlx::query("UPDATE engineering.run SET created_at=created_at-interval '65 seconds' WHERE id::text=$1")
+            .bind(&id).execute(&store.db).await?;
+        assert!(store.history().await?[0].elapsed >= 65);
         assert_eq!(store.report(&id).await?.run.source, Some(source));
         let mut tree = store.tree().await?;
         tree.set("demo.txt", Some("example".into()))?;
