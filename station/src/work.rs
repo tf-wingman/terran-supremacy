@@ -193,6 +193,17 @@ pub struct Report {
     pub message: String,
     pub prompt: String,
     pub diff: String,
+    #[serde(default)]
+    pub sections: Vec<Delta>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Delta {
+    pub path: String,
+    /// Zero-based, before visual line wrapping.
+    pub line: usize,
+    pub added: usize,
+    pub removed: usize,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

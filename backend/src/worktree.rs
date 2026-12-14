@@ -2,6 +2,7 @@
 //! exposed to the model. It proposes changes to an in-memory snapshot.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use station::work::Delta;
 use std::{
     collections::BTreeMap,
     fs,
@@ -232,30 +233,68 @@ impl Drop for Switch {
 }
 
 impl Change {
-    pub fn diff(&self) -> String {
-        let before = self.before.as_deref().unwrap_or("");
-        let after = self.after.as_deref().unwrap_or("");
-        similar::TextDiff::from_lines(before, after)
-            .unified_diff()
-            .header(
-                if self.before.is_some() {
-                    &self.path
+    // Compute the index from the original changes. A line of deleted SQL can
+    // itself look exactly like a file header in a unified diff.
+    pub fn render(changes: &[Self]) -> (String, Vec<Delta>) {
+        let mut patch = String::new();
+        let mut sections = Vec::with_capacity(changes.len());
+        let mut line = 0;
+        for change in changes {
+            let text = similar::TextDiff::from_lines(
+                change.before.as_deref().unwrap_or(""),
+                change.after.as_deref().unwrap_or(""),
+            );
+            let mut section = Delta {
+                path: change.path.clone(),
+                line,
+                added: 0,
+                removed: 0,
+            };
+            for op in text.iter_all_changes() {
+                match op.tag() {
+                    similar::ChangeTag::Insert => section.added += 1,
+                    similar::ChangeTag::Delete => section.removed += 1,
+                    similar::ChangeTag::Equal => (),
+                }
+            }
+            let name = |exists: bool| {
+                if exists {
+                    change.path.as_str()
                 } else {
                     "/dev/null"
-                },
-                if self.after.is_some() {
-                    &self.path
-                } else {
-                    "/dev/null"
-                },
-            )
-            .to_string()
+                }
+            };
+            let old = name(change.before.is_some());
+            let new = name(change.after.is_some());
+            let mut file = text.unified_diff().header(old, new).to_string();
+            if file.is_empty() {
+                // Creating or removing an empty file still needs a review row.
+                file = format!("--- {old}\n+++ {new}\n");
+            }
+            line += file.lines().count();
+            patch.push_str(&file);
+            sections.push(section);
+        }
+        (patch, sections)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_sections_preserve_empty_files_and_ignore_header_like_content() {
+        let old = with("a", "-- header\nkeep\n");
+        let mut new = with("a", "++ header\nkeep\nmore\n");
+        new.set("b", Some(String::new())).unwrap();
+        let (patch, index) = Change::render(&old.changes(&new));
+        assert_eq!(index.len(), 2);
+        assert_eq!((index[0].added, index[0].removed), (2, 1));
+        assert_eq!((index[1].added, index[1].removed), (0, 0));
+        assert_eq!(patch.lines().nth(index[1].line + 1), Some("+++ b"));
+        assert!(patch.contains("--- header\n+++ header"));
+    }
 
     #[test]
     fn source_fingerprints_are_order_independent_and_include_paths() {
@@ -303,7 +342,7 @@ mod tests {
         let a = with("frontend/app.ts", "hello");
         let b = with("backend/app.py", "world");
         let patch = root.changes(&a);
-        assert!(patch[0].diff().contains("+hello"));
+        assert!(Change::render(&patch).0.contains("+hello"));
         let merged = b.merge(&patch).unwrap();
         assert_eq!(merged.paths().count(), 2);
         assert!(merged.merge(&patch).is_err());

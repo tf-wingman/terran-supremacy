@@ -99,15 +99,13 @@ impl Store {
         let (prompt,message,Json(changes)) = sqlx::query_as::<_,(String,String,Json<Vec<Change>>)>(
             "SELECT prompt,message,patch FROM engineering.run WHERE workspace_id=$1::text::uuid AND id::text=$2")
             .bind(&self.id).bind(key).fetch_one(&self.db).await?;
-        let mut diff = String::new();
-        for change in changes {
-            diff.push_str(&change.diff());
-        }
+        let (diff, sections) = Change::render(&changes);
         Ok(Report {
             run,
             prompt,
             message,
             diff,
+            sections,
         })
     }
 

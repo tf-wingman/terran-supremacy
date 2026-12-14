@@ -262,6 +262,7 @@ mod tests {
             },
             message: "Review".into(),
             prompt: "Input".into(),
+            sections: vec![],
             diff: format!("--- a\n+++ a\n+{}\n--- b\n+++ b\n", "★".repeat(190)),
         }
     }
