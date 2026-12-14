@@ -271,6 +271,28 @@ impl Desk {
             f.home();
         }
     }
+    pub fn can_retarget(&self, s: &Station) -> bool {
+        use station::work::Task;
+        !s.structures.is_empty()
+            && !self.panel.busy
+            && self.panel.pending.as_ref().is_some_and(|r| {
+                matches!(r.job.task, Task::Implement | Task::Repair)
+                    && r.job.revision == s.revision
+                    && r.job.subject == self.scope
+                    && r.job.module.is_none()
+            })
+    }
+    fn retarget(&mut self, s: &Station, f: &mut Flight, step: i32) -> bool {
+        if !self.can_retarget(s) {
+            return false;
+        }
+        let action = self.row;
+        self.cycle(s, f, step);
+        self.row = action;
+        self.panel.pending.as_mut().unwrap().job.subject = self.scope;
+        self.panel.error = None;
+        true
+    }
     pub(super) fn move_row(&mut self, p: &Pad, len: usize) {
         let stick = p.left.y.abs() > 0.52;
         let step = if stick && !self.held {
@@ -376,6 +398,9 @@ impl Controls<'_, '_> {
             return;
         }
         if desk.panel.pending.is_some() || desk.panel.busy {
+            if p.cycle != 0 && desk.retarget(s, &mut self.view, p.cycle) {
+                return;
+            }
             if p.square
                 && desk
                     .panel
@@ -490,6 +515,44 @@ mod tests {
         d.cycle(&s, &mut Flight::default(), 1);
         assert_eq!(d.scope, Some(2));
         assert!(d.panel.module.is_none());
+    }
+    #[test]
+    fn narrowing_a_follow_up_preserves_the_report_and_voice_and_cannot_widen_a_module() {
+        use station::work::{Job, Launch, Task};
+        let mut s = Station::workspace();
+        s.apply(station::Command {
+            revision: s.revision,
+            edit: Edit::Dock(Role::Web),
+        })
+        .unwrap();
+        let mut d = Desk::default();
+        d.enter(None, &s);
+        d.row = 3;
+        d.panel.pending = Some(Launch {
+            job: Job {
+                revision: s.revision,
+                task: Task::Repair,
+                subject: None,
+                module: None,
+                model: "test".into(),
+                effort: "medium".into(),
+            },
+            report_from: Some("failure".into()),
+            instruction: Some("Keep the old palette".into()),
+        });
+        let mut f = Flight::default();
+        d.retarget(&s, &mut f, 1);
+        let r = d.panel.pending.as_ref().unwrap();
+        assert_eq!((d.scope, d.row, r.job.subject), (Some(1), 3, Some(1)));
+        assert_eq!(r.report_from.as_deref(), Some("failure"));
+        assert_eq!(r.instruction.as_deref(), Some("Keep the old palette"));
+        d.panel.pending.as_mut().unwrap().job.module = Some("Gallery".into());
+        d.retarget(&s, &mut f, 1);
+        assert_eq!(d.scope, Some(1));
+        let job = &mut d.panel.pending.as_mut().unwrap().job;
+        job.module = None;
+        job.revision -= 1;
+        assert!(!d.can_retarget(&s));
     }
     #[test]
     fn accepting_a_run_instruction_keeps_the_confirmation_open_without_changing_the_brief() {

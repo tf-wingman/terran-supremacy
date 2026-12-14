@@ -1,6 +1,30 @@
 use super::*;
 use crate::deck::{desk::Desk, jobs::Tab};
-use station::work::{Status, Task};
+use station::{
+    project::Role,
+    work::{Job, Status, Task},
+};
+
+fn change_scope(job: &Job, s: &Station) -> Option<String> {
+    if !matches!(job.task, Task::Implement | Task::Repair) {
+        return None;
+    }
+    let area = match job.subject {
+        None => match s.project.as_ref()?.services.len() {
+            0 => "All project files".into(),
+            1 => "One service and all shared files".into(),
+            count => format!("All {count} services and shared files"),
+        },
+        Some(id) => match &job.module {
+            Some(label) => format!("{}/", s.module_directory(id, label)?),
+            None => match s.role(id)? {
+                Role::Api => "backend/ except backend/db/".into(),
+                role => format!("{}/", role.directory()),
+            },
+        },
+    };
+    Some(format!("One agent    /    {area}"))
+}
 
 fn hint(task: Task) -> &'static str {
     match task {
@@ -228,6 +252,9 @@ impl Glass {
             return;
         }
         let mut warning = false;
+        let project_edit = p.pending.as_ref().is_some_and(|r| {
+            matches!(r.job.task, Task::Implement | Task::Repair) && r.job.subject.is_none()
+        });
         let (headline, caption, body) = if let Some(e) = &p.error {
             warning = true;
             ("Request failed".into(), "WORKBENCH".into(), e.clone())
@@ -287,7 +314,13 @@ impl Glass {
             .or_else(|| tasks.get(d.row).copied())
         {
             warning = matches!(task, Task::Discard | Task::Upgrade);
-            let label = if p.pending.is_some() {
+            let label = if project_edit {
+                match task {
+                    Task::Implement => "Implement across the whole project?",
+                    _ => "Fix failures across the whole project?",
+                }
+                .into()
+            } else if p.pending.is_some() {
                 format!("{}?", task.name())
             } else {
                 task.name().into()
@@ -304,6 +337,7 @@ impl Glass {
             };
             let mut body = hint(task).to_string();
             if task.agent()
+                && (p.pending.is_none() || task.read_only_agent())
                 && task != Task::Contract
                 && let Some(id) = d.scope
                 && let Some(label) = &p.module
@@ -338,6 +372,9 @@ impl Glass {
                     .into();
                 }
                 body = format!("Attached   /   {description}\n{body}");
+            }
+            if let Some(area) = p.pending.as_ref().and_then(|r| change_scope(&r.job, s)) {
+                body = format!("{area}\n{body}");
             }
             (
                 label,
@@ -382,7 +419,14 @@ impl Glass {
         if let Some(request) = &p.pending {
             if request.job.task.agent() {
                 let mut controls = vec![
-                    ("X", "Run"),
+                    (
+                        "X",
+                        if project_edit {
+                            "Run on whole project"
+                        } else {
+                            "Run"
+                        },
+                    ),
                     (
                         "S",
                         if request.instruction.is_some() {
@@ -392,6 +436,9 @@ impl Glass {
                         },
                     ),
                 ];
+                if d.can_retarget(s) {
+                    controls.push(("L1 R1", "Scope"));
+                }
                 if let Some(label) = crate::deck::jobs::teams::Teams::split_label(d, s) {
                     controls.push(("L3", label));
                 }
