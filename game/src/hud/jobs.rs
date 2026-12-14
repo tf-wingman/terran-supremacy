@@ -20,6 +20,9 @@ fn change_scope(job: &Job, s: &Station) -> Option<String> {
             count => format!("All {count} services and shared work"),
         },
         Some(id) => match &job.module {
+            Some(label) if s.role(id)?.module_root().is_none() => {
+                format!("{}    /    {label}    /    Shared store", s.get(id)?.name)
+            }
             Some(label) => format!("{}    /    {label}", s.get(id)?.name),
             None => format!("{} only", s.get(id)?.name),
         },
@@ -566,7 +569,7 @@ impl Glass {
             ];
             if p.tab == Tab::Codex && !d.modules(s).is_empty() {
                 legend.insert(1, ("L3", "Module"));
-                if p.module.is_none() && p.route.is_none() {
+                if d.can_split_modules(s) && p.module.is_none() && p.route.is_none() {
                     legend.insert(4, ("S", "Assign modules"));
                 }
             }

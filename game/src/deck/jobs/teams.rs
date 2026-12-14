@@ -35,7 +35,7 @@ impl Teams {
         }
         match job.subject {
             None if !s.project.as_ref()?.services.is_empty() => Some("Split by service"),
-            Some(_) if !d.modules(s).is_empty() => Some("Split by module"),
+            Some(_) if d.can_split_modules(s) => Some("Split by module"),
             _ => None,
         }
     }

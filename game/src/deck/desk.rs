@@ -193,13 +193,7 @@ impl Desk {
                         .map(Field::Route),
                 );
                 if let Some(n) = s.get(id) {
-                    fields.extend(
-                        n.modules
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, m)| s.module_directory(id, &m.name).is_some())
-                            .map(|(i, _)| Field::Installed(i)),
-                    );
+                    fields.extend((0..n.modules.len()).map(Field::Installed));
                 }
             } else {
                 fields.extend(
@@ -477,11 +471,14 @@ impl Desk {
         let Some(n) = self.scope.and_then(|id| s.get(id)) else {
             return vec![];
         };
-        n.modules
-            .iter()
-            .filter(|m| s.module_directory(n.id, &m.name).is_some())
-            .map(|m| m.name.as_str())
-            .collect()
+        n.modules.iter().map(|m| m.name.as_str()).collect()
+    }
+    pub fn can_split_modules(&self, s: &Station) -> bool {
+        self.scope.and_then(|id| s.get(id)).is_some_and(|n| {
+            n.modules
+                .iter()
+                .any(|m| s.module_directory(n.id, &m.name).is_some())
+        })
     }
     fn next_module(&mut self, s: &Station) {
         self.panel.route = None;
@@ -686,7 +683,7 @@ impl Controls<'_, '_> {
         }
         if p.center && matches!(desk.panel.tab, jobs::Tab::Brief | jobs::Tab::Codex) {
             if desk.modules(s).is_empty() {
-                sync.show("Choose a code service with named modules");
+                sync.show("Choose a service with named modules");
             } else {
                 desk.next_module(s);
             }
@@ -934,6 +931,38 @@ mod tests {
         assert_eq!(d.title(&s), "Web → API");
         d.cycle(&s, &mut Flight::default(), 1);
         assert!(d.panel.route.is_none() && d.notes(&s).is_empty());
+    }
+    #[test]
+    fn data_modules_are_browsable_and_keep_their_own_rules_without_splitting_writers() {
+        let mut s = Station::workspace();
+        for edit in [
+            Edit::Dock(Role::Postgres),
+            Edit::AddModule(
+                1,
+                Module {
+                    name: "Albums".into(),
+                    requirements: vec![],
+                    equipment: Equipment::Dish,
+                },
+            ),
+            Edit::ModuleNote(1, "Albums".into(), "Each album belongs to a project".into()),
+        ] {
+            s.apply(station::Command {
+                revision: s.revision,
+                edit,
+            })
+            .unwrap();
+        }
+        let mut d = Desk::default();
+        d.enter(Some(1), &s);
+        assert!(d.fields(&s).contains(&Field::Installed(0)));
+        assert!(!d.can_split_modules(&s));
+        d.next_module(&s);
+        assert_eq!(d.notes(&s), ["Each album belongs to a project"]);
+        d.read_spec(&s);
+        assert_eq!(d.show_in_design(&s), Field::Note(0));
+        assert_eq!(d.scope_name(&s), "Albums");
+        assert_eq!(d.bay(&s), Some((1, 0)));
     }
     #[test]
     fn cycling_modules_targets_both_voice_and_code_without_leaking_to_the_next_service() {
