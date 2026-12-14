@@ -83,9 +83,34 @@ pub fn prompt(
     Ok(message)
 }
 
+/// Resolve rule references against the same revision checked at launch.
+pub fn focus_rule(prompt: &mut String, city: &Station, index: usize) -> anyhow::Result<()> {
+    let spec = station::project::Specification::read(city);
+    let (page, rule) = spec
+        .rule(index)
+        .ok_or_else(|| anyhow::anyhow!("The selected requirement does not exist"))?;
+    let selected = serde_json::json!({"section":page.title,"rule":rule});
+    prompt.push_str(&format!("\n\nThe operator selected requirement {} from the accepted design. Prioritize this behavior within the assigned scope. Any one-run voice direction supplements the requirement.\n{selected}",index+1));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_selected_requirement_and_one_run_request_are_both_preserved() {
+        let mut s = Station::workspace();
+        s.apply(station::Command {
+            revision: 0,
+            edit: station::Edit::Requirement(None, "Share with consent".into()),
+        })
+        .unwrap();
+        let mut prompt = "Test a project switch".to_owned();
+        focus_rule(&mut prompt, &s, 0).unwrap();
+        assert!(prompt.contains("Test a project switch") && prompt.contains("Share with consent"));
+        assert!(focus_rule(&mut prompt, &s, 1).is_err());
+    }
     use station::{Command, Edit};
     #[test]
     fn both_teams_receive_the_same_directional_brief_without_duplicating_notes() {

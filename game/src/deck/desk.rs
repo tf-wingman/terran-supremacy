@@ -985,6 +985,7 @@ mod tests {
                 effort: "medium".into(),
             },
             report_from: Some("failure".into()),
+            rule_index: None,
             instruction: Some("Keep the old palette".into()),
         });
         let mut f = Flight::default();
@@ -1018,6 +1019,7 @@ mod tests {
                 model: "test".into(),
                 effort: "medium".into(),
             },
+            rule_index: None,
             instruction: None,
         });
         d.voice = Some(Field::Instruction);

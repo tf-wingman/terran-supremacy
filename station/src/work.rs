@@ -153,6 +153,10 @@ pub struct Job {
 pub struct Launch {
     #[serde(flatten)]
     pub job: Job,
+    /// A zero-based index in the accepted specification at job.revision.
+    /// Separate from the optional voice instruction and retained on splits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_index: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction: Option<String>,
     /// A specific report selected in Runs. Only the server resolves its text.
@@ -180,6 +184,9 @@ impl Launch {
                 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
         {
             return Err("Choose a completed report that supports this action");
+        }
+        if self.rule_index.is_some() && !self.job.task.agent() {
+            return Err("Choose a Codex action to use this requirement");
         }
         if let Some(note) = self.instruction.as_deref() {
             if !self.job.task.agent() {
@@ -574,6 +581,7 @@ mod tests {
                 effort: String::new(),
             },
             report_from: Some("a".repeat(36)),
+            rule_index: None,
             revise: false,
             instruction: None,
         };
@@ -847,10 +855,13 @@ mod tests {
             r.instruction = Some(text);
             assert!(r.validate().is_err());
         }
+        r.rule_index = Some(2);
         r.instruction = Some("Check exports".into());
         assert!(r.validate().is_ok());
         let v = serde_json::to_value(&r).unwrap();
         assert_eq!(v["instruction"], "Check exports");
+        assert_eq!(v["rule_index"], 2);
+        r.instruction = None;
         assert!(
             serde_json::to_value(&r.job)
                 .unwrap()

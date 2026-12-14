@@ -99,6 +99,7 @@ impl Desk {
         let Launch {
             job,
             instruction,
+            rule_index,
             report_from,
             revise,
         } = request;
@@ -209,6 +210,9 @@ impl Desk {
                 String::new()
             };
             let mut prompt = dispatch::prompt(&city, &job, &diagnostics, instruction.as_deref())?;
+            if let Some(index) = rule_index {
+                dispatch::focus_rule(&mut prompt, &city, index)?;
+            }
             if job.task == Task::Implement
                 && let Some(id) = report_from.as_deref()
             {

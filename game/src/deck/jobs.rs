@@ -238,6 +238,7 @@ impl Panel {
                 report_from: None,
                 revise: false,
                 instruction: None,
+                rule_index: None,
                 job: Job {
                     revision,
                     route: if task.agent() && task != Task::Contract {

@@ -58,6 +58,7 @@ impl Teams {
                     revision: s.revision,
                 },
                 instruction: None,
+                rule_index: None,
                 report_from: None,
                 revise: false,
             }
@@ -431,6 +432,7 @@ mod tests {
             let request = d.panel.pending.as_mut().unwrap();
             request.report_from = Some("12345678-1234-1234-1234-123456789abc".into());
             request.instruction = Some("Follow the report in your folder.".into());
+            request.rule_index = Some(2);
             let original = request.clone();
             jobs.action(&mut d, &s, &split);
             assert!(jobs.launched.is_none() && d.panel.pending.is_none());
@@ -464,6 +466,7 @@ mod tests {
                 assert!(r.job.subject.is_some());
                 assert_eq!(r.report_from, original.report_from);
                 assert_eq!(r.instruction, original.instruction);
+                assert_eq!(r.rule_index, original.rule_index);
             }
             assert!(
                 s.assignment(&requests[0].job)

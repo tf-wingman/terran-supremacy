@@ -63,6 +63,17 @@ impl Specification {
         spec
     }
 
+    /// Indexes only have meaning inside a specific design revision. A
+    /// section without rules occupies no indexes.
+    pub fn rule(&self, index: usize) -> Option<(&Section, &str)> {
+        let i = self
+            .sections
+            .partition_point(|s| s.first <= index)
+            .checked_sub(1)?;
+        let section = &self.sections[i];
+        Some((section, section.rules.get(index - section.first)?))
+    }
+
     pub fn locate(&self, scope: &RuleScope) -> Option<usize> {
         self.sections
             .iter()
@@ -118,6 +129,9 @@ mod tests {
         assert_eq!(spec.sections.len(), 5);
         let at = spec.locate(&RuleScope::Route(link)).unwrap();
         assert_eq!(spec.sections[at].first, 3);
+        assert_eq!(spec.rule(3).unwrap().1, "Send my selection");
+        assert_eq!(spec.rule(4).unwrap().0.scope, RuleScope::Route(link));
+        assert!(spec.rule(5).is_none());
         assert_eq!(spec.sections[at].title, "Web → API");
         assert_eq!(
             spec.sections[at].rules,
