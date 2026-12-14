@@ -1,8 +1,8 @@
-//! Backend stations are inhabited wheels. Corridors end on a fixed outer
-//! monorail. Everything above it travels together, including the module roofs.
+//! The backend's transfer level is assembled from straight truss sections.
+//! Each one ends at a pressure node and carries a radial docking port.
 use super::*;
 
-const PLANT: usize = 6;
+const PLANT: usize = 8;
 pub(super) const DOCK_RADIUS: f32 = 0.82;
 pub(super) const DOCK_HEIGHT: f32 = -0.84;
 
@@ -16,38 +16,63 @@ pub fn ring_socket(count: usize, index: usize) -> Transform {
         .with_rotation(Quat::from_rotation_y(a))
 }
 
+fn pitch(count: usize) -> f32 {
+    TAU / (PLANT + count) as f32
+}
+
+/// Quantize in wheel coordinates so a route lands on an actual port.
+pub(super) fn dock_direction(count: usize, dir: Vec3) -> Vec3 {
+    let tilt = Quat::from_rotation_x(station::RING_TILT);
+    let local = tilt.inverse() * dir;
+    let angle = local.x.atan2(local.z);
+    tilt * radial((angle / pitch(count)).round() * pitch(count))
+}
+
 pub(super) fn track(y: &mut Yard, count: usize) {
     let r = station::ring_radius(count);
+    let pitch = pitch(count);
+    let rail = r + 0.148;
+    let half = rail * (pitch * 0.5).tan();
     y.mount(Vec3::ZERO, Quat::from_rotation_x(station::RING_TILT), |y| {
-        y.lathe(
-            Vec3::Y * DOCK_HEIGHT,
-            &[
-                (r + 0.18, 0.17, STEEL),
-                (r + 0.72, 0.17, BRASS),
-                (r + 0.88, 0.09, GRAPHITE),
-                (r + 0.88, -0.01, WARM),
-                (r + 0.88, -0.052, SILVER),
-                (r + 0.74, -0.17, GRAPHITE),
-                (r + 0.22, -0.17, STEEL),
-                (r + 0.12, -0.055, BLUE),
-                (r + 0.12, 0.02, STEEL),
-            ],
-            160,
-        );
-        for j in 0..(PLANT + count) * 3 {
-            let a = j as f32 * TAU / ((PLANT + count) * 3) as f32;
-            y.block(
-                polar(r + 0.53, -1.015, a),
-                Vec3::new(0.21, 0.065, 0.46),
-                a,
-                SILVER,
-            );
-            y.block(
-                polar(r + 0.49, -1.056, a),
-                Vec3::new(0.14, 0.023, 0.18),
-                a,
-                if j % 3 == 0 { ICE } else { STEEL },
-            );
+        for i in 0..PLANT + count {
+            let a = i as f32 * pitch;
+            y.mount(polar(rail, DOCK_HEIGHT, a), Quat::from_rotation_y(a), |y| {
+                y.mount(-Vec3::X * half, Quat::from_rotation_z(-FRAC_PI_2), |y| {
+                    y.truss(half * 2., 0.334, 4);
+                    y.drum(Vec3::Y * half, 0.118, 2. * half, STEEL);
+                });
+                y.mount(Vec3::ZERO, Quat::from_rotation_x(FRAC_PI_2), |y| {
+                    y.drum(Vec3::Y * 0.206, 0.221, 0.624, STEEL);
+                    y.drum(Vec3::Y * 0.336, 0.246, 0.176, FOIL);
+                    y.drum(Vec3::Y * 0.493, 0.217, 0.179, GRAPHITE);
+                    let end = DOCK_RADIUS - 0.148 - 0.071;
+                    y.mount(Vec3::Y * end, Quat::IDENTITY, |y| y.hatch(0.243));
+                });
+                // Transfer shaft links the transverse tunnel to the pressure node.
+                y.drum(Vec3::new(half, 0.211, 0.), 0.194, 0.604, GRAPHITE);
+                y.drum(Vec3::new(half, 0.238, 0.), 0.217, 0.091, BRASS);
+                for side in [-1., 1.] {
+                    y.beam(
+                        Vec3::new(half * side, 0.108, 0.),
+                        Vec3::new(half * side * 0.427, 0.405, -0.282),
+                        0.058,
+                        0.061,
+                        SILVER,
+                    );
+                    y.beam(
+                        Vec3::new(half * side, 0.108, 0.),
+                        Vec3::new(half * side * 0.577, 0.413, 0.231),
+                        0.048,
+                        0.055,
+                        BRASS,
+                    );
+                    y.panel(
+                        Vec3::new(side * 0.183, 0.143, 0.486),
+                        Vec3::new(0.061, 0.036, 0.092),
+                        WARM,
+                    );
+                }
+            });
         }
     });
 }
@@ -317,6 +342,25 @@ impl Yard {
         for (z, len) in [(-0.295, 0.48), (0.19, 0.81)] {
             self.drum(Vec3::new(0., 0.62 + len * 0.5, z), 0.02, len, SILVER);
             self.drum(Vec3::new(0., 0.62 + len, z), 0.034, 0.061, RED);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corridors_end_on_the_nearest_discrete_capture_ring() {
+        let tilt = Quat::from_rotation_x(station::RING_TILT);
+        for n in 0..=station::MAX_MODULES {
+            for slot in 0..PLANT + n {
+                let a = slot as f32 * pitch(n);
+                for offset in [-0.49, 0., 0.49] {
+                    let target = tilt * radial(a + offset * pitch(n));
+                    assert!((dock_direction(n, target) - tilt * radial(a)).length() < 0.0001);
+                }
+            }
         }
     }
 }

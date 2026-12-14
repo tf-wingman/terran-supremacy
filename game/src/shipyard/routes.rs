@@ -24,8 +24,7 @@ impl Dock {
         }
     }
 
-    /// Leave the stationary docking rail radially before changing level.
-    /// The track is below the moving carriages, so even a steep link starts clear.
+    /// Leave from a radial transfer port before changing level.
     fn approach(self, other: Vec3, normal: Vec3) -> Vec<Vec3> {
         let delta = other - self.center;
         let port = |offset: Vec3, out: Vec3| vec![self.center + offset, self.center + offset + out];
@@ -45,7 +44,7 @@ impl Dock {
             Kind::Backend => station::ring_radius(self.count),
         };
         let planar = delta.reject_from_normalized(normal);
-        let dir = planar.normalize_or(Vec3::X);
+        let dir = backend::dock_direction(self.count, planar.normalize_or(Vec3::X));
         let track = self.center + normal * backend::DOCK_HEIGHT;
         let rim = track + dir * (r + backend::DOCK_RADIUS);
         let bend = track + dir * (r + 1.68);
@@ -218,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn starter_corridors_clear_the_entire_rotating_ring() {
+    fn starter_corridors_clear_the_pressure_ring() {
         for n in [0, 6, station::MAX_MODULES] {
             let mut city = station::Station::default();
             let hub = Dock::new(Vec3::ZERO, Kind::Backend, n);
@@ -242,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn a_vertical_connection_rises_outside_the_carriages() {
+    fn a_vertical_connection_rises_outside_the_ports() {
         let q = Quat::from_rotation_x(station::RING_TILT);
         let a = Dock::new(Vec3::ZERO, Kind::Backend, 4);
         for height in [-12., 12.] {
@@ -265,7 +264,8 @@ mod tests {
         for (end, at, dir) in [(a, 0., Vec3::X), (b, 1., Vec3::NEG_X)] {
             let p = end.center
                 + q * dock
-                + dir * (station::ring_radius(end.count) + backend::DOCK_RADIUS);
+                + backend::dock_direction(end.count, dir)
+                    * (station::ring_radius(end.count) + backend::DOCK_RADIUS);
             assert!(r.at(at).distance(p) < 0.001);
         }
         for i in 0..100 {
