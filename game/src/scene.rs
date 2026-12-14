@@ -448,10 +448,9 @@ fn build(
         );
     }
     for l in &s.links {
-        let (Some(a), Some(b)) = (s.get(l.from), s.get(l.to)) else {
+        let Some(route) = Route::plan(s, *l, None) else {
             continue;
         };
-        let route = Route::new(Dock::from(a), Dock::from(b)).avoiding(s, *l);
         for (start, end) in route.spans() {
             let lane = Lane(start, end, l.relation);
             if let Some(run) = lane.carriage() {
@@ -489,6 +488,27 @@ fn sky(city: Res<City>, draft: Res<Preview>, fleet: Res<Fleet>, mut skies: ResMu
     }
 }
 
+impl Ghost {
+    fn changed_routes(self, city: &Station) -> Vec<(Link, Route)> {
+        let id = self.moving.unwrap_or_else(|| city.next_structure_id());
+        let count = city.get(id).map_or(0, |n| n.modules.len());
+        let dock = Dock::new(self.position, self.kind, count);
+        let new_edge = self.attachment.map(|a| a.link(id));
+        city.links
+            .iter()
+            .copied()
+            .chain(new_edge)
+            .filter_map(|link| {
+                let next = Route::plan(city, link, Some((id, dock)))?;
+                let changed = link.from == id
+                    || link.to == id
+                    || Some(&next) != Route::plan(city, link, None).as_ref();
+                changed.then_some((link, next))
+            })
+            .collect()
+    }
+}
+
 fn preview(
     mut commands: Commands,
     city: Res<City>,
@@ -505,12 +525,16 @@ fn preview(
         commands.entity(entity).despawn();
     }
     let moving = draft.placement.and_then(|g| g.moving);
+    let routes = draft
+        .placement
+        .map(|g| g.changed_routes(&city.0))
+        .unwrap_or_default();
     for (built, mut visible) in &mut built {
         let affected = draft.workshop.is_some()
-            || moving.is_some_and(|id| match built {
-                Built::Structure(n) => *n == id,
-                Built::Span(l) => l.from == id || l.to == id,
-            });
+            || match built {
+                Built::Structure(n) => Some(*n) == moving,
+                Built::Span(l) => routes.iter().any(|(link, _)| link == l),
+            };
         *visible = if affected {
             Visibility::Hidden
         } else {
@@ -531,19 +555,8 @@ fn preview(
         } else {
             &fleet.invalid
         };
-        let mut show_route = |link: Link, id: Id| {
-            let endpoint = |end| {
-                if end == id {
-                    let count = city.0.get(end).map_or(0, |n| n.modules.len());
-                    Some(Dock::new(ghost.position, ghost.kind, count))
-                } else {
-                    city.0.get(end).map(Dock::from)
-                }
-            };
-            let (Some(from), Some(to)) = (endpoint(link.from), endpoint(link.to)) else {
-                return;
-            };
-            for (a, b) in Route::new(from, to).avoiding(&city.0, link).spans() {
+        for (link, route) in routes {
+            for (a, b) in route.spans() {
                 let delta = b - a;
                 commands.spawn((
                     Blueprint,
@@ -555,14 +568,6 @@ fn preview(
                         .with_scale(Vec3::new(0.83, delta.length() / 8., 0.83)),
                 ));
             }
-        };
-        if let Some(id) = ghost.moving {
-            for link in city.0.touching(id) {
-                show_route(*link, id)
-            }
-        } else if let Some(route) = ghost.attachment {
-            let id = city.0.next_structure_id();
-            show_route(route.link(id), id);
         }
         let mut base = commands.spawn((Blueprint, Transform::from_translation(ghost.position)));
         let modules = ghost
@@ -661,6 +666,41 @@ fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_an_unconnected_station_previews_the_detour_before_saving() {
+        let mut city = Station::default();
+        let link = Link {
+            from: 3,
+            to: 5,
+            relation: Relation::Reads,
+        };
+        city.links = vec![link];
+        city.structures.retain(|n| [1, 3, 5].contains(&n.id));
+        city.structures[0].position = [16., 0., 0.];
+        city.structures[1].position = [0., 0., 15.];
+        city.structures[2].position = [0., 0., -15.];
+        let ghost = Ghost {
+            position: Vec3::ZERO,
+            kind: Kind::Backend,
+            moving: Some(1),
+            anchor: None,
+            attachment: None,
+            valid: true,
+        };
+        let before = city.clone();
+        let draft = ghost.changed_routes(&city);
+        assert_eq!(city, before);
+        assert_eq!(draft.len(), 1);
+        city.apply(station::Command {
+            revision: city.revision,
+            edit: station::Edit::Move(1, [0.; 3]),
+        })
+        .unwrap();
+        assert_eq!(draft[0].1, Route::plan(&city, link, None).unwrap());
+        assert!(ghost.changed_routes(&city).is_empty());
+        assert_eq!(city.links, before.links);
+    }
 
     #[test]
     fn refits_stay_inside_each_service_site_at_both_solar_extremes() {

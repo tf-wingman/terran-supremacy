@@ -1,7 +1,7 @@
 //! Keep a bridge above, below or beside unrelated services. Work only on
 //! render coordinates: diverting a span never adds a dependency or port.
 use super::*;
-use station::{Link, Station};
+use station::{Id, Link, Station};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Site {
@@ -10,10 +10,10 @@ struct Site {
 }
 
 impl Site {
-    fn around(n: &Structure) -> Self {
-        let p = Vec3::from(n.position);
+    fn around(dock: Dock) -> Self {
+        let p = dock.center;
         // The outer rail carries a capsule 0.516 units off the tube axis.
-        let r = Vec3::from(n.clearance()) + Vec3::splat(0.82);
+        let r = Vec3::from(dock.kind.clearance(dock.count)) + Vec3::splat(0.82);
         Self {
             min: p - r,
             max: p + r,
@@ -109,23 +109,33 @@ fn bypass(a: Vec3, b: Vec3, sites: &[Site]) -> Option<[Vec3; 2]> {
 }
 
 impl Route {
-    pub fn avoiding(self, city: &Station, link: Link) -> Self {
+    /// Replace a single dock during construction. It can be an endpoint
+    /// of this dependency or a new obstacle for a completely different one.
+    pub fn plan(city: &Station, link: Link, proposal: Option<(Id, Dock)>) -> Option<Self> {
+        let endpoint = |id| match proposal {
+            Some((changed, dock)) if changed == id => Some(dock),
+            _ => city.get(id).map(Dock::from),
+        };
+        let route = Self::new(endpoint(link.from)?, endpoint(link.to)?);
         let sites = city
             .structures
             .iter()
-            .filter(|n| n.id != link.from && n.id != link.to)
-            .map(Site::around)
+            .filter(|n| !proposal.is_some_and(|(id, _)| n.id == id))
+            .map(|n| (n.id, Dock::from(n)))
+            .chain(proposal)
+            .filter(|(id, _)| *id != link.from && *id != link.to)
+            .map(|(_, dock)| Site::around(dock))
             .collect::<Vec<_>>();
-        let mut points = Vec::with_capacity(self.points.len());
-        for (a, b) in self.spans() {
+        let mut points = Vec::with_capacity(route.points.len());
+        for (a, b) in route.spans() {
             points.push(a);
             if let Some(turns) = bypass(a, b, &sites) {
                 points.extend(turns);
             }
         }
-        points.push(*self.points.last().unwrap());
+        points.push(*route.points.last()?);
         points.dedup_by(|a, b| a.distance_squared(*b) < 0.0001);
-        Self { points }
+        Some(Self { points })
     }
 }
 
@@ -146,23 +156,28 @@ mod tests {
             to: 5,
             relation: Relation::Reads,
         };
-        let ring = Site::around(&city.structures[0]);
+        let ring = Site::around(Dock::from(&city.structures[0]));
         let direct = Route::new(a, b);
-        let route = Route::new(a, b).avoiding(&city, link);
+        let route = Route::plan(&city, link, None).unwrap();
         assert_eq!(&direct.points[..2], &route.points[..2]);
         assert_eq!(route.points.last(), direct.points.last());
         assert!(route.spans().all(|(a, b)| !ring.crosses(a, b)));
-        let reverse = Route::new(b, a).avoiding(
+        let reverse = Route::plan(
             &city,
             Link {
                 from: 5,
                 to: 3,
                 ..link
             },
-        );
+            None,
+        )
+        .unwrap();
         assert!(route.points.iter().eq(reverse.points.iter().rev()));
         city.structures[0].position[0] = 12.;
-        assert_eq!(direct.points, Route::new(a, b).avoiding(&city, link).points);
+        assert_eq!(
+            direct.points,
+            Route::plan(&city, link, None).unwrap().points
+        );
     }
 
     #[test]

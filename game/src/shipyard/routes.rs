@@ -58,6 +58,7 @@ impl Dock {
     }
 }
 
+#[derive(PartialEq, Debug)]
 pub struct Route {
     points: Vec<Vec3>,
 }
