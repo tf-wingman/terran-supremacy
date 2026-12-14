@@ -112,7 +112,7 @@ impl Panel {
     pub fn tasks(&self) -> &'static [Task] {
         use Task::*;
         match self.tab {
-            Tab::Codex => &[Contract, Implement, Review, Repair],
+            Tab::Codex => &[Contract, Implement, Review, Repair, Shared],
             Tab::Docker => &[Build, Test, Logs, Stop, Discard],
             _ => &[],
         }
@@ -126,6 +126,10 @@ impl Panel {
     }
     fn select(&mut self, row: usize, revision: i64, scope: Option<Id>) {
         if let Some(&task) = self.tasks().get(row) {
+            if task == Task::Shared && (self.module.is_some() || scope.is_none()) {
+                self.error = Some("Select an entire code service with L1 or R1.".into());
+                return;
+            }
             if task.agent() && (self.model().is_none() || self.effort.is_empty()) {
                 self.error = Some("Codex unavailable. Check the local worker sign-in.".into());
                 return;
@@ -303,7 +307,7 @@ mod tests {
         assert_eq!(job.subject, Some(2));
         assert_eq!(job.module.as_deref(), Some("Calendar"));
         assert_eq!(job.effort, "medium");
-        panel.select(4, 5, Some(2));
+        panel.select(panel.tasks().len(), 5, Some(2));
         panel.update(board);
         panel.select(0, 5, Some(2));
         let job = panel.pending.take().unwrap();

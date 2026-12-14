@@ -9,6 +9,7 @@ pub enum Task {
     Implement,
     Review,
     Repair,
+    Shared,
     Build,
     Test,
     Logs,
@@ -23,6 +24,7 @@ impl Task {
             Self::Implement => "Implement",
             Self::Review => "Audit code",
             Self::Repair => "Fix failures",
+            Self::Shared => "Build shared code",
             Self::Build => "Build and start",
             Self::Test => "Run tests",
             Self::Logs => "Inspect logs",
@@ -34,13 +36,18 @@ impl Task {
     pub fn agent(self) -> bool {
         matches!(
             self,
-            Self::Contract | Self::Implement | Self::Review | Self::Repair
+            Self::Contract | Self::Implement | Self::Review | Self::Repair | Self::Shared
         )
     }
 
     pub fn writable(self, role: Option<Role>, path: &str) -> bool {
         match self {
             Self::Contract => path == "CONTRACT.md",
+            Self::Shared => role.is_some_and(|r| {
+                r.owns(path)
+                    && r.module_root()
+                        .is_some_and(|root| path != root && !path.starts_with(&format!("{root}/")))
+            }),
             Self::Implement | Self::Repair => role.is_none_or(|r| r.owns(path)),
             _ => false,
         }
@@ -159,8 +166,29 @@ pub enum Decision {
     Cancel,
 }
 
+impl Role {
+    pub fn module_root(self) -> Option<&'static str> {
+        match self {
+            Self::Web => Some("frontend/src/modules"),
+            Self::Api => Some("backend/modules"),
+            Self::Worker => Some("worker/modules"),
+            _ => None,
+        }
+    }
+}
+
 impl Station {
     pub fn assignment(&self, job: &Job) -> Result<Scope, &'static str> {
+        if job.task == Task::Shared
+            && (job.module.is_some()
+                || job
+                    .subject
+                    .and_then(|id| self.role(id))
+                    .and_then(Role::module_root)
+                    .is_none())
+        {
+            return Err("Select an entire code service for shared work");
+        }
         if job.revision != self.revision {
             return Err("Station changed. Review and retry");
         }
@@ -184,12 +212,7 @@ impl Station {
     /// Code modules can be developed independently. The data services keep
     /// a single schema and queue protocol under the owning team's control.
     pub fn module_directory(&self, id: Id, name: &str) -> Option<String> {
-        let prefix = match self.role(id)? {
-            Role::Web => "frontend/src/modules",
-            Role::Api => "backend/modules",
-            Role::Worker => "worker/modules",
-            _ => return None,
-        };
+        let prefix = self.role(id)?.module_root()?;
         let modules = &self.get(id)?.modules;
         let slug = |label: &str| {
             label
@@ -359,6 +382,10 @@ mod tests {
     }
     #[test]
     fn planner_and_auditor_cannot_edit_sources() {
+        assert!(Task::Shared.writable(Some(Role::Web), "frontend/src/index.tsx"));
+        assert!(!Task::Shared.writable(Some(Role::Web), "frontend/src/modules/schedule/Page.tsx"));
+        assert!(!Task::Shared.writable(Some(Role::Web), "backend/server.py"));
+        assert!(!Task::Shared.writable(None, "frontend/index.html"));
         assert!(Task::Contract.writable(None, "CONTRACT.md"));
         assert!(!Task::Contract.writable(None, "frontend/index.html"));
         assert!(!Task::Review.writable(None, "CONTRACT.md"));

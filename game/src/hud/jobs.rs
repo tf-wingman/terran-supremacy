@@ -10,6 +10,9 @@ fn hint(task: Task) -> &'static str {
         Task::Implement => {
             "Create or extend the software described by the station and its accepted notes. Review the proposed files before applying them."
         }
+        Task::Shared => {
+            "Choose Web, API or Worker. Build the shared interfaces and integration code. Module folders are reserved for their assigned teams."
+        }
         Task::Review => {
             "Check code against the station and recent diagnostics. Produce findings without changing files."
         }
