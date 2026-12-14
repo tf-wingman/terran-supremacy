@@ -156,6 +156,7 @@ pub struct Command {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum Edit {
+    Dock(project::Role),
     ProjectName(String),
     Requirement(Option<Id>, String),
     Forget(Option<Id>, usize),
@@ -361,6 +362,7 @@ impl Station {
     }
     fn edit(&mut self, edit: Edit) -> Result<(), &'static str> {
         match edit {
+            Edit::Dock(role) => return self.dock(role),
             Edit::Sky(sky) => self.sky = sky,
             Edit::Attach(kind, specialization, position, attachment) => {
                 self.require(attachment.anchor)?;
@@ -444,6 +446,9 @@ impl Station {
             }
             Edit::Remove(id) => {
                 self.require(id)?;
+                if let Some(project) = &mut self.project {
+                    project.services.retain(|_, node| *node != id);
+                }
                 self.structures.retain(|s| s.id != id);
                 self.links.retain(|l| l.from != id && l.to != id);
             }
