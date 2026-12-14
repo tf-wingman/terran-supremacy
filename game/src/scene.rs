@@ -3,6 +3,7 @@ use bevy::{
     asset::embedded_asset, core_pipeline::tonemapping::Tonemapping, prelude::*,
     render::render_resource::AsBindGroup, shader::ShaderRef,
 };
+use bevy_picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use station::{Equipment, Id, Kind, Link, Module, Relation, Sky, Station};
 
 #[derive(Resource, Default)]
@@ -191,6 +192,12 @@ impl Plugin for ScenePlugin {
                 MaterialPlugin::<Hull>::default(),
             ))
             .add_systems(Startup, setup)
+            .add_systems(
+                PostUpdate,
+                reticle
+                    .after(TransformSystems::Propagate)
+                    .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+            )
             .add_systems(
                 Update,
                 (build, preview, sky).chain().after(crate::deck::DeckInput),
@@ -444,6 +451,46 @@ fn preview(
     }
 }
 
+/// Hit the actual station skin, then walk back to its one software service.
+/// A shuttle or a corridor can cross the reticle without stealing focus.
+fn reticle(
+    mut flight: ResMut<crate::flight::Flight>,
+    preview: Res<Preview>,
+    camera: Single<&GlobalTransform, With<Camera3d>>,
+    built: Query<&Built>,
+    parents: Query<&ChildOf>,
+    mut meshes: MeshRayCast,
+) {
+    if preview.workshop.is_some() || preview.placement.is_some() {
+        return;
+    }
+    if flight.locked && !flight.overview {
+        flight.aim = None;
+        return;
+    }
+    let owner = |mut entity: Entity| loop {
+        if let Ok(b) = built.get(entity) {
+            return match b {
+                Built::Structure(id) => Some(*id),
+                Built::Span(_) => None,
+            };
+        }
+        entity = parents.get(entity).ok()?.parent();
+    };
+    let filter = |entity| owner(entity).is_some();
+    let settings = MeshRayCastSettings::default()
+        .with_visibility(RayCastVisibility::Visible)
+        .with_filter(&filter);
+    let ray = Ray3d::new(camera.translation(), camera.forward());
+    flight.aim = meshes
+        .cast_ray(ray, &settings)
+        .first()
+        .and_then(|(hit, _)| owner(*hit));
+    if !flight.locked {
+        flight.selected = flight.aim;
+    }
+}
+
 fn animate(
     time: Res<Time>,
     camera: Single<&Transform, With<Camera3d>>,
@@ -480,6 +527,61 @@ fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reticle_selects_the_owning_service_through_the_wheel_and_over_its_rim() {
+        use bevy::{camera::primitives::MeshAabb, ecs::system::RunSystemOnce};
+        bevy::tasks::ComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Preview>();
+        world.init_resource::<crate::flight::Flight>();
+        world.resource_mut::<crate::flight::Flight>().locked = false;
+        let camera = world
+            .spawn((
+                Camera3d::default(),
+                GlobalTransform::from(
+                    Transform::from_xyz(0., 12., 0.).looking_at(Vec3::ZERO, Vec3::Z),
+                ),
+            ))
+            .id();
+        let ring = world.spawn(Built::Structure(1)).id();
+        let build = |world: &mut World, mesh: Mesh, p: Vec3| {
+            let aabb = mesh.compute_aabb().unwrap();
+            let h = world.resource_mut::<Assets<Mesh>>().add(mesh);
+            world
+                .spawn((
+                    Mesh3d(h),
+                    aabb,
+                    GlobalTransform::from_translation(p),
+                    InheritedVisibility::VISIBLE,
+                    ViewVisibility::default(),
+                ))
+                .id()
+        };
+        let mesh = build(&mut world, shipyard::habitat(8), Vec3::ZERO);
+        world.entity_mut(mesh).insert(ChildOf(ring));
+        let distant = build(
+            &mut world,
+            shipyard::structure(Kind::Database, 2),
+            -Vec3::Y * 8.,
+        );
+        world.entity_mut(distant).insert(Built::Structure(2));
+        let shuttle = build(&mut world, shipyard::shuttle(), Vec3::Y * 4.);
+        world
+            .entity_mut(shuttle)
+            .insert(Built::Span(station::Station::default().links[0]));
+        world.run_system_once(reticle).unwrap();
+        assert_eq!(world.resource::<crate::flight::Flight>().selected, Some(2));
+        let p = shipyard::ring_socket(8, 0).translation;
+        let mount = build(&mut world, shipyard::fitting(Equipment::Dish), p);
+        world.entity_mut(mount).insert(ChildOf(mesh));
+        world.entity_mut(camera).insert(GlobalTransform::from(
+            Transform::from_translation(p + Vec3::Y * 9.).looking_at(p, Vec3::Z),
+        ));
+        world.run_system_once(reticle).unwrap();
+        assert_eq!(world.resource::<crate::flight::Flight>().selected, Some(1));
+    }
 
     #[test]
     fn close_up_follows_each_bay_in_its_family() {

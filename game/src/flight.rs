@@ -334,22 +334,6 @@ pub fn track(
     let target = rig.position();
     pose.translation = pose.translation.lerp(target, fraction);
     pose.rotation = pose.rotation.slerp(rig.rotation(), fraction);
-    let mut closest = 0.0f32;
-    rig.aim = None;
-    for s in &city.0.structures {
-        let p = Vec3::from(s.position) - pose.translation;
-        let offset = p.reject_from_normalized(*pose.forward()).length();
-        if p.dot(*pose.forward()) > 0. && offset < s.kind.radius().max(p.length() * 0.037) {
-            let score = 1. / (offset + 0.03 * p.length() + 0.1);
-            if score > closest {
-                rig.aim = Some(s.id);
-                closest = score
-            }
-        }
-    }
-    if !rig.locked {
-        rig.selected = rig.aim
-    }
 }
 
 pub struct FlightPlugin;
