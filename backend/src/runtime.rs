@@ -1,4 +1,5 @@
 //! On-demand adapters for local coding tools. No model is contacted at startup.
+pub mod worker;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{env, path::Path, process::Stdio, time::Duration};
@@ -20,14 +21,28 @@ impl Rpc {
         self.input.flush().await?;
         Ok(())
     }
-    async fn next(&mut self) -> Result<Value> {
+    async fn receive(&mut self) -> Result<Value> {
         let line = self
             .output
             .next_line()
             .await?
             .context("Codex disconnected")?;
         let frame: Value = serde_json::from_str(&line)?;
-        ensure!(frame.get("error").is_none(), "Codex reported an RPC error");
+        if let Some(error) = frame.get("error") {
+            bail!(
+                "Codex RPC: {}",
+                error["message"]
+                    .as_str()
+                    .unwrap_or("unexpected response")
+                    .chars()
+                    .take(340)
+                    .collect::<String>()
+            );
+        }
+        Ok(frame)
+    }
+    async fn next(&mut self) -> Result<Value> {
+        let frame = self.receive().await?;
         ensure!(
             !(frame.get("method").is_some() && frame.get("id").is_some()),
             "Codex asked for additional permissions"

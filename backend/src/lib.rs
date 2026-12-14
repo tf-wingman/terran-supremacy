@@ -1,6 +1,6 @@
 //! Loopback-only local service for Terran Supremacy.
 mod reports;
-mod runtime;
+pub mod runtime;
 mod voice;
 pub mod worktree;
 use axum::{
