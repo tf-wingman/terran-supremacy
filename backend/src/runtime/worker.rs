@@ -202,22 +202,8 @@ impl Worker {
                 let name = p["tool"].as_str().context("Missing project tool")?;
                 let args = &p["arguments"];
                 let response = editor.execute(name, args);
-                let detail = args["path"]
-                    .as_str()
-                    .unwrap_or("")
-                    .chars()
-                    .take(100)
-                    .collect::<String>();
-                let _ = progress.send(format!(
-                    "{} {detail}{}",
-                    name.trim_start_matches("project_"),
-                    if response.is_err() {
-                        " · rejected"
-                    } else {
-                        ""
-                    }
-                ));
                 let success = response.is_ok();
+                let _ = progress.send(editor.activity(name, args, success));
                 let text = response.unwrap_or_else(|e| e.to_string());
                 self.rpc
                     .send(json!({"id":id,"result":{

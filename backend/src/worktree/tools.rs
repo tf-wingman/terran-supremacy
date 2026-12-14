@@ -53,6 +53,34 @@ pub fn definitions(task: Task) -> Vec<Value> {
 }
 
 impl Editor {
+    pub fn activity(&self, name: &str, args: &Value, success: bool) -> String {
+        let path = args["path"].as_str().filter(|s| super::valid(s));
+        if name == "project_read"
+            && !success
+            && let Some(p) = path
+            && self.tree.read(p).is_none()
+        {
+            return format!(
+                "No existing file   /   {}",
+                p.chars().take(90).collect::<String>()
+            );
+        }
+        let action = match name {
+            "project_files" => "List files",
+            "project_search" => "Search source",
+            "project_write" => "Write",
+            "project_read" => "Read",
+            "project_edit" => "Edit",
+            "project_remove" => "Remove",
+            _ => "Project action",
+        };
+        let status = if success { "" } else { " · rejected" };
+        let detail = path
+            .map(|p| format!(" {}", p.chars().take(90).collect::<String>()))
+            .unwrap_or_default();
+        format!("{action}{detail}{status}")
+    }
+
     pub fn execute(&mut self, name: &str, args: &Value) -> Result<String> {
         let field = |k: &str| args[k].as_str().with_context(|| format!("Expected {k}"));
         match name {
@@ -130,6 +158,31 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn show_missing_reads_separately_and_omit_untrusted_arguments() {
+        let e = Editor {
+            tree: Tree::default(),
+            scope: Scope::Project,
+            task: Task::Contract,
+        };
+        let req = json!({"path":"CONTRACT.md"});
+        assert_eq!(
+            e.activity("project_read", &req, false),
+            "No existing file   /   CONTRACT.md"
+        );
+        assert!(
+            e.activity("project_write", &req, false)
+                .ends_with("rejected")
+        );
+        assert_eq!(
+            e.activity("project_read", &json!({"path":"../private"}), false),
+            "Read · rejected"
+        );
+        assert_eq!(
+            e.activity("project_search", &json!({"text":"private"}), true),
+            "Search source"
+        );
+    }
     #[test]
     fn role_checks_do_not_rely_on_the_prompt() {
         let mut e = Editor {
