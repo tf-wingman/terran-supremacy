@@ -17,7 +17,7 @@ use bevy::{
 pub use bridge::{Lane, joint};
 pub use data::vault_socket;
 pub use fittings::{PIVOT, fitting, mast};
-pub use frontend::wing_socket;
+pub use frontend::{power_axis, power_length, power_wings, wing_socket};
 pub use routes::{Dock, Route, shuttle};
 use station::{Kind, Relation};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};

@@ -82,18 +82,17 @@ fn label_point(camera: &Camera, view: &GlobalTransform, node: &Structure) -> Opt
         Kind::Frontend => {
             let half = count as f32 * station::WING_PITCH * 0.5;
             for side in [-1., 1.] {
-                // The tips sweep aft. Projecting the corners of an enclosing
-                // rectangle would put the label well beyond the shuttle slips.
-                for (x, y, z) in [
-                    (5.54, 1.08, -2.41),
-                    (4.53, -1.33, -0.39),
-                    (1.74, -0.39, 3.25),
-                    (1.25, 1.13, 0.66),
-                    (0.93, -1.03, -3.138),
-                    (0., -0.461, 2.71),
-                ] {
-                    include(Vec3::new(side * (half + x), y, z));
+                // Bound both extremes of the solar drive, plus the airlocks.
+                let axis = crate::shipyard::power_axis(count, side);
+                let wing = crate::shipyard::power_length(count == 0);
+                for angle in [-0.74, -1.] {
+                    let tip = Quat::from_rotation_x(angle) * Vec3::Y * wing;
+                    let edge = axis + Vec3::X * side * 1.73;
+                    include(edge + tip);
+                    include(edge - tip);
                 }
+                include(Vec3::new(side * (half + 0.95), -0.46, 2.28));
+                include(Vec3::new(side * (half + 0.95), -1.17, -0.32));
                 if count > 0 {
                     include(Vec3::new(side * half, 2.14, 1.84));
                 }

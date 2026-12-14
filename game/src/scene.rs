@@ -91,6 +91,7 @@ struct Fleet {
     shuttle: Handle<Mesh>,
     joint: Handle<Mesh>,
     mast: Handle<Mesh>,
+    wings: [Handle<Mesh>; 2],
     fittings: [Handle<Mesh>; 3],
     spans: [Handle<Mesh>; 4],
     rings: std::collections::HashMap<usize, Handle<Mesh>>,
@@ -176,7 +177,18 @@ impl Fleet {
                     self.equip(&mut frame, modules, &paint, kind);
                 });
             }
-            Kind::Frontend | Kind::Database => self.equip(base, modules, &paint, kind),
+            Kind::Frontend => {
+                for side in [-1., 1.] {
+                    base.with_child((
+                        Motion::Sun,
+                        Mesh3d(self.wings[usize::from(count > 0)].clone()),
+                        paint.clone(),
+                        Transform::from_translation(shipyard::power_axis(count, side)),
+                    ));
+                }
+                self.equip(base, modules, &paint, kind);
+            }
+            Kind::Database => self.equip(base, modules, &paint, kind),
         }
     }
 
@@ -327,6 +339,7 @@ fn setup(
         shuttle: meshes.add(shipyard::shuttle()),
         joint: meshes.add(shipyard::joint()),
         mast: meshes.add(shipyard::mast()),
+        wings: [true, false].map(|compact| meshes.add(shipyard::power_wings(compact))),
         fittings: Equipment::ALL.map(|gear| meshes.add(shipyard::fitting(gear))),
         // Reuse a unit corridor for each route type while the sticks are moving.
         spans: Relation::ALL.map(|r| meshes.add(Lane(Vec3::ZERO, Vec3::Y * 8., r).mesh())),

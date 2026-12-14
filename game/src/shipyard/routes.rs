@@ -31,21 +31,12 @@ impl Dock {
         let port = |offset: Vec3, out: Vec3| vec![self.center + offset, self.center + offset + out];
         let r = match self.kind {
             Kind::Frontend => {
-                let side = delta.x.signum();
-                // Use the arrival slips, the lower side terminals, or the aft transfer lock.
-                if delta.x.abs() > self.kind.clearance(self.count)[0]
-                    && delta.x.abs() > delta.z.abs()
-                {
-                    return port(
-                        frontend::side_port(self.count, side),
-                        Vec3::X * side * 1.021,
-                    );
-                }
-                if delta.z > 3.5 {
-                    let x = side * (self.count as f32 * station::WING_PITCH * 0.5 + 1.24);
-                    return port(Vec3::new(x, -0.187, 2.3), Vec3::Z * 1.429);
-                }
-                return port(Vec3::new(0., -0.14, -1.675), Vec3::NEG_Z * 0.987);
+                // Approach axially at a pressure node, beyond the solar sweep.
+                let direction = if delta.z < 0. { -1. } else { 1. };
+                return port(
+                    frontend::port(self.count, delta.x.signum(), direction),
+                    Vec3::Z * direction * 1.462,
+                );
             }
             Kind::Database => {
                 let out = if delta.z < 0. { Vec3::NEG_Z } else { Vec3::Z };
