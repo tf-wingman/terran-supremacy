@@ -225,6 +225,8 @@ impl Station {
                     "directory": self.role(node.id).map(Role::directory),
                     "technology": node.specialization,
                     "modules": node.modules.iter().map(|m| &m.name).collect::<Vec<_>>(),
+                    "moduleRequirements":node.modules.iter().filter(|m|!m.requirements.is_empty())
+                        .map(|m|(&m.name,&m.requirements)).collect::<std::collections::BTreeMap<_,_>>(),
                     "moduleDirectories": node.modules.iter().filter_map(|m|
                         self.module_directory(node.id,&m.name).map(|dir|(&m.name,dir))
                     ).collect::<std::collections::BTreeMap<_,_>>(),
@@ -257,6 +259,7 @@ mod tests {
             2,
             Module {
                 name: "Accounts".into(),
+                requirements: vec![],
                 equipment: Equipment::Dish,
             },
         ))
@@ -275,6 +278,28 @@ mod tests {
         assert_eq!(view["requirements"][0], "Private by default");
         assert!(!view.to_string().contains("Dish"));
         job.module = Some("Accounts".into());
+        city.edit(Edit::ModuleNote(
+            2,
+            "Accounts".into(),
+            "Show recovery".into(),
+        ))
+        .unwrap();
+        city.edit(Edit::RefitModule(2, "Accounts".into(), Equipment::Solar))
+            .unwrap();
+        assert_eq!(
+            city.design(&job).unwrap()["services"][1]["moduleRequirements"]["Accounts"][0],
+            "Show recovery"
+        );
+        assert!(
+            city.edit(Edit::ModuleNote(2, "Accounts".into(), String::new()))
+                .is_err()
+        );
+        city.edit(Edit::ForgetModuleNote(2, "Accounts".into(), 0))
+            .unwrap();
+        assert!(
+            city.edit(Edit::ForgetModuleNote(2, "Accounts".into(), 0))
+                .is_err()
+        );
         let scope = city.assignment(&job).unwrap();
         assert!(scope.writable(Task::Implement, "backend/modules/accounts/user.py"));
         assert!(!scope.writable(Task::Implement, "backend/modules/accounts_old/user.py"));
@@ -298,6 +323,7 @@ mod tests {
                 id,
                 Module {
                     name: name.into(),
+                    requirements: vec![],
                     equipment: Equipment::Solar,
                 },
             ))

@@ -68,6 +68,8 @@ impl Equipment {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Module {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requirements: Vec<String>,
     pub equipment: Equipment,
 }
 
@@ -84,6 +86,9 @@ impl Structure {
     }
 
     pub(super) fn add_module(&mut self, mut section: Module) -> Result<(), &'static str> {
+        if !section.requirements.is_empty() {
+            return Err("Install the module before adding requirements");
+        }
         if !valid_text(&section.name, 32) {
             return Err("Choose a module name of 1 to 32 characters");
         }
@@ -106,6 +111,7 @@ mod tests {
             id,
             Module {
                 name: name.into(),
+                requirements: vec![],
                 equipment: Equipment::Dish,
             },
         )

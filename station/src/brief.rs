@@ -283,6 +283,7 @@ mod tests {
             1,
             Module {
                 name: "Tide forecast".into(),
+                requirements: vec![],
                 equipment: Equipment::Dish,
             },
         ))

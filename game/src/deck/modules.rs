@@ -103,6 +103,7 @@ impl Choice {
                 n.id,
                 Module {
                     name: name.into(),
+                    requirements: vec![],
                     equipment,
                 },
             )),
@@ -131,6 +132,7 @@ impl Deck {
                 name.map(|label| {
                     modules.push(Module {
                         name: (*label).into(),
+                        requirements: vec![],
                         equipment: self.equipment(),
                     });
                     modules.len() - 1

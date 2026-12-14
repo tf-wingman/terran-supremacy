@@ -161,6 +161,8 @@ pub enum Edit {
     ProjectName(String),
     Requirement(Option<Id>, String),
     Forget(Option<Id>, usize),
+    ModuleNote(Id, String, String),
+    ForgetModuleNote(Id, String, usize),
     Add(Kind, String, Point),
     Attach(Kind, String, Point, Attachment),
     Move(Id, Point),
@@ -254,6 +256,7 @@ impl Default for Station {
             for &(label, equipment) in modules {
                 node.add_module(Module {
                     name: label.into(),
+                    requirements: vec![],
                     equipment,
                 })
                 .unwrap();
@@ -431,6 +434,27 @@ impl Station {
                 }
                 notes.remove(index);
             }
+            Edit::ModuleNote(id, name, note) => {
+                if !valid_text(&note, 500) {
+                    return Err("Notes must be 1 to 500 characters");
+                }
+                let node = self.require(id)?;
+                let index = node.module_index(&name)?;
+                let notes = &mut node.modules[index].requirements;
+                if notes.len() >= 32 {
+                    return Err("Module note limit reached");
+                }
+                notes.push(note.trim().into());
+            }
+            Edit::ForgetModuleNote(id, name, index) => {
+                let node = self.require(id)?;
+                let i = node.module_index(&name)?;
+                let notes = &mut node.modules[i].requirements;
+                if index >= notes.len() {
+                    return Err("Requirement no longer exists");
+                }
+                notes.remove(index);
+            }
             Edit::AddModule(id, section) => {
                 self.can_expand(id)?;
                 self.require(id)?.add_module(section)?
@@ -504,6 +528,7 @@ mod tests {
                 1,
                 Module {
                     name: format!("Task {index}"),
+                    requirements: vec![],
                     equipment: Equipment::Dish,
                 },
             ))
@@ -573,6 +598,7 @@ mod tests {
                 id,
                 Module {
                     name: "Users".into(),
+                    requirements: vec![],
                     equipment: Equipment::Solar,
                 },
             );

@@ -13,7 +13,10 @@ pub fn prompt(city: &Station, job: &Job, diagnostics: &str) -> Result<String> {
     let project = city.project.as_ref().unwrap();
     ensure!(!project.services.is_empty(), "Dock a project service first");
     ensure!(
-        !project.requirements.is_empty() || city.structures.iter().any(|s| !s.notes.is_empty()),
+        !project.requirements.is_empty()
+            || city.structures.iter().any(
+                |s| !s.notes.is_empty() || s.modules.iter().any(|m| !m.requirements.is_empty())
+            ),
         "Record at least one requirement before starting Codex"
     );
     let focus = match city.assignment(job).map_err(anyhow::Error::msg)? {

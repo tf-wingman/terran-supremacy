@@ -105,6 +105,7 @@ impl Desk {
                 self.scope?,
                 Module {
                     name: text,
+                    requirements: vec![],
                     equipment: self.equipment(s),
                 },
             ),
