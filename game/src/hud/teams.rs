@@ -43,7 +43,7 @@ impl Glass {
         for (i, c) in t.choices.iter().enumerate().skip(first).take(count) {
             let cy = y + 145. + 50. * (i - first) as f32;
             let focus = !t.confirm && i == t.row;
-            let blocked = t.blocked(&c.name, board);
+            let blocked = t.blocked(c, board);
             let color = if focus {
                 BASE
             } else if c.selected {

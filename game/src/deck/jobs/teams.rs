@@ -4,6 +4,7 @@ use super::*;
 use station::work::MAX_ACTIVE;
 
 pub struct Choice {
+    subject: Id,
     pub name: String,
     pub directory: String,
     pub selected: bool,
@@ -15,7 +16,7 @@ pub struct Teams {
     pub row: usize,
     pub confirm: bool,
     pub issue: Option<String>,
-    template: Job,
+    template: Launch,
     source: String,
 }
 
@@ -28,6 +29,7 @@ impl Teams {
             .iter()
             .filter_map(|m| {
                 Some(Choice {
+                    subject: id,
                     directory: s.module_directory(id, &m.name)?,
                     name: m.name.clone(),
                     selected: false,
@@ -43,19 +45,23 @@ impl Teams {
             row: 0,
             confirm: false,
             issue: None,
-            template: Job {
-                task: Task::Implement,
-                model: d.panel.model.clone(),
-                effort: d.panel.effort.clone(),
-                subject: Some(id),
-                module: None,
-                revision: s.revision,
+            template: Launch {
+                job: Job {
+                    task: Task::Implement,
+                    model: d.panel.model.clone(),
+                    effort: d.panel.effort.clone(),
+                    subject: Some(id),
+                    module: None,
+                    revision: s.revision,
+                },
+                instruction: None,
+                repair_from: None,
             },
             source: d.panel.board.source.clone(),
         })
     }
     pub fn template(&self) -> &Job {
-        &self.template
+        &self.template.job
     }
     pub fn count(&self) -> usize {
         self.choices.iter().filter(|c| c.selected).count()
@@ -69,15 +75,14 @@ impl Teams {
                 .count(),
         )
     }
-    pub fn blocked(&self, name: &str, board: &Board) -> Option<&'static str> {
+    pub fn blocked(&self, choice: &Choice, board: &Board) -> Option<&'static str> {
         board.runs.iter().find_map(|r| {
-            let same = r.job.subject == self.template.subject
-                && r.job.module.as_deref().is_none_or(|m| m == name);
+            let same = r.job.subject.is_none()
+                || (r.job.subject == Some(choice.subject)
+                    && (self.template.job.subject.is_none()
+                        || r.job.module.as_deref().is_none_or(|m| m == choice.name)));
             match r.status {
-                Status::Running
-                    if !r.job.task.alongside(self.template.task)
-                        && (same || r.job.subject.is_none()) =>
-                {
+                Status::Running if same && !r.job.task.alongside(self.template.job.task) => {
                     Some("Busy")
                 }
                 Status::Proposed if same => Some("Review first"),
@@ -95,7 +100,7 @@ impl Teams {
         if self
             .choices
             .iter()
-            .any(|c| c.selected && self.blocked(&c.name, board).is_some())
+            .any(|c| c.selected && self.blocked(c, board).is_some())
         {
             return Err("A selected module has unfinished work.");
         }
@@ -113,13 +118,11 @@ impl Teams {
                     self.choices
                         .iter()
                         .filter(|c| c.selected)
-                        .map(|c| Launch {
-                            repair_from: None,
-                            job: Job {
-                                module: Some(c.name.clone()),
-                                ..self.template.clone()
-                            },
-                            instruction: None,
+                        .map(|c| {
+                            let mut request = self.template.clone();
+                            request.job.module = request.job.subject.map(|_| c.name.clone());
+                            request.job.subject = Some(c.subject);
+                            request
                         })
                         .collect(),
                 );
@@ -133,7 +136,7 @@ impl Teams {
         if p.cross {
             let c = &self.choices[self.row];
             if !c.selected
-                && let Some(why) = self.blocked(&c.name, board)
+                && let Some(why) = self.blocked(c, board)
             {
                 self.issue = Some(why.into());
             } else if !c.selected && self.count() >= Self::available(board) {
@@ -160,7 +163,7 @@ impl Jobs {
             } else {
                 panel.teams = None;
             }
-        } else if team.template.revision != s.revision || team.source != panel.board.source {
+        } else if team.template().revision != s.revision || team.source != panel.board.source {
             panel.teams = None;
             panel.error = Some("Station or source changed. Review assignments again.".into());
         } else if let Some(requests) = team.input(p, &panel.board) {
@@ -315,6 +318,28 @@ mod tests {
                     .all(|q| scope.independent(&s.assignment(&q.job).unwrap()))
             );
         }
+    }
+    #[test]
+    fn unresolved_project_proposals_and_module_owners_block_overlapping_choices() {
+        let (mut d, s) = selection();
+        let t = Teams::open(&d, &s).unwrap();
+        let board = &mut d.panel.board;
+        board.runs.push(station::work::Run {
+            id: "pending".into(),
+            job: t.template().clone(),
+            status: Status::Proposed,
+            scope: "Web".into(),
+            activity: String::new(),
+            files: vec![],
+            source: None,
+            elapsed: 0,
+        });
+        board.runs[0].job.subject = None;
+        assert_eq!(t.blocked(&t.choices[1], board), Some("Review first"));
+        board.runs[0].job.subject = Some(1);
+        board.runs[0].job.module = Some(t.choices[0].name.clone());
+        assert!(t.blocked(&t.choices[1], board).is_none());
+        assert!(t.blocked(&t.choices[0], board).is_some());
     }
     #[test]
     fn changes_to_approved_source_cancel_unconfirmed_assignments() {
