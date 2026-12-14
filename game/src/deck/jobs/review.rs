@@ -243,6 +243,7 @@ mod tests {
     fn report(status: Status) -> Details {
         Details {
             run: station::work::Run {
+                source: None,
                 id: "run".into(),
                 job: Job {
                     revision: 1,

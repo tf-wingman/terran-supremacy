@@ -12,7 +12,7 @@ pub struct Store {
 }
 
 const SUMMARY: &str = "SELECT jsonb_build_object('id', id, 'scope',scope, 'job',request,
-    'status',status, 'files',paths, 'activity',activity)
+    'status',status, 'files',paths, 'activity',activity, 'source',request->>'source')
     FROM engineering.run WHERE workspace_id=$1::text::uuid";
 
 impl Store {
@@ -112,7 +112,7 @@ impl Store {
 
     pub async fn diagnostics(&self) -> Result<String> {
         let rows = sqlx::query_as::<_, (String,String)>(
-            "SELECT request->>'task',right(message,6500) FROM engineering.run
+            "SELECT concat(request->>'task',' / R',revision,' / ',status,' / source ',coalesce(request->>'source','unknown')),right(message,6500) FROM engineering.run
             WHERE workspace_id=$1::text::uuid AND request->>'task' IN ('Build','Test','Review','Logs')
             AND finished_at IS NOT NULL AND created_at > COALESCE(
                 (SELECT max(created_at) FROM engineering.run WHERE workspace_id=$1::text::uuid AND request->>'task'='Discard' AND status='Succeeded'), '-infinity')
@@ -125,11 +125,19 @@ impl Store {
             .join("\n\n"))
     }
 
-    pub async fn begin(&self, job: &Job, scope: &str, prompt: &str) -> Result<String> {
+    pub async fn begin(
+        &self,
+        job: &Job,
+        scope: &str,
+        prompt: &str,
+        source: &str,
+    ) -> Result<String> {
+        let mut request = serde_json::to_value(job)?;
+        request["source"] = source.into();
         Ok(sqlx::query_scalar(
             "INSERT INTO engineering.run(workspace_id,revision,request,scope,status,activity,prompt)
              VALUES($1::text::uuid,$2,$3,$4,'Running','Starting',$5) RETURNING id::text"
-        ).bind(&self.id).bind(job.revision).bind(Json(job)).bind(scope).bind(prompt)
+        ).bind(&self.id).bind(job.revision).bind(Json(request)).bind(scope).bind(prompt)
             .fetch_one(&self.db).await?)
     }
 
@@ -251,7 +259,9 @@ mod tests {
             model: "fixture".into(),
             effort: "medium".into(),
         };
-        let id = store.begin(&job, "Project", "Test note").await?;
+        let source = Tree::default().fingerprint();
+        let id = store.begin(&job, "Project", "Test note", &source).await?;
+        assert_eq!(store.report(&id).await?.run.source, Some(source));
         let mut tree = store.tree().await?;
         tree.set("demo.txt", Some("example".into()))?;
         store

@@ -38,6 +38,20 @@ fn valid(path: &str) -> bool {
 }
 
 impl Tree {
+    /// Hash length-delimited pairs in BTreeMap order. This identifies the
+    /// exact input tree independently of graph revision and review order.
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for (path, body) in &self.0 {
+            for part in [path, body] {
+                hash.update((part.len() as u64).to_be_bytes());
+                hash.update(part.as_bytes());
+            }
+        }
+        format!("{:x}", hash.finalize())
+    }
+
     pub fn paths(&self) -> impl Iterator<Item = &String> {
         self.0.keys()
     }
@@ -242,6 +256,18 @@ impl Change {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_fingerprints_are_order_independent_and_include_paths() {
+        let mut a = with("a", "bc");
+        let mut b = with("d", "ef");
+        assert_ne!(a.fingerprint(), with("ab", "c").fingerprint());
+        a.set("d", Some("ef".into())).unwrap();
+        b.set("a", Some("bc".into())).unwrap();
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        b.set("a", Some("x".into())).unwrap();
+        assert_ne!(a.fingerprint(), b.fingerprint());
+    }
 
     fn with(path: &str, text: &str) -> Tree {
         let mut tree = Tree::default();

@@ -124,6 +124,8 @@ impl Status {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Run {
     pub id: String,
+    #[serde(default)]
+    pub source: Option<String>,
     pub job: Job,
     pub scope: String,
     pub status: Status,
@@ -133,6 +135,8 @@ pub struct Run {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Board {
+    #[serde(default)]
+    pub source: String,
     pub workspace: String,
     pub address: String,
     pub files: Vec<String>,

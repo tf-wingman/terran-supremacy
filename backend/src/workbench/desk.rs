@@ -59,10 +59,12 @@ impl Desk {
     pub async fn board(&self) -> Result<Board> {
         // Keep Docker controls and history available if Codex is offline.
         let models = self.models().await.unwrap_or_default().to_owned();
+        let tree = self.store.tree().await?;
         Ok(Board {
+            source: tree.fingerprint(),
             workspace: self.store.root.display().to_string(),
             address: self.stack.address(),
-            files: self.store.tree().await?.paths().cloned().collect(),
+            files: tree.paths().cloned().collect(),
             runs: self.store.history().await?,
             models,
         })
@@ -109,9 +111,13 @@ impl Desk {
             .as_ref()
             .map(|label| format!("{scope} / {label}"))
             .unwrap_or_else(|| scope.to_owned());
+        let source = tree.fingerprint();
         let prompt = if job.task.agent() {
             let diagnostics = if matches!(job.task, Task::Repair | Task::Review) {
-                self.store.diagnostics().await?
+                format!(
+                    "Current input source {source}\n{}",
+                    self.store.diagnostics().await?
+                )
             } else {
                 String::new()
             };
@@ -119,7 +125,7 @@ impl Desk {
         } else {
             String::new()
         };
-        let key = self.store.begin(&job, &scope, &prompt).await?;
+        let key = self.store.begin(&job, &scope, &prompt, &source).await?;
         let (tx, rx) = oneshot::channel();
         active.insert(
             key.clone(),
