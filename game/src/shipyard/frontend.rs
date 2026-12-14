@@ -118,12 +118,29 @@ impl Yard {
                     (PORT - start) * 0.5 - 0.045,
                     if side == sign { CERAMIC } else { FOIL },
                 );
-                y.drum(
-                    Vec3::ZERO,
-                    if sign > 0. { 0.51 } else { 0.385 },
-                    0.174,
-                    STEEL,
+                let r = if sign > 0. { 0.491 } else { 0.368 };
+                y.shield(
+                    r,
+                    if sign > 0. { 0.634 } else { 0.417 },
+                    if sign > 0. { FOIL } else { CERAMIC },
                 );
+                for theta in [-0.77, 0.77, PI - 0.77, PI + 0.77] {
+                    let extent = (PORT - start) * 0.5 - 0.209;
+                    y.beam(
+                        polar(r - 0.021, extent, theta),
+                        polar(r + 0.088, 0.15, theta),
+                        0.06,
+                        0.06,
+                        STEEL,
+                    );
+                    y.beam(
+                        polar(r - 0.021, -extent, theta),
+                        polar(r + 0.088, -0.15, theta),
+                        0.054,
+                        0.061,
+                        SILVER,
+                    );
+                }
             });
             self.mount(Vec3::Z * sign * (PORT - 0.067), q, |y| y.hatch(0.336));
         }
@@ -192,23 +209,77 @@ impl Yard {
     }
 
     fn research_bay(&mut self, index: usize) {
-        self.mount(
-            Vec3::new(0., 0., LAB_Z),
-            Quat::from_rotation_x(FRAC_PI_2),
-            |y| {
-                y.vessel(
-                    0.471,
-                    1.212,
-                    if index.is_multiple_of(2) {
-                        CERAMIC
-                    } else {
-                        FOIL
-                    },
-                );
-                y.drum(Vec3::ZERO, 0.483, 0.26, STEEL);
-                y.mount(Vec3::Y * 1.197, Quat::IDENTITY, |y| y.hatch(0.298));
-            },
+        // Three pressure-module configurations use the same trunk adapters.
+        let variant = index % 3;
+        let half = [1.44, 0.96, 1.204][variant];
+        self.mount(Vec3::Z * half, Quat::from_rotation_x(FRAC_PI_2), |y| {
+            y.vessel(0.471, half, if variant == 1 { FOIL } else { CERAMIC });
+            y.drum(Vec3::Y * (LAB_Z - half), 0.486, 0.255, GRAPHITE);
+            y.mount(Vec3::Y * (half - 0.487), Quat::IDENTITY, |y| {
+                y.shield(0.47, 0.358, [BRASS, SILVER, STEEL][variant])
+            });
+            y.mount(Vec3::Y * (half - 0.011), Quat::IDENTITY, |y| y.hatch(0.298));
+            if variant == 0 {
+                // Airlock tunnel, navigation reflectors and a second seal.
+                let end = Vec3::Y * (half + 0.228);
+                y.drum(end, 0.249, 0.25, FOIL);
+                y.mount(end + Vec3::Y * 0.088, Quat::IDENTITY, |y| y.hatch(0.333));
+                for j in 0..4 {
+                    let a = j as f32 * FRAC_PI_2;
+                    y.block(
+                        polar(0.336, half + 0.314, a),
+                        Vec3::new(0.065, 0.092, 0.063),
+                        a,
+                        if j == 0 { RED } else { ICE },
+                    );
+                }
+            }
+        });
+        for side in [-1., 1.] {
+            let offset = if variant == 1 { 0.648 } else { 0.53 };
+            let pos = Vec3::new(side * offset, -0.223, half * 0.93);
+            self.mount(pos, Quat::from_rotation_x(FRAC_PI_2), |y| {
+                if variant == 1 {
+                    y.vessel(0.196, 0.831, STEEL);
+                    for s in [-1., 1.] {
+                        y.drum(Vec3::Y * s * 0.526, 0.21, 0.091, BRASS);
+                    }
+                } else {
+                    y.panel(Vec3::ZERO, Vec3::new(0.227, 1.08, 0.311), GRAPHITE);
+                    y.panel(Vec3::X * side * 0.121, Vec3::new(0.03, 0.892, 0.246), FOIL);
+                    y.panel(
+                        Vec3::new(0., 0.527, -0.033),
+                        Vec3::new(0.18, 0.107, 0.142),
+                        SILVER,
+                    );
+                    y.panel(
+                        Vec3::new(0., 0.59, -0.033),
+                        Vec3::new(0.115, 0.024, 0.065),
+                        WARM,
+                    );
+                }
+                for s in [-1., 1.] {
+                    let a = Vec3::Y * s * 0.443;
+                    y.beam(a, a - Vec3::X * (side * 0.352), 0.075, 0.09, SILVER);
+                }
+            });
+        }
+        // Lower transfer rack with a removable instrument carrier.
+        self.panel(
+            Vec3::new(0., -0.455, LAB_Z),
+            Vec3::new(1.17, 0.141, 0.19),
+            STEEL,
         );
+        if variant == 2 {
+            self.mount(
+                Vec3::new(0., -0.775, LAB_Z),
+                Quat::from_rotation_z(FRAC_PI_2),
+                |y| {
+                    y.vessel(0.301, 0.809, FOIL);
+                    y.drum(Vec3::ZERO, 0.32, 0.195, STEEL);
+                },
+            );
+        }
         self.mount(
             Vec3::new(0., 0., -1.53),
             Quat::from_rotation_x(-FRAC_PI_2),

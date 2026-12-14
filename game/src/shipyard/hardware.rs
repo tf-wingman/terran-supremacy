@@ -109,6 +109,64 @@ impl Yard {
         }
     }
 
+    /// A service band sits clear of the multilayer blanket. The exposed
+    /// channels between shield tiles carry cabling and inspection lights.
+    pub(super) fn shield(&mut self, r: f32, length: f32, color: Paint) {
+        let radius = r + 0.077;
+        for i in 0..8 {
+            let a = i as f32 * TAU / 8.;
+            self.mount(Vec3::ZERO, Quat::from_rotation_y(a), |y| {
+                let p = Vec3::Z * radius;
+                let w = radius * 0.73;
+                y.panel(p - Vec3::Z * 0.045, Vec3::new(w, length, 0.111), GRAPHITE);
+                y.panel(
+                    p + Vec3::Z * 0.021,
+                    Vec3::new(w - 0.031, length - 0.056, 0.023),
+                    if i % 4 == 1 { STEEL } else { color },
+                );
+                for end in [-1., 1.] {
+                    y.panel(
+                        p + Vec3::new(w * 0.33, 0.34 * length * end, 0.04),
+                        Vec3::new(0.018, 0.043, 0.021),
+                        SILVER,
+                    );
+                }
+                if i % 2 == 0 {
+                    y.panel(
+                        p + Vec3::new(-w * 0.1, 0.1 * length, 0.036),
+                        Vec3::new(w * 0.39, 0.098, 0.013),
+                        GRAPHITE,
+                    );
+                    for j in -1..=1 {
+                        y.panel(
+                            p + Vec3::new(-w * 0.1, 0.1 * length + j as f32 * 0.031, 0.046),
+                            Vec3::new(w * 0.315, 0.012, 0.012),
+                            SILVER,
+                        );
+                    }
+                } else {
+                    y.panel(
+                        p + Vec3::new(0., -length * 0.28, 0.04),
+                        Vec3::new(w * 0.49, 0.024, 0.022),
+                        WARM,
+                    );
+                }
+            });
+        }
+        for h in [-length * 0.5, length * 0.5] {
+            self.lathe(
+                Vec3::Y * h,
+                &[
+                    (r, 0.014, STEEL),
+                    (radius + 0.01, 0.014, BRASS),
+                    (radius + 0.01, -0.014, STEEL),
+                    (r, -0.014, GRAPHITE),
+                ],
+                16,
+            );
+        }
+    }
+
     /// Box truss from one bulkhead to the next. Cross frames and diagonals
     /// share the four load-bearing chords, leaving a clear bore for utilities.
     pub(super) fn truss(&mut self, length: f32, width: f32, bays: usize) {
