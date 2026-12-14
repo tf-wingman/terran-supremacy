@@ -668,7 +668,7 @@ mod tests {
             ),
             (
                 "worker/check.py",
-                "assert fixture.exists() and not live.exists()",
+                "assert fixture.exists() and not live.exists()\nassert all(r.split()[1]!='00000000' for r in Path('/proc/net/route').read_text().splitlines())",
             ),
             (
                 "backend/check.py",
@@ -683,6 +683,8 @@ mod tests {
             Some(
                 r#"import os, urllib.request
 assert 'DATABASE_URL' not in os.environ
+with open('/proc/net/route') as routes:
+    assert all(r.split()[1] != '00000000' for r in routes)
 assert not os.path.exists('/media/live')
 assert urllib.request.urlopen(os.environ['WEB_URL'] + '/api/health',timeout=4).read() == b'ok'
 print('Passed browser fixture')

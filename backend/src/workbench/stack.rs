@@ -15,7 +15,7 @@ On a disposable Docker stack the IDE compares fresh and migrated PostgreSQL sche
 Optional Web browser tests go in frontend/checks/Dockerfile with a self-contained non-root CMD. Only the disposable test stack runs this image, once after public checks. Open WEB_URL (http://127.0.0.1:8080) in a headless browser. Do not depend on host tools, credentials, production data, downloads at runtime or additional services. Use synthetic data and UI interactions. Report concise test names and counts, exit nonzero on failure, and never log credentials, headers or private content.
 For existing PostgreSQL volumes add backend/db/upgrade.psql when the schema changes. Run as a psql script with the database directory as working directory. Verify the old revision, apply only missing migrations transactionally, accept the latest revision, and reject unknown states. Never run a baseline on existing tables. Test upgrades from the frozen baseline and repeat runs.
 Optional backend/db/tests/upgrade.psql runs in an empty database and should seed old rows, run the driver and check preservation. Each tests/reject/*.sql prepares an invalid state on a separate copy of the frozen first migration. Start it with the comment "-- expect: exact error message". The IDE then runs upgrade.psql separately and checks the exact error and unchanged schema and data.
-Do not create files for services absent from the design. Test execution, log inspection and lifecycle actions are controlled by the IDE."#;
+Once built, disposable tests use a private Docker network with no external route. Package any required runtimes and data in the images. Do not create files for services absent from the design. Test execution, log inspection and lifecycle actions are controlled by the IDE."#;
 
 pub struct Stack {
     pub name: String,
@@ -40,6 +40,11 @@ impl Stack {
             "Only services docked in the project desk have container roles"
         );
         let mut spec = json!({"services":{},"volumes":{"media":{}}});
+        if testing {
+            // Validate that the built artifact runs entirely within the
+            // connected services. Image builds can still fetch dependencies.
+            spec["networks"]["default"] = json!({"internal":true});
+        }
         for (&role, &id) in roles {
             let name = role.name().to_ascii_lowercase();
             let mut entry = json!({"pids_limit":256,"security_opt":["no-new-privileges:true"]});
@@ -148,7 +153,10 @@ mod tests {
                 .count(),
             1
         );
-        let test = stack.spec(&city, true).unwrap().to_string();
+        let test = stack.spec(&city, true).unwrap();
+        assert_eq!(test["networks"]["default"]["internal"], true);
+        assert!(spec.get("networks").is_none());
+        let test = test.to_string();
         assert!(test.contains("/terran-db/"));
         assert!(!services["postgres"].to_string().contains("/terran-db/"));
         assert!(!test.contains("ports"));
