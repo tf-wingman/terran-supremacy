@@ -189,7 +189,8 @@ impl Desk {
                     .run(&job, &prompt, &mut editor, tx)
                     .await?;
                 let changes = tree.changes(&editor.tree);
-                let status = if job.task == Task::Review {
+                let status = if job.task.read_only_agent() {
+                    ensure!(changes.is_empty(), "A read-only run returned changes");
                     Status::Succeeded
                 } else {
                     Status::Proposed

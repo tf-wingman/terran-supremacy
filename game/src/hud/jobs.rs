@@ -4,6 +4,9 @@ use station::work::{Status, Task};
 
 fn hint(task: Task) -> &'static str {
     match task {
+        Task::Research => {
+            "Compare options against the approved project. Add a question with Square. Get a recommendation, owner assignments and checks. Read-only, no web access."
+        }
         Task::Contract => {
             "Plan shared interfaces and checks in CONTRACT.md. Review this before independent teams start."
         }

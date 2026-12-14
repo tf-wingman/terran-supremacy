@@ -140,7 +140,7 @@ impl Panel {
     pub fn tasks(&self) -> &'static [Task] {
         use Task::*;
         match self.tab {
-            Tab::Codex => &[Contract, Implement, Review, Repair, Shared],
+            Tab::Codex => &[Contract, Implement, Review, Repair, Shared, Research],
             Tab::Docker => {
                 let has = |file: &str| self.board.files.iter().any(|p| p == file);
                 match (

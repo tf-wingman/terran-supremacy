@@ -13,6 +13,7 @@ pub enum Task {
     Review,
     Repair,
     Shared,
+    Research,
     Build,
     Images,
     Test,
@@ -31,6 +32,7 @@ impl Task {
             Self::Review => "Audit code",
             Self::Repair => "Fix failures",
             Self::Shared => "Build shared code",
+            Self::Research => "Research options",
             Self::Build => "Build and start",
             Self::Images => "Check images",
             Self::Test => "Run tests",
@@ -45,8 +47,17 @@ impl Task {
     pub fn agent(self) -> bool {
         matches!(
             self,
-            Self::Contract | Self::Implement | Self::Review | Self::Repair | Self::Shared
+            Self::Contract
+                | Self::Implement
+                | Self::Review
+                | Self::Research
+                | Self::Repair
+                | Self::Shared
         )
+    }
+
+    pub fn read_only_agent(self) -> bool {
+        matches!(self, Self::Review | Self::Research)
     }
 
     /// These operations own a separate Compose project, with a private,
@@ -359,6 +370,7 @@ mod tests {
             Task::Contract,
             Task::Repair,
             Task::Review,
+            Task::Research,
         ] {
             assert!(Task::Test.alongside(other));
             assert!(Task::Images.alongside(other));
@@ -533,6 +545,7 @@ mod tests {
         assert!(Task::Contract.writable(None, "CONTRACT.md"));
         assert!(!Task::Contract.writable(None, "frontend/index.html"));
         assert!(!Task::Review.writable(None, "CONTRACT.md"));
+        assert!(!Task::Research.writable(Some(Role::Web), "frontend/app.ts"));
         assert!(!Task::Repair.writable(Some(Role::Web), "backend/routes.py"));
     }
 }

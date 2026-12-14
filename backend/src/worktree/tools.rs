@@ -42,7 +42,7 @@ pub fn definitions(task: Task) -> Vec<Value> {
             &["text"],
         ),
     ];
-    if task != Task::Review {
+    if !task.read_only_agent() {
         tools.extend([
             spec("project_write", "Create or replace a complete UTF-8 source file in the assigned area. Directories are implicit.", &["path","content"]),
             spec("project_edit", "Replace one exact, unique occurrence of old with new in an existing project file.", &["path","old","new"]),
@@ -222,11 +222,19 @@ mod tests {
             e.execute("project_search", &json!({"text":"x"})).unwrap(),
             "backend/api.py:2: x"
         );
-        e.task = Task::Review;
-        assert!(
-            e.execute("project_remove", &json!({"path":"backend/api.py"}))
-                .is_err()
-        );
+        for task in [Task::Review, Task::Research] {
+            e.task = task;
+            assert_eq!(definitions(task).len(), 3);
+            for tool in ["project_write", "project_edit", "project_remove"] {
+                assert!(
+                    e.execute(
+                        tool,
+                        &json!({"path":"backend/api.py","content":"new","old":"x","new":"y"})
+                    )
+                    .is_err()
+                );
+            }
+        }
         assert_eq!(
             e.execute("project_read", &json!({"path":"backend/api.py","line":2}))
                 .unwrap(),
