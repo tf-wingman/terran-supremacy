@@ -70,6 +70,15 @@ The workbench has five slots. A team busy with the shared service must finish be
 
 The orbital overview counts active jobs and outstanding reviews on each station, including its modules. The central display also counts jobs that cover the whole project. Triangle twice returns to the detailed run list.
 
+### Research a decision, then assign it
+
+1. Open **Codex → Research options** for the relevant project, service or module. Press Square at confirmation. Ask something like “How could we add natural English narration offline? Compare two options. Keep my existing voices and prices.” Press Cross to stop, check the transcript, accept it, then confirm the job.
+2. The researcher can list, search and read the approved sources. It gets the same service graph and requirements as the implementers. It cannot write files, run shell commands, check the web or benchmark a model. Read the assumptions and verify external dependencies separately.
+3. Choose the target scope with L1 and R1, and L3 on the Codex tab for a particular module. Enter Runs, open the successful research summary and press Triangle for **Use research**. Check the report and current source fingerprints. Square records your decision, including any departure from the recommendation. Cross starts a single **Implement** job.
+4. To start several workers, press L3 at the implementation confirmation before launching. Pick services for a project assignment or modules within one service. Select with Cross, review with Square and dispatch with Cross. The chosen report and decision travel with every job. Coordinating shared interfaces first makes independent edits easier to integrate.
+
+The research stays advisory. It is attached only when you select it. Add any permanent requirements to the Brief. For an implementation without research, choose **Implement** directly and use the same split controls.
+
 ### Split one audit across owners
 
 Open **Whole project → Runs**. Read a finished audit or Docker report. On its Summary press Triangle to attach that specific report to **Fix failures**. Check the source fingerprint. If other work has landed, ask the workers to verify each finding against the current files.
