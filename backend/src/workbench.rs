@@ -11,7 +11,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use station::work::{Board, Decision, Job, Report};
+use station::work::{Board, Decision, Launch, Report};
 use std::sync::Arc;
 
 type Failure = (StatusCode, String);
@@ -31,12 +31,12 @@ pub(super) async fn board(State(s): State<Service>) -> Result<Json<Board>, Failu
 
 pub(super) async fn launch(
     State(s): State<Service>,
-    Json(job): Json<Job>,
+    Json(request): Json<Launch>,
 ) -> Result<String, Failure> {
     let city = read(&s.db, &s.slug)
         .await
         .map_err(|(code, text)| (code, text.into()))?;
-    desk(&s)?.launch(city, job).await.map_err(problem)
+    desk(&s)?.launch(city, request).await.map_err(problem)
 }
 
 pub(super) async fn detail(

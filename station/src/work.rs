@@ -71,6 +71,30 @@ pub struct Job {
     pub effort: String,
 }
 
+/// A short instruction for this run goes into the recorded input only.
+/// Keep the persistent architecture and the public run list free of it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Launch {
+    #[serde(flatten)]
+    pub job: Job,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instruction: Option<String>,
+}
+
+impl Launch {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if let Some(note) = self.instruction.as_deref() {
+            if !self.job.task.agent() {
+                return Err("Run instructions are for Codex only");
+            }
+            if !crate::valid_text(note, 500) {
+                return Err("Use one short instruction of up to 500 characters");
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Freeze ownership at launch. A graph edit during a run must not change
 /// its write boundary or allow a new worker into the same directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -379,6 +403,30 @@ mod tests {
         assert!(!a.independent(&Scope::Service(Role::Web)));
         assert!(!Scope::Project.independent(&a));
         assert!(a.independent(&Scope::Service(Role::Api)));
+    }
+    #[test]
+    fn a_one_run_instruction_is_optional_and_only_valid_for_agent_jobs() {
+        let mut r: Launch = serde_json::from_value(json!({
+            "task":"Review", "revision":1, "model":"local", "effort":"medium"
+        }))
+        .unwrap();
+        assert!(r.validate().is_ok() && r.instruction.is_none());
+        for text in [" ".into(), "x".repeat(501), "one\ntwo".into()] {
+            r.instruction = Some(text);
+            assert!(r.validate().is_err());
+        }
+        r.instruction = Some("Check exports".into());
+        assert!(r.validate().is_ok());
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(v["instruction"], "Check exports");
+        assert!(
+            serde_json::to_value(&r.job)
+                .unwrap()
+                .get("instruction")
+                .is_none()
+        );
+        r.job.task = Task::Build;
+        assert!(r.validate().is_err());
     }
     #[test]
     fn planner_and_auditor_cannot_edit_sources() {

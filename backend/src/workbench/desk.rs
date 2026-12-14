@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use station::{
     Station,
-    work::{Board, Decision, Job, Model, Scope, Status, Task},
+    work::{Board, Decision, Job, Launch, Model, Scope, Status, Task},
 };
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{
@@ -70,7 +70,9 @@ impl Desk {
         })
     }
 
-    pub async fn launch(self: &Arc<Self>, city: Station, job: Job) -> Result<String> {
+    pub async fn launch(self: &Arc<Self>, city: Station, request: Launch) -> Result<String> {
+        request.validate().map_err(anyhow::Error::msg)?;
+        let Launch { job, instruction } = request;
         ensure!(
             city.revision == job.revision,
             "Architecture changed. Review the selection"
@@ -121,7 +123,7 @@ impl Desk {
             } else {
                 String::new()
             };
-            dispatch::prompt(&city, &job, &diagnostics)?
+            dispatch::prompt(&city, &job, &diagnostics, instruction.as_deref())?
         } else {
             String::new()
         };
