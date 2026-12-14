@@ -57,6 +57,47 @@ fn name_tag(node: &Structure) -> Cow<'_, str> {
     Cow::Borrowed(alias)
 }
 
+/// Keep the label under the projected silhouette as a service expands. Sample
+/// the swept ring instead of following one moving fitting around the rim.
+fn label_point(camera: &Camera, view: &GlobalTransform, node: &Structure) -> Option<Vec2> {
+    let p = Vec3::from(node.position);
+    let mut point = camera.world_to_viewport(view, p).ok()?;
+    let mut include = |v: Vec3| {
+        if let Ok(screen) = camera.world_to_viewport(view, p + v) {
+            point.y = point.y.max(screen.y);
+        }
+    };
+    let count = node.modules.len();
+    match node.kind {
+        Kind::Backend => {
+            let tilt = Quat::from_rotation_x(station::RING_TILT);
+            let r = station::ring_radius(count) + 0.63;
+            for i in 0..16 {
+                let a = i as f32 * TAU / 16.;
+                let edge = Vec3::new(r * a.sin(), 0., r * a.cos());
+                include(tilt * (edge - Vec3::Y * 0.4));
+                include(tilt * (edge + Vec3::Y * 1.65));
+            }
+        }
+        Kind::Frontend => {
+            for x in [-1., 1.] {
+                for z in [-1., 1.] {
+                    include(Vec3::new(x * node.clearance()[0], -0.62, z * 2.25));
+                    include(Vec3::new(x * 2.1, -1.13, z * 1.54));
+                }
+            }
+        }
+        Kind::Database => {
+            for x in [-1., 1.] {
+                for z in [-1., 1.] {
+                    include(Vec3::new(x * 1.9, -node.clearance()[1] + 0.31, z * 1.21));
+                }
+            }
+        }
+    }
+    Some(point)
+}
+
 fn ink(alpha: u8) -> C {
     C::from_rgba_unmultiplied(3, 9, 20, alpha)
 }
@@ -846,18 +887,10 @@ fn draw(
                     .filter(|n| Some(n.id) == f.selected)
                     .chain(city.structures.iter().filter(|n| Some(n.id) != f.selected))
                 {
-                    let height = match n.kind {
-                        Kind::Backend => 3.85,
-                        Kind::Database => 2.15,
-                        _ => 1.9,
-                    };
-                    let Ok(v) = data.camera.0.world_to_viewport(
-                        data.camera.1,
-                        Vec3::from(n.position) - Vec3::Y * height,
-                    ) else {
+                    let Some(v) = label_point(data.camera.0, data.camera.1, n) else {
                         continue;
                     };
-                    let (x, y) = (v.x / k, v.y / k + 12.);
+                    let (x, y) = (v.x / k, v.y / k + 9.);
                     if x < 40.
                         || x > ui.w - 40.
                         || y < 96.
