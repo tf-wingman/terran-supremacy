@@ -160,7 +160,24 @@ impl Store {
 
     pub async fn history(&self) -> Result<Vec<Run>> {
         let rows = sqlx::query_scalar::<_, Json<StoredRun>>(&format!(
-            "SELECT {SUMMARY} {RECORDS} ORDER BY id DESC LIMIT 80"
+            // Keep a bounded activity feed without losing outstanding decisions,
+            // their evidence or the most recent release and trial events.
+            "WITH events AS (
+                SELECT id,status,request->>'task' AS task,request->'trial'->>'proposal' AS proposal
+                {RECORDS}
+            ), visible AS (
+                (SELECT id FROM events ORDER BY id DESC LIMIT 80)
+                UNION ALL SELECT id FROM events WHERE status IN ('Proposed','Running')
+                UNION ALL (SELECT id FROM events WHERE task IN ('Build','Upgrade','Stop','Discard') ORDER BY id DESC LIMIT 1)
+                UNION ALL (SELECT id FROM events WHERE task IN ('TryApp','EndTrial','Discard') ORDER BY id DESC LIMIT 1)
+                UNION ALL (SELECT id FROM events WHERE (task='Test' AND proposal IS NULL)
+                    OR (task='Discard' AND status='Succeeded') ORDER BY id DESC LIMIT 1)
+                UNION ALL (SELECT DISTINCT ON (proposal,task) id FROM events
+                    WHERE proposal IN (SELECT id::text FROM events WHERE status='Proposed')
+                      AND task NOT IN ('Repair','Implement')
+                    ORDER BY proposal,task,id DESC)
+            )
+            SELECT {SUMMARY} {RECORDS} AND id IN (SELECT id FROM visible) ORDER BY id DESC"
         ))
         .bind(&self.id)
         .fetch_all(&self.db)
@@ -687,6 +704,46 @@ mod tests {
             .await?;
         assert!(store.diagnostics(Some(&check)).await.is_err());
         assert!(store.research(&research).await.is_err());
+
+        let mut pins = Vec::new();
+        let mut parent = None;
+        for (task, status) in [
+            (Task::Build, Status::Succeeded),
+            (Task::Test, Status::Succeeded),
+            (Task::TryApp, Status::Succeeded),
+            (Task::Implement, Status::Proposed),
+            (Task::Test, Status::Failed),
+            (Task::Browser, Status::Succeeded),
+            (Task::Review, Status::Running),
+        ] {
+            job.task = task;
+            let key = store
+                .begin(&job, "Project", "", &input, parent.clone())
+                .await?;
+            if status != Status::Running {
+                store.finish(&key, status, "", &[]).await?;
+            }
+            if status == Status::Proposed {
+                parent = Some(Trial {
+                    proposal: key.clone(),
+                    base: input.clone(),
+                });
+            }
+            pins.push(key);
+        }
+        job.task = Task::Research;
+        sqlx::query(
+            "INSERT INTO engineering.run(workspace_id,revision,request,scope,status)
+            SELECT $1::text::uuid,0,$2,'Project','Succeeded' FROM generate_series(1,100)",
+        )
+        .bind(&store.id)
+        .bind(Json(&job))
+        .execute(&store.db)
+        .await?;
+        let rows = store.history().await?;
+        assert_eq!(rows.len(), 80 + pins.len());
+        assert!(rows[..80].iter().all(|r| r.job.task == Task::Research));
+        assert!(rows[80..].iter().rev().map(|r| &r.id).eq(pins.iter()));
         Ok(())
     }
 }
