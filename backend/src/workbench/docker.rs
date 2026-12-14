@@ -689,6 +689,70 @@ print('Ran 1 test')
     }
 
     #[tokio::test]
+    #[ignore = "Checks backup and upgrade against a disposable PostgreSQL 18 volume."]
+    async fn upgrade_preserves_rows_and_rejects_a_bad_rehearsal() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let db = tmp.path().join("backend/db");
+        std::fs::create_dir_all(&db)?;
+        std::fs::write(
+            db.join("schema.sql"),
+            "CREATE TABLE example (id integer, frames bigint);\n",
+        )?;
+        // The second invocation uses an invalid driver to exercise rollback
+        // of the rehearsal. Its changes must never reach the app database.
+        std::fs::write(
+            db.join("upgrade.psql"),
+            r#"SELECT EXISTS (SELECT FROM information_schema.columns WHERE table_name='example' AND column_name='frames') as bad \gset
+\if :bad
+    DELETE FROM example;
+    ALTER TABLE example DROP COLUMN frames;
+\else
+    ALTER TABLE example ADD COLUMN frames bigint;
+\endif
+"#,
+        )?;
+        let stack = Stack {
+            name: format!("terran_upgrade_fixture_{}", std::process::id()),
+            port: 7400,
+            key: "local-fixture".into(),
+        };
+        let mut city = Station::workspace();
+        for role in station::project::Role::ALL {
+            city.apply(station::Command {
+                revision: city.revision,
+                edit: station::Edit::Dock(role),
+            })
+            .unwrap();
+        }
+        let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let docker = Compose {
+            stack: &stack,
+            dir: tmp.path(),
+            spec: serde_json::to_vec(&stack.spec(&city, true)?)?,
+            name: stack.name.clone(),
+            progress: &tx,
+        };
+        let upgrade = include_str!("upgrade-postgres.sh");
+        let args = [
+            "exec", "-T", "--user", "postgres", "postgres", "sh", "-ec", upgrade,
+        ];
+        let outcome=async {
+            docker.call(&["up","--build","--wait","--wait-timeout","90","postgres"]).await?;
+            docker.call(&["exec","-T","postgres","psql","-X","-U","app","-c","ALTER TABLE example DROP COLUMN frames; INSERT INTO example VALUES (48020)"]).await?;
+            let ok=docker.call(&args).await?;
+            ensure!(ok.contains("Verified the upgraded") && ok.contains("before.dump"),"No verified backup");
+            ensure!(docker.call(&args).await.is_err(),"Drift must stop the upgrade");
+            let state=docker.call(&["exec","-T","postgres","psql","-XAt","-U","app","-c","SELECT id FROM example WHERE frames IS NULL; SELECT count(*) FROM pg_database WHERE datname LIKE 'terran_%'"]).await?;
+            ensure!(state.ends_with("48020\n0"),"Original data or temporary database mismatch");
+            Ok(())
+        }.await;
+        docker
+            .call(&["down", "--volumes", "--remove-orphans", "--rmi", "local"])
+            .await?;
+        outcome
+    }
+
+    #[tokio::test]
     #[ignore = "Requires Docker Compose. Validates the generated configuration without running a service."]
     async fn compose_accepts_all_services_without_a_bind_mount() -> Result<()> {
         let root = tempfile::tempdir()?;
