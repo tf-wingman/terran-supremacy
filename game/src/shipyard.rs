@@ -477,13 +477,19 @@ mod tests {
     fn transit_lanes_reach_both_endpoints_even_when_vertical() {
         for end in [Vec3::X * 6., Vec3::Y * 10., Vec3::NEG_Z * 12.] {
             let lane = Lane(Vec3::ZERO, end, Relation::Uses);
-            let route = Route::new(
-                Dock::new(Vec3::ZERO, Kind::Frontend, 0),
-                Dock::new(end, Kind::Database, 0),
-            );
-            assert_eq!(route.spans().next(), Some((Vec3::ZERO, end)));
-            assert!(route.fly(1.).translation.is_finite());
-            assert!(lane.mesh().count_vertices() > 0);
+            let mesh = lane.mesh();
+            let points = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            for target in [Vec3::ZERO, end] {
+                assert!(
+                    points
+                        .iter()
+                        .any(|&p| Vec3::from(p).distance(target) < 0.01)
+                );
+            }
         }
     }
 }

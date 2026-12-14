@@ -4,7 +4,7 @@ use super::*;
 use station::DECK_PITCH;
 
 const COLUMN: Vec3 = Vec3::new(1.108, 0., -0.358);
-const COOLANT: Vec3 = Vec3::new(0.52, 0., 1.26);
+const COOLANT: Vec3 = Vec3::new(0.674, 0., 1.26);
 
 pub fn vault_socket(count: usize, index: usize) -> Transform {
     let side = if index.is_multiple_of(2) { 1. } else { -1. };

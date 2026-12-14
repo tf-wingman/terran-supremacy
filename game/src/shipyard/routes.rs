@@ -4,8 +4,9 @@ use station::Structure;
 
 #[derive(Clone, Copy)]
 pub struct Dock {
-    pub center: Vec3,
-    radius: Option<f32>,
+    center: Vec3,
+    kind: Kind,
+    count: usize,
 }
 
 impl From<&Structure> for Dock {
@@ -18,17 +19,40 @@ impl Dock {
     pub fn new(center: Vec3, kind: Kind, count: usize) -> Self {
         Self {
             center,
-            radius: (kind == Kind::Backend).then(|| station::ring_radius(count)),
+            kind,
+            count,
         }
     }
 
     /// Leave the stationary docking rail radially before changing level.
     /// The track is below the moving carriages, so even a steep link starts clear.
     fn approach(self, other: Vec3, normal: Vec3) -> Vec<Vec3> {
-        let Some(r) = self.radius else {
-            return vec![self.center];
-        };
         let delta = other - self.center;
+        let port = |offset: Vec3, out: Vec3| vec![self.center + offset, self.center + offset + out];
+        let r = match self.kind {
+            Kind::Frontend => {
+                let side = delta.x.signum();
+                // Use the arrival slips, the lower side terminals, or the aft transfer lock.
+                if delta.x.abs() > self.kind.clearance(self.count)[0]
+                    && delta.x.abs() > delta.z.abs()
+                {
+                    return port(
+                        frontend::side_port(self.count, side),
+                        Vec3::X * side * 1.021,
+                    );
+                }
+                if delta.z > 3.5 {
+                    let x = side * (self.count as f32 * station::WING_PITCH * 0.5 + 1.24);
+                    return port(Vec3::new(x, -0.187, 2.3), Vec3::Z * 1.429);
+                }
+                return port(Vec3::new(0., -0.14, -1.675), Vec3::NEG_Z * 0.987);
+            }
+            Kind::Database => {
+                let out = if delta.z < 0. { Vec3::NEG_Z } else { Vec3::Z };
+                return port(out * 1.232, out * 1.135);
+            }
+            Kind::Backend => station::ring_radius(self.count),
+        };
         let planar = delta.reject_from_normalized(normal);
         let dir = planar.normalize_or(Vec3::X);
         let track = self.center + normal * backend::DOCK_HEIGHT;
@@ -52,8 +76,18 @@ pub struct Route {
 impl Route {
     pub fn new(a: Dock, b: Dock) -> Self {
         let normal = Quat::from_rotation_x(station::RING_TILT) * Vec3::Y;
+        // Aim a wheel at the actual interchange on the far station.
         let mut points = a.approach(b.center, normal);
-        points.extend(b.approach(a.center, normal).into_iter().rev());
+        let destination = if b.kind == Kind::Backend && a.kind != Kind::Backend {
+            *points.last().unwrap()
+        } else {
+            a.center
+        };
+        let end = b.approach(destination, normal);
+        if a.kind == Kind::Backend && b.kind != Kind::Backend {
+            points = a.approach(*end.last().unwrap(), normal);
+        }
+        points.extend(end.into_iter().rev());
         points.dedup_by(|a, b| a.distance_squared(*b) < 0.0001);
         let length = points.windows(2).map(|w| w[0].distance(w[1])).sum();
         let side = (b.center - a.center).cross(normal).normalize_or(Vec3::X);
@@ -110,6 +144,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn corridors_join_the_same_ports_in_both_directions() {
+        for kind in Kind::ALL {
+            for remote in Kind::ALL {
+                let a = Dock::new(Vec3::ZERO, kind, 3);
+                for axis in [
+                    Vec3::X,
+                    Vec3::Y,
+                    Vec3::Z,
+                    Vec3::NEG_X,
+                    Vec3::NEG_Y,
+                    Vec3::NEG_Z,
+                ] {
+                    let b = Dock::new(axis * 18., remote, 4);
+                    let route = Route::new(a, b);
+                    let reversed = Route::new(b, a);
+                    assert_eq!(
+                        route.points,
+                        reversed.points.into_iter().rev().collect::<Vec<_>>()
+                    );
+                    assert!(route.at(0.).distance(a.center) > 1.);
+                    assert!(route.at(1.).distance(b.center) > 1.);
+                    assert!(route.spans().all(|(p, q)| p.distance(q) > 0.009));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn starter_corridors_clear_the_entire_rotating_ring() {
         for n in [0, 6, station::MAX_MODULES] {
             let mut city = station::Station::default();
@@ -142,7 +204,7 @@ mod tests {
             let route = Route::new(a, b);
             for i in 0..=100 {
                 let p = q.inverse() * route.at(i as f32 / 100.);
-                assert!(p.y.abs() > 2.8 || p.x.hypot(p.z) > a.radius.unwrap() + 0.8);
+                assert!(p.y.abs() > 2.8 || p.x.hypot(p.z) > station::ring_radius(a.count) + 0.8);
             }
         }
     }
@@ -155,7 +217,9 @@ mod tests {
         let dock = Vec3::Y * backend::DOCK_HEIGHT;
         let q = Quat::from_rotation_x(station::RING_TILT);
         for (end, at, dir) in [(a, 0., Vec3::X), (b, 1., Vec3::NEG_X)] {
-            let p = end.center + q * dock + dir * (end.radius.unwrap() + backend::DOCK_RADIUS);
+            let p = end.center
+                + q * dock
+                + dir * (station::ring_radius(end.count) + backend::DOCK_RADIUS);
             assert!(r.at(at).distance(p) < 0.001);
         }
         for i in 0..100 {
