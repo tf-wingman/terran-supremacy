@@ -63,6 +63,11 @@ task. Avoid putting secrets into notes, code or logs.
    start** publishes the local preview. **Discard build** removes managed
    files, pending work and deployment data. Keep unrelated work elsewhere.
 
+The same design is available as plain text at http://127.0.0.1:7417/spec.txt
+on the default workbench. Reload for the latest saved rules. This view
+lists each service's technology and the direction of each connection.
+It excludes private instructions, reports and browser marks.
+
 From **Spec**, press **L2** to review a running preview or trial. Try the
 selected requirement in your browser and press **Cross** for working or
 **Square** for an issue. **Triangle** on an issue prepares a repair with

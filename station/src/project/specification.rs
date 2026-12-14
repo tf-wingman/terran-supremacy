@@ -63,6 +63,49 @@ impl Specification {
         spec
     }
 
+    /// Render a fresh text document without persisting an independent copy.
+    /// Keep numbering identical to the Spec tab even for empty sections.
+    pub fn text(city: &Station) -> String {
+        use std::fmt::Write;
+        let spec = Self::read(city);
+        let mut out = format!(
+            "{}\nDesign revision {:03}    /    {} sections    /    {} rules\n",
+            city.name,
+            city.revision,
+            spec.sections.len(),
+            spec.rule_count
+        );
+        for section in &spec.sections {
+            let heading = match section.scope {
+                RuleScope::Project => "Project requirements".to_owned(),
+                RuleScope::Service(id) => {
+                    let role = city.role(id).expect("spec indexes project roles").name();
+                    let tech = &city
+                        .get(id)
+                        .expect("spec indexes existing services")
+                        .specialization;
+                    if role == section.title {
+                        format!("Service    /    {role}    /    {tech}")
+                    } else {
+                        format!(
+                            "Service    /    {}    /    {role}    /    {tech}",
+                            section.title
+                        )
+                    }
+                }
+                _ => format!("{}    /    {}", section.kind(), section.title),
+            };
+            writeln!(out, "\n{heading}").unwrap();
+            if section.rules.is_empty() {
+                out.push_str("    No requirements recorded.\n");
+            }
+            for (i, text) in section.rules.iter().enumerate() {
+                writeln!(out, "    {:02}. {text}", section.first + i + 1).unwrap();
+            }
+        }
+        out
+    }
+
     /// Indexes only have meaning inside a specific design revision. A
     /// section without rules occupies no indexes.
     pub fn rule(&self, index: usize) -> Option<(&Section, &str)> {
@@ -139,7 +182,30 @@ mod tests {
         );
         assert_eq!(spec.sections[at - 1].rules, ["Compare portraits"]);
         assert!(spec.sections[at + 1].rules.is_empty());
+        let text = Specification::text(&s);
+        for line in [
+            "Project requirements",
+            "Service    /    Web    /    TypeScript",
+            "Module    /    Web   /   Gallery",
+            "03. Compare portraits",
+            "Depends on    /    Web → API",
+            "04. Send my selection",
+            "05. Ask before sending",
+            "Service    /    API    /    Python",
+            "No requirements recorded.",
+        ] {
+            assert_eq!(text.matches(line).count(), 1, "{text}");
+        }
+        assert!(!text.contains("Dish") && !text.contains("frontend/"));
+        s.edit(Edit::Rename(1, "Client".into())).unwrap();
+        let renamed = Specification::text(&s);
+        assert!(
+            renamed.contains("Client → API")
+                && renamed.contains("Client    /    Web    /    TypeScript")
+        );
+        assert_eq!(renamed.matches("04. Send my selection").count(), 1);
         s.edit(Edit::Disconnect(link)).unwrap();
         assert_eq!(Specification::read(&s).rule_count, 3);
+        assert!(!Specification::text(&s).contains("Send my selection"));
     }
 }

@@ -55,6 +55,15 @@ async fn snapshot(State(s): State<Service>) -> Result<Json<Station>, Failure> {
     Ok(Json(read(&s.db, &s.slug).await?))
 }
 
+async fn specification(State(s): State<Service>) -> Result<Response, Failure> {
+    let city = read(&s.db, &s.slug).await?;
+    Ok((
+        [(header::X_CONTENT_TYPE_OPTIONS, "nosniff")],
+        station::project::Specification::text(&city),
+    )
+        .into_response())
+}
+
 async fn edit(
     State(s): State<Service>,
     Json(command): Json<Command>,
@@ -233,6 +242,7 @@ pub async fn run() -> anyhow::Result<()> {
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web"));
     let project_routes = if workbench {
         Router::new()
+            .route("/spec.txt", get(specification))
             .route("/api/work", get(workbench::board).post(workbench::launch))
             .route("/api/playtest", axum::routing::post(workbench::mark))
             .route(
