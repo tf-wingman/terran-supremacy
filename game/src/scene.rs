@@ -96,7 +96,7 @@ impl Fleet {
         paint: MeshMaterial3d<Hull>,
     ) {
         let count = modules.len();
-        let size = if kind == Kind::Frontend { count } else { 0 };
+        let size = if kind == Kind::Backend { 0 } else { count };
         let hull = self
             .models
             .entry((kind as usize, size))
@@ -115,7 +115,7 @@ impl Fleet {
                 });
             }
             Kind::Frontend => self.equip(base, modules, &paint, shipyard::wing_socket),
-            Kind::Database => (),
+            Kind::Database => self.equip(base, modules, &paint, shipyard::vault_socket),
         }
     }
 

@@ -525,6 +525,69 @@ impl Yard {
         self.radiators(Vec3::new(0., 0.99, -0.83), 17, 1.46);
     }
 
+    /// Each storage deck hangs below the pressurized archive. Alternate the
+    /// service bays to keep the equipment clear of the neighboring deck.
+    fn vault(&mut self, count: usize) {
+        let top = station::DECK_PITCH * count as f32 * 0.5;
+        self.mount(Vec3::Y * top, Quat::IDENTITY, Yard::archive);
+        for i in 0..count {
+            let socket = vault_socket(count, i);
+            let outward = socket.rotation * Vec3::Y;
+            let center = Vec3::Y * socket.translation.y;
+            self.mount(center, Quat::IDENTITY, |y| {
+                y.lathe(
+                    Vec3::ZERO,
+                    &[
+                        (0.005, 0.65, STEEL),
+                        (1.13, 0.65, STEEL),
+                        (1.54, 0.51, CERAMIC),
+                        (1.54, 0.37, BRASS),
+                        (1.41, 0.29, GLASS),
+                        (1.41, -0.17, ICE),
+                        (1.44, -0.21, GRAPHITE),
+                        (1.52, -0.34, STEEL),
+                        (1.56, -0.42, BRASS),
+                        (1.56, -0.49, STEEL),
+                        (1.14, -0.64, GRAPHITE),
+                        (0.005, -0.64, GRAPHITE),
+                    ],
+                    24,
+                );
+                for j in 0..12 {
+                    let angle = j as f32 * TAU / 12.;
+                    y.mount(polar(1.47, 0., angle), Quat::from_rotation_y(angle), |y| {
+                        y.panel(Vec3::ZERO, Vec3::new(0.16, 0.92, 0.24), STEEL);
+                        y.panel(
+                            Vec3::Z * 0.13,
+                            Vec3::new(0.081, 0.72, 0.073),
+                            if j % 3 == 0 { BRASS } else { SILVER },
+                        );
+                        y.panel(
+                            Vec3::new(0., 0.23, 0.177),
+                            Vec3::new(0.078, 0.09, 0.027),
+                            WARM,
+                        );
+                    });
+                }
+                for j in -1..=1 {
+                    let tank =
+                        -outward * (if j == 0 { 1.8 } else { 1.64 }) + Vec3::Z * (j as f32 * 0.63);
+                    y.rib(tank, 0.292, 1.12, if j == 0 { BRASS } else { CERAMIC });
+                    for h in [-0.34, 0.34] {
+                        y.drum(tank + Vec3::Y * h, 0.309, 0.1, GRAPHITE);
+                    }
+                    y.drum(tank, 0.302, 0.034, BLUE);
+                }
+                y.panel(-outward * 1.4, Vec3::new(0.54, 0.53, 1.87), GRAPHITE);
+            });
+            self.mount(
+                socket.translation - outward * 0.37,
+                socket.rotation,
+                Yard::section,
+            );
+        }
+    }
+
     fn archive(&mut self) {
         self.service_module();
         for row in 0..6 {
@@ -562,6 +625,13 @@ impl Yard {
         }
     }
 }
+pub fn vault_socket(count: usize, index: usize) -> Transform {
+    let h = (count as f32 * 0.5 - index as f32 - 0.5) * station::DECK_PITCH - 1.35;
+    let side = if index.is_multiple_of(2) { 1. } else { -1. };
+    Transform::from_xyz(side * 2.05, h, 0.)
+        .with_rotation(Quat::from_rotation_z(-side * FRAC_PI_2) * Quat::from_rotation_y(FRAC_PI_2))
+}
+
 pub fn wing_socket(count: usize, index: usize) -> Transform {
     let x = (index as f32 + 0.5 - count as f32 * 0.5) * station::WING_PITCH;
     Transform::from_xyz(x, 0.86, 2.45)
@@ -572,7 +642,7 @@ pub fn structure(kind: Kind, count: usize) -> Mesh {
     match kind {
         Kind::Frontend => y.array(count),
         Kind::Backend => y.core(),
-        Kind::Database => y.archive(),
+        Kind::Database => y.vault(count),
     };
     y.finish()
 }
@@ -826,6 +896,34 @@ mod tests {
             assert_eq!(mesh.indices().unwrap().len() % 3, 0);
         }
     }
+    #[test]
+    fn data_decks_alternate_sides_and_stay_within_the_hull() {
+        for n in [1, 2, 5, station::MAX_MODULES] {
+            let mesh = structure(Kind::Database, n);
+            let extent = Vec3::from(Kind::Database.clearance(n));
+            for p in mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap()
+            {
+                assert!(
+                    Vec3::from(*p).abs().cmple(extent).all(),
+                    "{p:?} outside {extent}"
+                );
+            }
+            for i in 1..n {
+                let current = vault_socket(n, i);
+                let last = vault_socket(n, i - 1);
+                assert!(current.translation.x * last.translation.x < 0.);
+                assert!(
+                    (last.translation.y - current.translation.y - station::DECK_PITCH).abs()
+                        < 0.001
+                );
+            }
+        }
+    }
+
     #[test]
     fn wing_extensions_add_balanced_module_docks() {
         for n in 1..=station::MAX_MODULES {
