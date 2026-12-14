@@ -1,13 +1,11 @@
 //! A continuous, controller-readable view of the live specification.
 use super::*;
 
-pub(super) const WIDTH: f32 = 626.;
-
 impl Glass {
     pub(super) fn spec(&self, d: &Desk, x: f32, top: f32, height: f32) {
         let sections = &d.spec.sections;
         let bottom = top + height - 12.;
-        let w = WIDTH;
+        let w = Tab::Spec.width();
         let mut y = top;
         let pitch = (w - 48.) / sections.len().max(1) as f32;
         for i in 0..sections.len() {

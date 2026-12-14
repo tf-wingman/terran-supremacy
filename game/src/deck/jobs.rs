@@ -59,6 +59,14 @@ impl Tab {
             Self::Spec => "Spec",
         }
     }
+    pub fn width(self) -> f32 {
+        if self == Self::Spec { 626. } else { 464. }
+    }
+
+    pub fn diagram_left(self) -> f32 {
+        37. + self.width() + 45.
+    }
+
     pub fn step(self, step: i32) -> Self {
         Self::ALL[(self as i32 + step).rem_euclid(Self::ALL.len() as i32) as usize]
     }

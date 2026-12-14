@@ -19,10 +19,19 @@ impl Glass {
         }
         let city = &data.city.0;
         let (camera, pose) = *data.camera;
-        let mut occupied = vec![
-            Rect::from_min_max(pos2(0., 0.), pos2(512., self.h)),
-            Rect::from_min_max(pos2(self.w - 656., self.h - 216.), pos2(self.w, self.h)),
-        ];
+        let left = d.panel.tab.diagram_left() - 34.;
+        let mut occupied = vec![Rect::from_min_max(pos2(0., 0.), pos2(left, self.h))];
+        if d.panel.tab != Tab::Spec {
+            let bottom = if d.panel.pending.is_some() || d.voice.is_some() {
+                420.
+            } else {
+                316.
+            };
+            occupied.push(Rect::from_min_max(
+                pos2(self.w - 656., self.h - bottom),
+                pos2(self.w, self.h),
+            ));
+        }
         if let Diagram::Route(link) = diagram
             && let Some(path) = crate::shipyard::Route::plan(city, link, None)
         {
@@ -67,13 +76,14 @@ impl Glass {
             && let Ok(v) = camera.world_to_viewport(pose, t.transform_point(Vec3::Y * 0.75))
         {
             let p = v / self.k;
-            if p.x > 530. && p.x < self.w - 25. && p.y > 100. && p.y < self.h - 115. {
+            if p.x > left + 10. && p.x < self.w - 25. && p.y > 100. && p.y < self.h - 115. {
                 self.module_marker(
                     p.x,
                     p.y,
                     index,
                     m,
                     t.translation().distance(pose.translation()),
+                    left,
                 );
             }
         }
@@ -82,7 +92,7 @@ impl Glass {
                 continue;
             };
             let at = tip / self.k + Vec2::Y * 5.;
-            if at.x < 514. || at.x > self.w - 8. || at.y < 90. || at.y > self.h - 127. {
+            if at.x < left + 2. || at.x > self.w - 8. || at.y < 90. || at.y > self.h - 127. {
                 continue;
             }
             let title = match diagram {
@@ -117,7 +127,7 @@ impl Glass {
         let y = 116.;
         let h = self.h - y - 78.;
         let reading = d.panel.tab == Tab::Spec;
-        let w = if reading { spec::WIDTH } else { 464. };
+        let w = d.panel.tab.width();
         self.pane(x, y, w, h);
         let title = if reading { s.name.clone() } else { d.title(s) };
         let role = d

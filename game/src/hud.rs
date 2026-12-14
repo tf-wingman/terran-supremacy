@@ -461,11 +461,12 @@ impl Glass {
         index: usize,
         section: &station::Module,
         distance: f32,
+        panel_edge: f32,
     ) {
         // Reserve one projected equipment radius and leave the menu unobstructed.
         let radius = (self.h * 1.32 / distance.max(1.)).max(78.);
         let space_right = self.w - x - 210.;
-        let space_left = x - 650.;
+        let space_left = x - panel_edge - 210.;
         let right = space_right >= radius || space_right >= space_left;
         let side = if right { 1. } else { -1. };
         let end = x + side * radius.min(space_left.max(space_right).max(27.));
@@ -1146,7 +1147,7 @@ fn draw(
         && v.y / k < ui.h - 70.
     {
         let distance = pose.translation().distance(data.camera.1.translation());
-        ui.module_marker(v.x / k, v.y / k, index, m, distance);
+        ui.module_marker(v.x / k, v.y / k, index, m, distance, 440.);
     }
     let notice = data
         .sync

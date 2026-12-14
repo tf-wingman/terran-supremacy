@@ -15,6 +15,8 @@ pub struct Preview {
     pub placement: Option<Ghost>,
     pub workshop: Option<Workshop>,
     pub diagram: Option<Diagram>,
+    /// Left edge of usable diagram space in logical HUD units.
+    pub diagram_left: f32,
 }
 
 #[derive(PartialEq, Clone, Copy)]

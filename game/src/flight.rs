@@ -178,6 +178,7 @@ impl Flight {
         &self,
         city: &Station,
         diagram: crate::scene::Diagram,
+        left: f32,
         aspect: f32,
         fov: f32,
     ) -> Option<Vec3> {
@@ -186,7 +187,7 @@ impl Flight {
         let ui_height = (1180. / aspect).max(930.);
         let ui_width = aspect * ui_height;
         let lo = Vec2::new(
-            (2. * 546. / ui_width - 1.) * aspect,
+            (2. * left / ui_width - 1.) * aspect,
             2. * 246. / ui_height - 1.,
         ) * slope;
         let hi = Vec2::new(
@@ -434,6 +435,7 @@ pub fn track(
         && let Some(eye) = rig.diagram_eye(
             &city.0,
             diagram,
+            preview.diagram_left,
             window.width() / window.height().max(1.),
             lens.fov,
         ) {
@@ -562,23 +564,26 @@ mod tests {
         let s = Station::default();
         let mut rig = Flight::default();
         assert!(
-            rig.diagram_eye(&Station::workspace(), Diagram::Project, 1.8, 0.77)
+            rig.diagram_eye(&Station::workspace(), Diagram::Project, 546., 1.8, 0.77)
                 .is_none()
         );
-        for aspect in [1.3, 1.778, 2.4] {
-            for yaw in [0., 1.4, -1.6, 3.4] {
-                rig.yaw = yaw;
-                for &link in &s.links {
-                    let eye = rig
-                        .diagram_eye(&s, Diagram::Route(link), aspect, 0.77)
-                        .unwrap();
-                    for id in [link.from, link.to] {
-                        let p = rig.rotation().inverse()
-                            * (Vec3::from(s.get(id).unwrap().position) - eye);
-                        let screen = p.truncate() / (-p.z * (0.77_f32 * 0.5).tan());
-                        assert!(p.z < 0.);
-                        assert!((0.5 + screen.x / (2. * aspect)) * 930. * aspect > 510.);
-                        assert!((100.0..700.).contains(&((0.5 - screen.y * 0.5) * 930.)));
+        use crate::deck::jobs::Tab;
+        for left in [Tab::Brief.diagram_left(), Tab::Spec.diagram_left()] {
+            for aspect in [1.3, 1.778, 2.4] {
+                for yaw in [0., 1.4, -1.6, 3.4] {
+                    rig.yaw = yaw;
+                    for &link in &s.links {
+                        let eye = rig
+                            .diagram_eye(&s, Diagram::Route(link), left, aspect, 0.77)
+                            .unwrap();
+                        for id in [link.from, link.to] {
+                            let p = rig.rotation().inverse()
+                                * (Vec3::from(s.get(id).unwrap().position) - eye);
+                            let screen = p.truncate() / (-p.z * (0.77_f32 * 0.5).tan());
+                            assert!(p.z < 0.);
+                            assert!((0.5 + screen.x / (2. * aspect)) * 930. * aspect > left - 2.);
+                            assert!((100.0..700.).contains(&((0.5 - screen.y * 0.5) * 930.)));
+                        }
                     }
                 }
             }

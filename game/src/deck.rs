@@ -1012,6 +1012,7 @@ fn control(
             });
         } else {
             next.diagram = Some(deck.desk.diagram(&city.0));
+            next.diagram_left = deck.desk.panel.tab.diagram_left();
         }
     }
     if deck.page.is_workshop()
