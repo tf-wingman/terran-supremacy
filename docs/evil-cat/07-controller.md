@@ -111,11 +111,15 @@ Applying a new schema file changes the approved source. An initialized PostgreSQ
 
 The run report gives the dump path inside the project's Postgres volume. The backup covers PostgreSQL only. The original media volume remains attached to the project. Keep an independent backup for durable data. Discard deletes the managed volumes, including these dumps. If a step fails after shutdown, inspect the last completed step before resuming. A committed migration stays committed if a later application health check fails.
 
+For upgrade-specific tests, put a fixture in `backend/db/tests/upgrade.psql`. It gets a separate empty database. Install the original migration, add sample records, run the driver, then check that every required field survived. For a refusal case, put just the setup in `backend/db/tests/reject/*.sql`. Start each file with `-- expect: ` followed by the exact error text. The IDE installs a private copy of the first migration, runs the setup, and calls the driver in a separate session. It checks the error message and compares database dumps before and after. Any committed change or unexpected error fails the run.
+
 ### Test the browser on the same build
 
 Assign Web an instruction such as “Add a disposable browser test for sharing a deck and opening it again after I start another draft.” Review the proposed `frontend/checks/Dockerfile` and test sources. The build context starts at the project root. Install the test browser in this image and supply a non-root default command. The runner should open the environment variable `WEB_URL`, use synthetic data, exit with an error on failure and print a count such as `Ran 5 tests`. Keep credentials and private content out of output.
 
 **Run tests** discovers the Dockerfile and runs it after the public checks. The browser shares the test Web service's loopback interface at http://127.0.0.1:8080/ inside Docker. It receives no project volumes, published ports or database credentials. The runner is absent from **Build and start** and **Check images**. A project without the test Dockerfile ends its suite after the public workflow. Check the final report for the browser stage before claiming UI coverage.
+
+When the test image is present, **Docker → Test browser only** runs the same browser suite without the other checks. It starts a fresh copy of the approved services on empty volumes. The suite should create all of its own users and projects, independent of the public workflow. A failure can be sent directly to Web with Triangle from the run summary. Check the build fingerprint and use **Run tests** before deploying.
 
 ### Read the approved implementation
 
