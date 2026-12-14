@@ -75,7 +75,7 @@ impl Desk {
         let Launch {
             job,
             instruction,
-            repair_from,
+            report_from,
         } = request;
         ensure!(
             city.revision == job.revision,
@@ -126,7 +126,7 @@ impl Desk {
             let diagnostics = if matches!(job.task, Task::Repair | Task::Review) {
                 format!(
                     "Current input source {source}\n{}",
-                    self.store.diagnostics(repair_from.as_deref()).await?
+                    self.store.diagnostics(report_from.as_deref()).await?
                 )
             } else {
                 String::new()

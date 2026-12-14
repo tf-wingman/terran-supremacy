@@ -293,7 +293,7 @@ impl Jobs {
                 .unwrap();
             panel.select(d.row, s.revision, d.scope);
             if let Some(request) = &mut panel.pending {
-                request.repair_from = Some(id);
+                request.report_from = Some(id);
             }
             return;
         }
@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(pending.job.task, Task::Repair);
         assert_eq!(pending.job.subject, Some(2));
         assert_eq!(pending.job.module.as_deref(), Some("Editor"));
-        assert_eq!(pending.repair_from.as_ref(), Some(&check.run.id));
+        assert_eq!(pending.report_from.as_ref(), Some(&check.run.id));
         assert!(jobs.launched.is_none() && d.panel.reader.is_none());
         let mut r = Reader::default();
         r.open(report(Status::Proposed));

@@ -98,14 +98,18 @@ pub struct Launch {
     pub job: Job,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instruction: Option<String>,
-    /// A specific check selected in Runs. Only the server resolves its text.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repair_from: Option<String>,
+    /// A specific report selected in Runs. Only the server resolves its text.
+    #[serde(
+        alias = "repair_from",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub report_from: Option<String>,
 }
 
 impl Launch {
     pub fn validate(&self) -> Result<(), &'static str> {
-        if let Some(id) = &self.repair_from
+        if let Some(id) = &self.report_from
             && (self.job.task != Task::Repair
                 || id.len() != 36
                 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
@@ -492,11 +496,17 @@ mod tests {
         }))
         .unwrap();
         assert!(r.validate().is_ok() && r.instruction.is_none());
-        r.repair_from = Some("00000000-0000-0000-0000-000000000001".into());
+        r.report_from = Some("00000000-0000-0000-0000-000000000001".into());
         assert!(r.validate().is_err());
         r.job.task = Task::Repair;
         assert!(r.validate().is_ok());
-        r.repair_from = None;
+        let old: Launch = serde_json::from_value(json!({
+            "task":"Repair", "revision":1, "model":"local", "effort":"medium",
+            "repair_from":r.report_from
+        }))
+        .unwrap();
+        assert_eq!(old.report_from, r.report_from);
+        r.report_from = None;
         for text in [" ".into(), "x".repeat(501), "one\ntwo".into()] {
             r.instruction = Some(text);
             assert!(r.validate().is_err());

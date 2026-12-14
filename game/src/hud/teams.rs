@@ -102,7 +102,7 @@ impl Glass {
         let current = &t.choices[t.row];
         let report = t
             .request()
-            .repair_from
+            .report_from
             .as_ref()
             .map(|id| {
                 board.runs.iter().find(|run| run.id == *id).map_or_else(

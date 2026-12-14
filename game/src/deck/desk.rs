@@ -497,7 +497,7 @@ mod tests {
         let s = Station::workspace();
         let mut d = Desk::default();
         d.panel.pending = Some(Launch {
-            repair_from: None,
+            report_from: None,
             job: Job {
                 revision: s.revision,
                 subject: None,

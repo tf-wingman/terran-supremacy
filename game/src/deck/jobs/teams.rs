@@ -51,7 +51,7 @@ impl Teams {
                     revision: s.revision,
                 },
                 instruction: None,
-                repair_from: None,
+                report_from: None,
             }
         };
         let choices = if let Some(id) = template.job.subject {
@@ -412,7 +412,7 @@ mod tests {
             d.scope = scope;
             d.panel.select(3, s.revision, scope);
             let request = d.panel.pending.as_mut().unwrap();
-            request.repair_from = Some("12345678-1234-1234-1234-123456789abc".into());
+            request.report_from = Some("12345678-1234-1234-1234-123456789abc".into());
             request.instruction = Some("Fix the audit findings in your folder.".into());
             let original = request.clone();
             jobs.action(&mut d, &s, &split);
@@ -445,7 +445,7 @@ mod tests {
                 assert_eq!(r.job.task, Task::Repair);
                 assert_eq!(r.job.module.is_some(), scope.is_some());
                 assert!(r.job.subject.is_some());
-                assert_eq!(r.repair_from, original.repair_from);
+                assert_eq!(r.report_from, original.report_from);
                 assert_eq!(r.instruction, original.instruction);
             }
             assert!(

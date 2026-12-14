@@ -174,7 +174,7 @@ impl Panel {
                 return;
             }
             self.pending = Some(Launch {
-                repair_from: None,
+                report_from: None,
                 instruction: None,
                 job: Job {
                     revision,

@@ -311,7 +311,7 @@ impl Glass {
             if let Some(note) = p.pending.as_ref().and_then(|r| r.instruction.as_ref()) {
                 body = format!("This run only   /   {note}");
             }
-            if let Some(id) = p.pending.as_ref().and_then(|r| r.repair_from.as_ref()) {
+            if let Some(id) = p.pending.as_ref().and_then(|r| r.report_from.as_ref()) {
                 let description = runs.iter().find(|r| r.id == *id).map_or_else(
                     || shorten(id, 13),
                     |r| {
