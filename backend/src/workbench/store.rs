@@ -1,0 +1,280 @@
+use crate::worktree::{Change, Tree};
+use anyhow::{Context, Result, ensure};
+use sqlx::{PgPool, Postgres, pool::PoolConnection, types::Json};
+use station::work::{Job, Report, Run, Status};
+use std::path::{Path, PathBuf};
+
+pub struct Store {
+    db: PgPool,
+    pub id: String,
+    pub root: PathBuf,
+    _lease: PoolConnection<Postgres>,
+}
+
+const SUMMARY: &str = "SELECT jsonb_build_object('id', id, 'scope',scope, 'job',request,
+    'status',status, 'files',paths, 'activity',activity)
+    FROM engineering.run WHERE workspace_id=$1::text::uuid";
+
+impl Store {
+    pub async fn open(db: PgPool, slug: &str, root: &Path) -> Result<Self> {
+        let path = root.to_str().context("Project path must be UTF-8")?;
+        let mut lease = db.acquire().await?;
+        lease.close_on_drop();
+        let exclusive: bool = sqlx::query_scalar(
+            "SELECT pg_try_advisory_lock(hashtextextended('terran.workbench.' || $1,0))",
+        )
+        .bind(path)
+        .fetch_one(&mut *lease)
+        .await?;
+        ensure!(exclusive, "This workspace is open in another Terran server");
+        let mut tx = db.begin().await?;
+        sqlx::query(
+            "INSERT INTO engineering.workspace(station_id,root)
+            SELECT id,$2 FROM orbit.station WHERE slug=$1 AND snapshot ? 'project'
+            ON CONFLICT(station_id) DO NOTHING",
+        )
+        .bind(slug)
+        .bind(path)
+        .execute(&mut *tx)
+        .await?;
+        let (id, Json(tree)) = sqlx::query_as::<_, (String, Json<Tree>)>(
+            "SELECT w.id::text,w.files FROM engineering.workspace w JOIN orbit.station s
+            ON s.id=w.station_id WHERE s.slug=$1 AND w.root=$2",
+        )
+        .bind(slug)
+        .bind(path)
+        .fetch_optional(&mut *tx)
+        .await?
+        .context("Use a new station name for a new project directory")?;
+        tree.verify(root)?;
+        sqlx::query("UPDATE engineering.run SET status='Failed',activity='Interrupted',
+            message='Server stopped during this run. Check the stack and retry.',
+            finished_at=now(),updated_at=now() WHERE workspace_id=$1::text::uuid AND status='Running'")
+            .bind(&id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(Self {
+            db,
+            id,
+            root: root.to_path_buf(),
+            _lease: lease,
+        })
+    }
+
+    pub async fn database_key(&self) -> Result<String> {
+        Ok(sqlx::query_scalar(
+            "SELECT database_key::text FROM engineering.workspace WHERE id=$1::text::uuid",
+        )
+        .bind(&self.id)
+        .fetch_one(&self.db)
+        .await?)
+    }
+
+    pub async fn tree(&self) -> Result<Tree> {
+        Ok(sqlx::query_scalar::<_, Json<Tree>>(
+            "SELECT files FROM engineering.workspace WHERE id=$1::text::uuid",
+        )
+        .bind(&self.id)
+        .fetch_one(&self.db)
+        .await?
+        .0)
+    }
+
+    pub async fn history(&self) -> Result<Vec<Run>> {
+        let rows =
+            sqlx::query_scalar::<_, Json<Run>>(&format!("{SUMMARY} ORDER BY id DESC LIMIT 80"))
+                .bind(&self.id)
+                .fetch_all(&self.db)
+                .await?;
+        Ok(rows.into_iter().map(|r| r.0).collect())
+    }
+
+    pub async fn report(&self, key: &str) -> Result<Report> {
+        let run = sqlx::query_scalar::<_, Json<Run>>(&format!("{SUMMARY} AND id::text=$2"))
+            .bind(&self.id)
+            .bind(key)
+            .fetch_one(&self.db)
+            .await?
+            .0;
+        let (prompt,message,Json(changes)) = sqlx::query_as::<_,(String,String,Json<Vec<Change>>)>(
+            "SELECT prompt,message,patch FROM engineering.run WHERE workspace_id=$1::text::uuid AND id::text=$2")
+            .bind(&self.id).bind(key).fetch_one(&self.db).await?;
+        let mut diff = String::new();
+        for change in changes {
+            diff.push_str(&change.diff());
+        }
+        Ok(Report {
+            run,
+            prompt,
+            message,
+            diff,
+        })
+    }
+
+    pub async fn diagnostics(&self) -> Result<String> {
+        let rows = sqlx::query_as::<_, (String,String)>(
+            "SELECT request->>'task',right(message,6500) FROM engineering.run
+            WHERE workspace_id=$1::text::uuid AND request->>'task' IN ('Build','Test','Review','Logs')
+            AND finished_at IS NOT NULL AND created_at > COALESCE(
+                (SELECT max(created_at) FROM engineering.run WHERE workspace_id=$1::text::uuid AND request->>'task'='Discard' AND status='Succeeded'), '-infinity')
+            ORDER BY id DESC LIMIT 3"
+        ).bind(&self.id).fetch_all(&self.db).await?;
+        Ok(rows
+            .into_iter()
+            .map(|(a, b)| format!("{a}\n{b}"))
+            .collect::<Vec<_>>()
+            .join("\n\n"))
+    }
+
+    pub async fn begin(&self, job: &Job, scope: &str, prompt: &str) -> Result<String> {
+        Ok(sqlx::query_scalar(
+            "INSERT INTO engineering.run(workspace_id,revision,request,scope,status,activity,prompt)
+             VALUES($1::text::uuid,$2,$3,$4,'Running','Starting',$5) RETURNING id::text"
+        ).bind(&self.id).bind(job.revision).bind(Json(job)).bind(scope).bind(prompt)
+            .fetch_one(&self.db).await?)
+    }
+
+    pub async fn progress(&self, key: &str, activity: &str) -> Result<()> {
+        sqlx::query(
+            "UPDATE engineering.run SET activity=$3,updated_at=now()
+            WHERE workspace_id=$1::text::uuid AND id::text=$2 AND status='Running'",
+        )
+        .bind(&self.id)
+        .bind(key)
+        .bind(activity)
+        .execute(&self.db)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn finish(
+        &self,
+        key: &str,
+        status: Status,
+        message: &str,
+        changes: &[Change],
+    ) -> Result<()> {
+        let paths = changes.iter().map(|c| &c.path).collect::<Vec<_>>();
+        let activity = message
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or(status.name());
+        let updated = sqlx::query(
+            "UPDATE engineering.run SET status=$3,activity=left($4,180),message=$5,
+            paths=$6,patch=$7,updated_at=now(),finished_at=now()
+            WHERE workspace_id=$1::text::uuid AND id::text=$2 AND status='Running'",
+        )
+        .bind(&self.id)
+        .bind(key)
+        .bind(format!("{status:?}"))
+        .bind(activity)
+        .bind(message)
+        .bind(Json(paths))
+        .bind(Json(changes))
+        .execute(&self.db)
+        .await?;
+        ensure!(updated.rows_affected() == 1, "Run already ended");
+        Ok(())
+    }
+
+    pub async fn reject(&self, key: &str) -> Result<()> {
+        let updated = sqlx::query("UPDATE engineering.run SET status='Rejected',decided_at=now(),
+            updated_at=now(),patch='[]' WHERE workspace_id=$1::text::uuid AND id::text=$2 AND status='Proposed'")
+            .bind(&self.id).bind(key).execute(&self.db).await?;
+        ensure!(updated.rows_affected() == 1, "Proposal already decided");
+        Ok(())
+    }
+
+    /// The caller serializes changes with build and discard operations.
+    /// Discard drops all source snapshots but retains the experiment's run log.
+    pub async fn publish(&self, proposal: Option<&str>) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        let Json(tree) = sqlx::query_scalar::<_, Json<Tree>>(
+            "SELECT files FROM engineering.workspace WHERE id=$1::text::uuid FOR UPDATE",
+        )
+        .bind(&self.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let next = if let Some(key) = proposal {
+            let Json(delta) = sqlx::query_scalar::<_,Json<Vec<Change>>>(
+                "UPDATE engineering.run SET status='Applied',decided_at=now(),updated_at=now()
+                WHERE workspace_id=$1::text::uuid AND id::text=$2 AND status='Proposed' RETURNING patch"
+            ).bind(&self.id).bind(key).fetch_optional(&mut *tx).await?.context("Proposal already decided")?;
+            tree.merge(&delta)?
+        } else {
+            sqlx::query(
+                "UPDATE engineering.run SET patch='[]',updated_at=now(),
+                status=CASE WHEN status='Proposed' THEN 'Rejected' ELSE status END
+                WHERE workspace_id=$1::text::uuid AND patch<>'[]'",
+            )
+            .bind(&self.id)
+            .execute(&mut *tx)
+            .await?;
+            Tree::default()
+        };
+        sqlx::query(
+            "UPDATE engineering.workspace SET files=$2,updated_at=now() WHERE id=$1::text::uuid",
+        )
+        .bind(&self.id)
+        .bind(Json(&next))
+        .execute(&mut *tx)
+        .await?;
+        let switch = tree.replace(&self.root, &next)?;
+        tx.commit().await?;
+        switch.commit();
+        Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use station::{Station, work::Task};
+    #[tokio::test]
+    #[ignore = "Requires a disposable PostgreSQL 18 database in TERRAN_TEST_DATABASE_URL"]
+    async fn pending_changes_survive_review_and_can_be_discarded() -> Result<()> {
+        let db = PgPool::connect(&std::env::var("TERRAN_TEST_DATABASE_URL")?).await?;
+        sqlx::migrate!().run(&db).await?;
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("test");
+        std::fs::create_dir(&root)?;
+        sqlx::query("INSERT INTO orbit.station(slug,snapshot) VALUES('fixture',$1)")
+            .bind(Json(Station::workspace()))
+            .execute(&db)
+            .await?;
+        let store = Store::open(db.clone(), "fixture", &root).await?;
+        assert!(Store::open(db, "fixture", &root).await.is_err());
+        let job = Job {
+            revision: 0,
+            task: Task::Implement,
+            subject: None,
+            model: "fixture".into(),
+            effort: "medium".into(),
+        };
+        let id = store.begin(&job, "Project", "Test note").await?;
+        let mut tree = store.tree().await?;
+        tree.set("demo.txt", Some("example".into()))?;
+        store
+            .finish(
+                &id,
+                Status::Proposed,
+                "Check this",
+                &Tree::default().changes(&tree),
+            )
+            .await?;
+        assert_eq!(store.history().await?[0].status, Status::Proposed);
+        let report = store.report(&id).await?;
+        assert!(report.diff.contains("+example"));
+        assert_eq!(report.prompt, "Test note");
+        assert!(!root.join("demo.txt").exists());
+        store.publish(Some(&id)).await?;
+        assert!(store.publish(Some(&id)).await.is_err());
+        assert_eq!(std::fs::read_to_string(root.join("demo.txt"))?, "example");
+        store.publish(None).await?;
+        assert!(store.report(&id).await?.diff.is_empty());
+        assert_eq!(store.tree().await?, Tree::default());
+        assert!(!root.join("demo.txt").exists());
+        assert_eq!(store.history().await?[0].status, Status::Applied);
+        assert!(store.diagnostics().await?.is_empty());
+        Ok(())
+    }
+}
