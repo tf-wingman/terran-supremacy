@@ -94,6 +94,38 @@ impl Default for Flight {
     }
 }
 
+/// Fit a service in the visible area while reserving horizontal room for a menu.
+/// The rotating ring sweeps a disk. A box around it overestimates its corners.
+fn framing(kind: Kind, count: usize, rotation: Quat, aspect: f32, offset: f32) -> f32 {
+    let slope = (0.77_f32 * 0.5).tan();
+    let space = Vec2::new(aspect * (0.93 - offset), 0.72) * slope;
+    if kind == Kind::Backend {
+        let radius = station::ring_radius(count) + 1.0;
+        return radius * (1. + space.min_element().recip().powi(2)).sqrt();
+    }
+    let size = Vec3::from(kind.clearance(count));
+    let mut distance = 0.0_f32;
+    for i in 0..8 {
+        let signs = Vec3::new(
+            if i & 1 == 0 { -1. } else { 1. },
+            if i & 2 == 0 { -1. } else { 1. },
+            if i & 4 == 0 { -1. } else { 1. },
+        );
+        let v = rotation.inverse() * (size * signs);
+        let projected = Vec2::new(v.x + offset * slope * aspect * v.z, v.y);
+        distance = distance.max((projected.abs() / space).max_element() + v.z);
+    }
+    distance
+}
+
+fn viewing_pitch(kind: Kind) -> f32 {
+    match kind {
+        Kind::Backend => 0.59,
+        Kind::Frontend => 0.43,
+        Kind::Database => 0.26,
+    }
+}
+
 impl Flight {
     pub fn rotation(&self) -> Quat {
         Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.pitch)
@@ -157,15 +189,9 @@ impl Flight {
         self.selected = Some(id);
         self.overview = false;
         self.locked = true;
-        self.distance = node.kind.radius() * 2.7 + 3.2;
-        self.pitch = 0.3;
-        self.pivot = Vec3::from(node.position)
-            + Vec3::Y
-                * if node.kind == Kind::Backend {
-                    1.75
-                } else {
-                    0.45
-                };
+        self.pitch = viewing_pitch(node.kind);
+        self.pivot = Vec3::from(node.position);
+        self.distance = framing(node.kind, node.modules.len(), self.rotation(), 1.6, 0.);
     }
     pub fn cycle(&mut self, city: &Station, step: i32) {
         let n = city.structures.len() as i32;
@@ -302,6 +328,17 @@ mod tests {
         );
         assert!(f.locked);
     }
+    #[test]
+    fn focusing_a_service_accounts_for_growth() {
+        let city = Station::default();
+        let mut f = Flight::default();
+        for n in &city.structures {
+            f.focus(&city, n.id);
+            assert_eq!(f.pivot, Vec3::from(n.position));
+            assert!(f.distance > framing(n.kind, 0, f.rotation(), 1.6, 0.));
+        }
+    }
+
     #[test]
     fn overview_frames_remote_branches_after_orbit_and_resize() {
         let mut city = Station::default();
