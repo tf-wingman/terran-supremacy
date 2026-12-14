@@ -14,6 +14,24 @@ pub struct Preview {
     pub sky: Option<Sky>,
     pub placement: Option<Ghost>,
     pub workshop: Option<Workshop>,
+    pub diagram: Option<Diagram>,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum Diagram {
+    Project,
+    Service(Id),
+    Route(Link),
+}
+
+impl Diagram {
+    pub fn contains(self, id: Id) -> bool {
+        match self {
+            Self::Project => true,
+            Self::Service(n) => n == id,
+            Self::Route(l) => l.from == id || l.to == id,
+        }
+    }
 }
 
 #[derive(PartialEq)]

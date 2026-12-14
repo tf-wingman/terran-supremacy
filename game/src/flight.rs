@@ -172,6 +172,50 @@ fn viewing_pitch(kind: Kind) -> f32 {
 }
 
 impl Flight {
+    /// Keep the diagram in the space between the workbench, header and
+    /// action card. The camera can orbit freely without losing either end.
+    fn diagram_eye(
+        &self,
+        city: &Station,
+        diagram: crate::scene::Diagram,
+        aspect: f32,
+        fov: f32,
+    ) -> Option<Vec3> {
+        let slope = (fov * 0.5).tan();
+        let aspect = aspect.max(0.1);
+        let ui_height = (1180. / aspect).max(930.);
+        let ui_width = aspect * ui_height;
+        let lo = Vec2::new(
+            (2. * 546. / ui_width - 1.) * aspect,
+            2. * 246. / ui_height - 1.,
+        ) * slope;
+        let hi = Vec2::new(
+            (1. - 2. * 54. / ui_width) * aspect,
+            1. - 2. * 133. / ui_height,
+        ) * slope;
+        let view = self.rotation().inverse();
+        let mut upper = Vec2::NEG_INFINITY;
+        let mut lower = Vec2::INFINITY;
+        let mut front = f32::NEG_INFINITY;
+        for node in city.structures.iter().filter(|n| diagram.contains(n.id)) {
+            let center = Vec3::from(node.position);
+            let size = Vec3::from(node.clearance());
+            for i in 0..8 {
+                let sign = |mask| if i & mask == 0 { -1. } else { 1. };
+                let p = view * (center + size * Vec3::new(sign(1), sign(2), sign(4)));
+                lower = lower.min(p.truncate() + lo * p.z);
+                upper = upper.max(p.truncate() + hi * p.z);
+                front = front.max(p.z);
+            }
+        }
+        if !front.is_finite() {
+            return None;
+        }
+        let retreat = ((upper - lower) / (hi - lo)).max_element().max(front + 1.);
+        let center = (upper + lower - (hi + lo) * retreat) * 0.5;
+        Some(self.rotation() * center.extend(retreat))
+    }
+
     // Keep the actual solar direction in view without steering a free camera.
     // Apply the change once so the player can still orbit and return to it.
     fn light_frame(&mut self, sky: station::Sky) {
@@ -385,7 +429,16 @@ pub fn track(
         rig.light_frame(preview.sky.unwrap_or(city.0.sky));
         rig.fit(&city.0, window.width() / window.height().max(1.), lens.fov);
     }
-    let target = if let Some(ghost) = preview.placement
+    let target = if let Some(diagram) = preview.diagram
+        && let Projection::Perspective(lens) = projection
+        && let Some(eye) = rig.diagram_eye(
+            &city.0,
+            diagram,
+            window.width() / window.height().max(1.),
+            lens.fov,
+        ) {
+        eye
+    } else if let Some(ghost) = preview.placement
         && let Some(service) = ghost.moving.and_then(|id| city.0.get(id))
     {
         let aspect = (window.width() / window.height().max(1.)).max(0.1);
@@ -503,6 +556,35 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn diagram_fits_connected_endpoints_during_orbit_and_resize() {
+        use crate::scene::Diagram;
+        let s = Station::default();
+        let mut rig = Flight::default();
+        assert!(
+            rig.diagram_eye(&Station::workspace(), Diagram::Project, 1.8, 0.77)
+                .is_none()
+        );
+        for aspect in [1.3, 1.778, 2.4] {
+            for yaw in [0., 1.4, -1.6, 3.4] {
+                rig.yaw = yaw;
+                for &link in &s.links {
+                    let eye = rig
+                        .diagram_eye(&s, Diagram::Route(link), aspect, 0.77)
+                        .unwrap();
+                    for id in [link.from, link.to] {
+                        let p = rig.rotation().inverse()
+                            * (Vec3::from(s.get(id).unwrap().position) - eye);
+                        let screen = p.truncate() / (-p.z * (0.77_f32 * 0.5).tan());
+                        assert!(p.z < 0.);
+                        assert!((0.5 + screen.x / (2. * aspect)) * 930. * aspect > 510.);
+                        assert!((100.0..700.).contains(&((0.5 - screen.y * 0.5) * 930.)));
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn focusing_a_service_accounts_for_growth() {
         let city = Station::default();

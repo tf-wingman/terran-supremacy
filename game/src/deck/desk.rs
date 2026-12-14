@@ -57,6 +57,20 @@ pub struct Desk {
 }
 
 impl Desk {
+    pub fn diagram(&self, s: &Station) -> crate::scene::Diagram {
+        use crate::scene::Diagram;
+        if let Some(link) = self.panel.route {
+            return Diagram::Route(link);
+        }
+        if self.panel.tab == jobs::Tab::Brief
+            && self.voice.is_none()
+            && let Some(Field::Route(link)) = self.fields(s).get(self.row)
+        {
+            return Diagram::Route(*link);
+        }
+        self.scope.map_or(Diagram::Project, Diagram::Service)
+    }
+
     pub fn enter(&mut self, scope: Option<Id>, s: &Station) {
         self.cancel();
         self.panel.tab = jobs::Tab::Brief;
@@ -477,7 +491,9 @@ impl Controls<'_, '_> {
             desk.cycle(s, &mut self.view, p.cycle);
             return;
         }
-        self.view.orbit(p.right, dt);
+        if p.right != Vec2::ZERO {
+            self.view.orbit(p.right, dt);
+        }
         if p.square
             && desk.panel.tab == jobs::Tab::Codex
             && desk.panel.module.is_none()

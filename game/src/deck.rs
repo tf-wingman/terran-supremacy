@@ -997,6 +997,9 @@ fn control(
     controls.input(&mut deck, &pad, &city.0, time.delta_secs().min(0.06));
     let mut next = Preview::default();
     deck.update_preview(&mut next, &city.0);
+    if deck.page == Page::Desk && deck.desk.panel.reader.is_none() {
+        next.diagram = Some(deck.desk.diagram(&city.0));
+    }
     if deck.page.is_workshop()
         && let Some(node) = controls.view.selected.and_then(|id| city.0.get(id))
     {
