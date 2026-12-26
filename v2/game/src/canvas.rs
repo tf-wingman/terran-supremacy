@@ -43,6 +43,12 @@ struct Caption {
     lock: f32,
 }
 
+enum TagStyle {
+    Diagram(Color32),
+    Name(Option<Color32>),
+    Protocol,
+}
+
 impl Caption {
     fn new(text: Option<Arc<Galley>>, locked: bool, scale: f32, padding: Vec2) -> Self {
         let lock = if locked { 16. * scale } else { 0. };
@@ -57,15 +63,21 @@ impl Caption {
         }
     }
 
-    fn paint(&self, p: &Painter, tint: Color32, border: Color32) {
+    fn paint(&self, p: &Painter, tint: Color32, style: TagStyle) {
         let center = self.rect.center();
         let text_size = self.text.as_ref().map_or(Vec2::ZERO, |g| g.size());
-        p.rect_filled(
-            self.rect,
-            4.,
-            Color32::from_rgba_unmultiplied(7, 14, 24, 245),
-        );
-        outline(p, self.rect, border, 4.);
+        match style {
+            TagStyle::Diagram(border) => {
+                p.rect_filled(
+                    self.rect,
+                    4.,
+                    Color32::from_rgba_unmultiplied(7, 14, 24, 245),
+                );
+                outline(p, self.rect, border, 4.);
+            }
+            TagStyle::Name(accent) => targeting::field_tag(p, self.rect, accent, false),
+            TagStyle::Protocol => targeting::field_tag(p, self.rect, None, true),
+        }
         if self.lock > 0. {
             let q = center - vec2(text_size.x * 0.5 + 1., 0.);
             glyph(p, Icon::Lock, q, self.lock, AMBER);
@@ -511,8 +523,13 @@ impl View {
         if !show && !locked {
             return None;
         }
-        let name = show.then(|| p.layout_no_wrap(shorten(&n.label, 26), font(17. * size), FG));
-        let mut tag = Caption::new(name, locked, size, vec2(16., 6.));
+        let (height, padding) = if self.flat {
+            (17. * size, vec2(16., 6.))
+        } else {
+            ((17.5 * self.scale.sqrt()).clamp(13., 24.), vec2(12., 4.))
+        };
+        let name = show.then(|| p.layout_no_wrap(shorten(&n.label, 26), font(height), FG));
+        let mut tag = Caption::new(name, locked, size, padding);
         let r = self.rect(n);
         let center = if show {
             r.center_bottom() + vec2(0., tag.rect.height() * 0.5 + (9. * size).max(7.))
@@ -691,10 +708,20 @@ impl View {
             }
             let show = self.labels && self.scale > 0.34 && !e.label.is_empty();
             if show || locked {
+                let (height, padding, tint) = if self.flat {
+                    (14. * size, vec2(10., 4.), c)
+                } else {
+                    let tint = if c == BLUE {
+                        Color32::from_rgb(123, 224, 255)
+                    } else {
+                        c
+                    };
+                    ((13. * tube_scale).clamp(11.5, 13.), vec2(8., 3.), tint)
+                };
                 let text = show.then(|| {
-                    p.layout_no_wrap(shorten(&e.label, 22), FontId::proportional(14. * size), c)
+                    p.layout_no_wrap(shorten(&e.label, 22), FontId::proportional(height), tint)
                 });
-                let mut tag = Caption::new(text, locked, size, vec2(10., 4.));
+                let mut tag = Caption::new(text, locked, size, padding);
                 let placed = placements.entry(e.id).or_insert_with(|| {
                     link_caption(path, tag.rect.size(), &occupied, paths, 9. * size)
                 });
@@ -702,7 +729,7 @@ impl View {
                     tag.rect = rect;
                     occupied.push(rect.expand(3.));
                     tags.push((e.id, rect));
-                    link_labels.push((tag, c));
+                    link_labels.push((tag, tint));
                 }
             }
             if let Some(q) = handle {
@@ -719,7 +746,12 @@ impl View {
             }
         }
         for (tag, c) in link_labels {
-            tag.paint(p, c, c.gamma_multiply(0.28));
+            let style = if self.flat || tag.text.is_none() {
+                TagStyle::Diagram(c.gamma_multiply(0.28))
+            } else {
+                TagStyle::Protocol
+            };
+            tag.paint(p, c, style);
         }
         for q in handles {
             p.circle(q, 5., DEEP, Stroke::new(2.0_f32, AMBER));
@@ -766,7 +798,12 @@ impl View {
             }
             if let Some(tag) = captions.get(&n.id) {
                 tags.push((n.id, tag.rect));
-                tag.paint(p, FG, if sel { c } else { LINE });
+                let style = if self.flat || tag.text.is_none() {
+                    TagStyle::Diagram(if sel { c } else { LINE })
+                } else {
+                    TagStyle::Name(sel.then_some(c))
+                };
+                tag.paint(p, FG, style);
             }
             if sel || hot {
                 let tint = if sel { c } else { c.gamma_multiply(0.65) };
