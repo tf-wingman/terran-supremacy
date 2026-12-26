@@ -1,7 +1,9 @@
 //! Clockwise from twelve. Keep the same compass slots even when a command
 //! is unavailable so a learned controller flick never changes meaning.
 use super::*;
-use editor::icons::Icon;
+use crate::controller::DialInput;
+use editor::icons::{Icon, glyph};
+use skin::{GOLD, ICE, STEEL, WHITE, ink};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -173,6 +175,171 @@ impl Ring {
             .then(|| sector(delta))
             .flatten()
     }
+
+    fn wedge(&self, p: &Painter, i: usize, enabled: bool, lit: bool) {
+        let at =
+            |a: f32, r: f32| self.center + Vec2::angled(axis(i).angle() + a) * (self.scale * r);
+        let accent = if lit { GOLD } else { ICE };
+        let (inside, outside) = if lit {
+            (ink(87, 49, 20, 240), ink(178, 103, 24, 234))
+        } else if enabled {
+            (ink(7, 28, 44, 235), ink(19, 61, 79, 227))
+        } else {
+            (ink(8, 19, 31, 230), ink(17, 34, 47, 220))
+        };
+        // Construct the annulus as a strip. A convex polygon would bridge
+        // the concave inner edge and cover parts of the central instrument.
+        let mut strip = Mesh::default();
+        let mut rim = Vec::new();
+        let mut inner = Vec::new();
+        for j in 0..=16 {
+            let t = j as f32 / 8. - 1.;
+            let a = at(t * 0.365, 67.);
+            let b = at(t * 0.381, if j == 0 || j == 16 { 166. } else { 173. });
+            rim.push(b);
+            inner.push(a);
+            strip.colored_vertex(a, inside);
+            strip.colored_vertex(b, outside);
+            if j > 0 {
+                let k = j * 2;
+                strip.add_triangle(k - 2, k - 1, k);
+                strip.add_triangle(k - 1, k, k + 1);
+            }
+        }
+        p.add(Shape::mesh(strip));
+        rim.extend(inner.into_iter().rev());
+        let edge = if lit {
+            GOLD
+        } else {
+            STEEL.gamma_multiply(0.46)
+        };
+        p.add(Shape::closed_line(rim, Stroke::new(1.0_f32, edge)));
+        let arc = |r, width: f32, color| {
+            p.add(Shape::line(
+                (-8..=8).map(|k| at(k as f32 * 0.041, r)).collect(),
+                Stroke::new(width, color),
+            ));
+        };
+        arc(
+            178.,
+            if lit { 3. } else { 1. },
+            accent.gamma_multiply(if lit { 1. } else { 0.55 }),
+        );
+        if lit {
+            arc(176., 9., GOLD.gamma_multiply(0.14));
+            arrow(p, at(0., 75.), axis(i), 9. * self.scale, GOLD);
+        }
+        for k in -3..=3 {
+            let angle = k as f32 * 0.072;
+            let r = if k == 0 { 187. } else { 184. };
+            line(
+                p,
+                at(angle, 181.),
+                at(angle, r),
+                if lit { GOLD } else { STEEL },
+                1.1,
+            );
+        }
+    }
+
+    fn draw(&self, p: &Painter, desk: &Desk, dial: &Dial, slots: &[Slot; 8], pad: bool) {
+        let c = self.center;
+        let s = self.scale;
+        p.circle_filled(c + vec2(0., 6.), 185. * s, C::from_black_alpha(80));
+        p.circle_filled(c, 190. * s, ink(2, 13, 23, 203));
+        p.circle_stroke(
+            c,
+            190. * s,
+            Stroke::new(1.0_f32, STEEL.gamma_multiply(0.65)),
+        );
+        for (i, slot) in slots.iter().enumerate() {
+            let lit = dial.sector == Some(i) && slot.enabled;
+            self.wedge(p, i, slot.enabled, lit);
+            let point = c + axis(i) * (122. * s);
+            let fg = if !slot.enabled {
+                STEEL
+            } else if lit {
+                GOLD
+            } else {
+                ICE
+            };
+            if let Command::Ship(kind) = slot.command {
+                let r = Rect::from_center_size(point - vec2(0., 10.) * s, vec2(65., 52.) * s);
+                if let Some(art) = &desk.art {
+                    art.ship(p, kind, r)
+                } else {
+                    conventional(p, kind, r.shrink(5.), fg, DEEP)
+                }
+            } else {
+                glyph(p, slot.icon, point - vec2(0., 9.) * s, 30. * s, fg);
+            }
+            let below = if matches!(slot.command, Command::Ship(_)) {
+                24.
+            } else {
+                16.
+            };
+            title(
+                p,
+                point + vec2(0., below) * s,
+                A::CENTER_CENTER,
+                slot.name,
+                14.5 * s,
+                if slot.enabled { WHITE } else { STEEL },
+            );
+        }
+        p.circle(c, 61. * s, ink(4, 21, 34, 245), Stroke::new(1.0_f32, STEEL));
+        let age = (desk.time - dial.opened) as f32;
+        if desk.view.motion && age < 0.24 {
+            let t = (age / 0.24).clamp(0., 1.);
+            p.circle_stroke(
+                c,
+                (64. + 116. * t) * s,
+                Stroke::new(2.0_f32, ICE.gamma_multiply(1. - t)),
+            );
+            p.ctx().request_repaint();
+        }
+        let mode = match dial.mode {
+            Mode::Quick => "TOOLS",
+            Mode::Selection => "TARGET",
+            Mode::Build { here: true } => "DEPLOY",
+            Mode::Build { here: false } => "BUILD",
+        };
+        let prompt = match dial.sector.map(|i| slots[i]) {
+            Some(slot) if !slot.enabled => "Unavailable",
+            Some(_) if pad => "Cross to use",
+            Some(_) => "Click to use",
+            None if pad => "Circle to exit",
+            None => "Esc to exit",
+        };
+        title(
+            p,
+            c - vec2(0., 22.) * s,
+            A::CENTER_CENTER,
+            mode,
+            17. * s,
+            WHITE,
+        );
+        text(
+            p,
+            c + vec2(0., 22.) * s,
+            A::CENTER_CENTER,
+            prompt,
+            12. * s,
+            ICE,
+        );
+        for side in [-1., 1.] {
+            line(
+                p,
+                c + vec2(side * 19., 0.) * s,
+                c + vec2(side * 48., 0.) * s,
+                STEEL,
+                1.,
+            );
+        }
+        if !pad {
+            glyph(p, Icon::Close, c, 18. * s, STEEL);
+        }
+    }
 }
 
 /// Prefer an aligned ship to a closer one nearly perpendicular to the
@@ -195,9 +362,276 @@ fn nearest(book: &Book, view: &View, point: Pos2, direction: Vec2) -> Option<Pos
         .map(|(_, _, target)| target)
 }
 
+impl Desk {
+    pub(super) fn launch_wheel(&mut self, quick: bool, point: Pos2) {
+        self.gesture.cancel(&mut self.book);
+        let mode = if quick {
+            Mode::Quick
+        } else if self.book.selection.is_empty() {
+            Mode::Build { here: true }
+        } else {
+            Mode::Selection
+        };
+        self.wheel.0 = Some(Dial {
+            mode,
+            point,
+            world: self.view.world(point),
+            page: self.book.page().id,
+            selection: self.book.selection.clone(),
+            sector: None,
+            opened: self.time,
+            fresh: true,
+        });
+        self.audio.cue(Cue::Radial);
+    }
+
+    fn choose(&mut self, ctx: &Context, mut dial: Dial, command: Command, pad: bool) {
+        match command {
+            Command::Action(act) => self.act(act),
+            Command::Panel(panel) => self.inspect(panel),
+            Command::Notes => {
+                self.inspect(Panel::Properties);
+                if let Some(id) = self
+                    .book
+                    .single()
+                    .filter(|id| !self.book.page().locked(*id))
+                {
+                    let field = Id::new((id, inspector::Property::Notes));
+                    ctx.memory_mut(|m| m.request_focus(field));
+                }
+            }
+            Command::Plan => self.new_plan(),
+            Command::More => self.toggle_menu(Menu::Edit, dial.point),
+            Command::Build => {
+                dial.mode = Mode::Build { here: false };
+                dial.opened = self.time;
+                dial.fresh = true;
+                if !pad {
+                    dial.sector = None;
+                }
+                self.wheel.0 = Some(dial);
+                self.audio.cue(Cue::Radial);
+                return;
+            }
+            Command::Ship(kind) if dial.mode == (Mode::Build { here: true }) => {
+                let q = editor::gesture::snap(&self.view, dial.world);
+                if let Err(e) = self.book.add(Node::new(kind, q.x, q.y)) {
+                    self.show_notice(e);
+                    return;
+                }
+                self.tool = Tool::Select;
+                self.audio.cue(Cue::Dock);
+                return;
+            }
+            Command::Ship(kind) => self.act(Act::Tool(Tool::Place(kind))),
+        }
+        self.audio.cue(Cue::Select);
+    }
+
+    pub(super) fn show_wheel(&mut self, ctx: &Context, pad: &mut Pad) {
+        let mut confirm = None;
+        for event in std::mem::take(&mut pad.dial) {
+            match event {
+                DialInput::Hop(direction) if !self.wheel.open() => {
+                    let point = pad.reticle().unwrap_or(self.view.area.center());
+                    if let Some(mut target) = nearest(&self.book, &self.view, point, direction) {
+                        if !self.view.area.contains(target) {
+                            self.view.center = self.view.world(target);
+                            target = self.view.area.center();
+                        }
+                        pad.warp(target);
+                        self.audio.cue_at(Cue::Step, direction.x);
+                        ctx.request_repaint();
+                    }
+                }
+                DialInput::Wheel { quick, point } => {
+                    if !quick {
+                        self.tool = Tool::Select;
+                        match self.view.hit(self.book.page(), point) {
+                            Some(id) if !self.book.selection.contains(&id) => {
+                                self.book.select(id, false)
+                            }
+                            None => self.book.selection.clear(),
+                            _ => {}
+                        }
+                    }
+                    self.launch_wheel(quick, point);
+                }
+                DialInput::Aim(direction) => {
+                    if let Some(dial) = &mut self.wheel.0 {
+                        dial.sector = sector(direction);
+                        if dial.sector.is_some() {
+                            self.audio.cue_at(Cue::Step, direction.x)
+                        }
+                    }
+                }
+                DialInput::CommitWheel { held } => confirm = Some(held),
+                DialInput::DismissWheel => self.wheel.close(),
+                _ => {}
+            }
+        }
+        pad.wheel = false;
+        let Some(mut dial) = self.wheel.0.take() else {
+            return;
+        };
+        let cancel = ctx.input(|i| {
+            !i.focused || i.key_pressed(Key::Escape) || !dial.fresh && i.pointer.secondary_clicked()
+        });
+        if cancel || self.book.page().id != dial.page || self.book.selection != dial.selection {
+            self.audio.cue(Cue::Cancel);
+            return;
+        }
+        let screen = ctx.content_rect();
+        let ring = Ring::new(screen, dial.point);
+        let layer = Id::new("command wheel");
+        // Cover the gaps too, so a dismissing click cannot operate the HUD.
+        Area::new(layer)
+            .order(Order::Foreground)
+            .movable(false)
+            .fixed_pos(screen.min)
+            .default_size(screen.size())
+            .show(ctx, |ui| {
+                ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+            });
+        let choices = slots(dial.mode, &self.book);
+        if !pad.using_gamepad() && !dial.fresh {
+            let (point, clicked, moved) = ctx.input(|i| {
+                (
+                    i.pointer.interact_pos(),
+                    i.pointer.primary_clicked(),
+                    i.pointer.delta() != Vec2::ZERO,
+                )
+            });
+            if moved || clicked {
+                let hover = point.and_then(|pos| ring.hit(pos));
+                if hover != dial.sector
+                    && let Some(i) = hover
+                {
+                    self.audio.cue_at(Cue::Step, axis(i).x);
+                }
+                dial.sector = hover;
+            }
+            if clicked {
+                if dial.sector.is_none() {
+                    self.audio.cue(Cue::Cancel);
+                    return;
+                }
+                confirm = Some(false);
+            }
+            if dial.sector.is_some_and(|i| choices[i].enabled) {
+                ctx.set_cursor_icon(CursorIcon::PointingHand);
+            }
+        }
+        dial.fresh = false;
+        if let (Some(held), Some(i)) = (confirm, dial.sector)
+            && choices[i].enabled
+            && (!held || choices[i].command.flick())
+        {
+            self.choose(ctx, dial, choices[i].command, pad.using_gamepad());
+            pad.wheel = self.wheel.open();
+            ctx.request_repaint();
+            return;
+        }
+        let painter = ctx.layer_painter(LayerId::new(Order::Foreground, layer));
+        ring.draw(&painter, self, &dial, &choices, pad.using_gamepad());
+        self.wheel.0 = Some(dial);
+        pad.wheel = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scene() -> (Context, Desk, Pad) {
+        let ctx = Context::default();
+        let mut fonts = FontDefinitions::default();
+        fonts.families.insert(
+            FontFamily::Name("Display".into()),
+            fonts.families[&FontFamily::Proportional].clone(),
+        );
+        ctx.set_fonts(fonts);
+        let mut desk = Desk::default();
+        desk.view.area = Rect::from_min_size(Pos2::ZERO, vec2(950., 720.));
+        desk.view.center = Pos2::ZERO;
+        desk.view.scale = 1.;
+        desk.book.selection.clear();
+        desk.book.page_mut().links.clear();
+        desk.book.page_mut().nodes = vec![Node::new(Kind::App, 0., 0.)];
+        (ctx, desk, Pad::default())
+    }
+
+    fn frame(ctx: &Context, desk: &mut Desk, pad: &mut Pad, events: Vec<Event>) -> bool {
+        let mut click = false;
+        let raw = RawInput {
+            screen_rect: Some(desk.view.area),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                click = ui
+                    .interact(ui.max_rect(), Id::new("hud"), Sense::click())
+                    .clicked();
+                desk.show_wheel(ctx, pad);
+            });
+        });
+        click
+    }
+
+    #[test]
+    fn context_plan_requires_confirmation_and_only_opens_the_plan_form() {
+        let (ctx, mut desk, mut pad) = scene();
+        let point = desk.view.area.center();
+        pad.active = true;
+        pad.dial.push(DialInput::Wheel {
+            quick: false,
+            point,
+        });
+        frame(&ctx, &mut desk, &mut pad, vec![]);
+        assert_eq!(desk.book.single(), Some(desk.book.page().nodes[0].id));
+        pad.dial.extend([
+            DialInput::Aim(Vec2::DOWN),
+            DialInput::CommitWheel { held: true },
+        ]);
+        frame(&ctx, &mut desk, &mut pad, vec![]);
+        assert!(pad.wheel && desk.dialog.is_none());
+        pad.dial.push(DialInput::CommitWheel { held: false });
+        frame(&ctx, &mut desk, &mut pad, vec![]);
+        assert!(!pad.wheel && desk.dialog == Some(Dialog::Plan));
+    }
+
+    #[test]
+    fn edge_click_places_at_original_anchor_and_outside_dismissal_cannot_click_through() {
+        let (ctx, mut desk, mut pad) = scene();
+        let point = pos2(20., 20.);
+        let q = editor::gesture::snap(&desk.view, desk.view.world(point));
+        let ring = Ring::new(desk.view.area, point);
+        for target in [
+            desk.view.area.right_bottom() - vec2(20., 20.),
+            ring.center + axis(0) * 120.,
+        ] {
+            desk.launch_wheel(false, point);
+            frame(&ctx, &mut desk, &mut pad, vec![]);
+            for pressed in [true, false] {
+                let events = vec![
+                    Event::PointerMoved(target),
+                    Event::PointerButton {
+                        pos: target,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::default(),
+                    },
+                ];
+                assert!(!frame(&ctx, &mut desk, &mut pad, events));
+            }
+            assert!(!desk.wheel.open());
+        }
+        assert_eq!(desk.book.page().nodes.len(), 2);
+        let server = &desk.book.page().nodes[1];
+        assert_eq!(server.kind, Kind::Server);
+        assert_eq!(pos2(server.x, server.y), q);
+    }
 
     #[test]
     fn sectors_match_at_all_edges_and_scales() {
