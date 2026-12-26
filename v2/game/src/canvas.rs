@@ -653,6 +653,8 @@ impl View {
             }
         }
         let mut link_labels = Vec::new();
+        let mut directions = Vec::new();
+        let mut handles = Vec::new();
         for (i, (e, path)) in d.links.iter().zip(paths.iter()).enumerate() {
             let chosen = selected.contains(&e.id);
             let c = if chosen { AMBER } else { color(e.color) };
@@ -676,14 +678,10 @@ impl View {
                 None
             };
             if e.arrows != station::Arrows::None {
-                let point_to = |key, reverse| {
+                let mut point_to = |key, reverse| {
                     let tag = captions.get(&key).map(|tag| tag.rect);
                     if let Some((tip, dir)) = arrow_site(path, reverse, tag, handle, size) {
-                        if self.flat {
-                            arrow(p, tip, dir, 11. * size, c);
-                        } else {
-                            chevron(p, tip, dir, tube_scale.max(0.55), c);
-                        }
+                        directions.push((tip, dir, c));
                     }
                 };
                 point_to(e.to, false);
@@ -708,12 +706,24 @@ impl View {
                 }
             }
             if let Some(q) = handle {
-                p.circle(q, 5., DEEP, Stroke::new(2.0_f32, AMBER));
-                p.circle_filled(q, 2., FG);
+                handles.push(q);
+            }
+        }
+        // Reciprocal links can share the same physical port. Finish every
+        // truss before painting the direction and editing overlays.
+        for (tip, dir, c) in directions {
+            if self.flat {
+                arrow(p, tip, dir, 11. * size, c);
+            } else {
+                chevron(p, tip, dir, tube_scale.max(0.55), c);
             }
         }
         for (tag, c) in link_labels {
             tag.paint(p, c, c.gamma_multiply(0.28));
+        }
+        for q in handles {
+            p.circle(q, 5., DEEP, Stroke::new(2.0_f32, AMBER));
+            p.circle_filled(q, 2., FG);
         }
         for (i, n) in d.nodes.iter().enumerate() {
             let r = self.rect(n);
