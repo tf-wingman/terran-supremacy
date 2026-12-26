@@ -34,6 +34,7 @@ pub(super) enum Dialog {
     Delete(bool),
     Discard,
     Plan,
+    Report(KeyId),
     Inventory,
     Help,
     Settings,
@@ -291,6 +292,9 @@ impl Desk {
     }
     pub(super) fn dialogs(&mut self, ctx: &Context) {
         let Some(dialog) = self.dialog else { return };
+        if let Dialog::Report(id) = dialog {
+            return self.run_dialog(ctx, id);
+        }
         let mut close = false;
         let mut action = None;
         let resp=Modal::new(Id::new("dialog")).show(ctx,|ui|{
@@ -299,7 +303,7 @@ impl Desk {
             let name=match dialog{
                 Dialog::Name(n)=>n.title(), Dialog::Delete(project)=>if project{"Delete project?"}else{"Delete diagram?"},
                 Dialog::Inventory=>"Projects and diagrams",Dialog::Help=>"Editor controls",Dialog::Settings=>"View and sound",
-                Dialog::Discard=>"Reload saved diagrams?",Dialog::Plan=>"Create plan",
+                Dialog::Discard=>"Reload saved diagrams?",Dialog::Plan=>"Create plan",Dialog::Report(_)=>"Assignment",
             };
             ui.horizontal(|ui|{
                 ui.label(RichText::new(name).font(font(21.)));
@@ -308,6 +312,7 @@ impl Desk {
             ui.separator();
             match dialog{
                 Dialog::Plan=>close|=self.plan_dialog(ui),
+                Dialog::Report(_)=>{},
                 Dialog::Name(n)=>{
                     let response=ui.add(TextEdit::singleline(&mut self.field).desired_width(f32::INFINITY).hint_text("Name").margin(vec2(10.,9.)));
                     if self.need_focus{

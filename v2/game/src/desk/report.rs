@@ -1,0 +1,389 @@
+//! Only the human-facing review window can submit an Approval. It sends the
+//! exact documents displayed here. The host compares all five sections.
+use super::*;
+use editor::icons::{Icon, action_button, icon_button};
+use inspector::caption;
+use serde_json::json;
+use station::fleet::{Approval, Phase, Run};
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash)]
+enum Tab {
+    #[default]
+    All,
+    Section(usize),
+    Design,
+    Files,
+}
+#[derive(Default)]
+pub(super) struct Report {
+    tab: Tab,
+    source: Option<Source>,
+}
+struct Source {
+    token: String,
+    path: String,
+    text: Option<Result<String, String>>,
+}
+
+fn approve(run: &Run, book: &Book) -> Result<Approval, String> {
+    if run.phase != Phase::Review {
+        return Err("This assignment is no longer awaiting approval.".into());
+    }
+    if !run.brief.protected(&book.data) {
+        return Err("The locked scope changed. Request a new plan.".into());
+    }
+    let docs = run
+        .documents
+        .as_ref()
+        .filter(|d| d.valid())
+        .ok_or("The proposal is incomplete.")?;
+    Ok(Approval {
+        id: run.id,
+        documents: docs.clone(),
+    })
+}
+// A constrained, selectable Markdown display. Never evaluate worker output
+// as HTML, scripts, paths or links.
+fn prose(ui: &mut Ui, body: &str) {
+    let mut listing = false;
+    for raw in body.lines() {
+        let s = raw.trim();
+        if s.starts_with("```") {
+            listing = !listing;
+            continue;
+        }
+        if s.is_empty() {
+            ui.add_space(4.);
+            continue;
+        }
+        if listing {
+            ui.label(RichText::new(raw).monospace().size(13.).color(BLUE));
+        } else if let Some(heading) = s
+            .trim_start_matches('#')
+            .strip_prefix(' ')
+            .filter(|_| s.starts_with('#'))
+        {
+            ui.label(RichText::new(heading).strong().size(16.));
+        } else {
+            let mut out = egui::text::LayoutJob::default();
+            let mut code = false;
+            for part in s.split('`') {
+                let mut strong = false;
+                for fragment in part.split("**") {
+                    let color = if code {
+                        BLUE
+                    } else if strong {
+                        AMBER
+                    } else {
+                        FG
+                    };
+                    out.append(
+                        fragment,
+                        0.,
+                        TextFormat::simple(
+                            if code {
+                                FontId::monospace(13.)
+                            } else {
+                                FontId::proportional(15.)
+                            },
+                            color,
+                        ),
+                    );
+                    strong = !strong;
+                }
+                code = !code;
+            }
+            ui.add(Label::new(out).wrap().selectable(true));
+        }
+    }
+}
+
+impl Desk {
+    pub(super) fn show_run(&mut self, id: KeyId) {
+        self.report = Report::default();
+        self.dialog(Dialog::Report(id));
+    }
+    pub(super) fn source_received(&mut self, token: &str, content: Result<String, String>) {
+        if let Some(source) = self.report.source.as_mut().filter(|s| s.token == token) {
+            source.text = Some(content)
+        }
+    }
+
+    fn files(&mut self, ui: &mut Ui, run: &Run) {
+        if let Some(dir) = &run.directory {
+            ui.horizontal(|ui| {
+                caption(ui, "Release folder");
+                if ui.small_button("Copy path").clicked() {
+                    ui.ctx().copy_text(dir.clone());
+                }
+            });
+            ui.add(
+                Label::new(RichText::new(dir).monospace().color(BLUE).size(13.))
+                    .wrap()
+                    .selectable(true),
+            );
+            ui.separator();
+        }
+        if let Some(source) = &self.report.source {
+            let mut back = false;
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("All files").clicked() {
+                    back = true
+                }
+                ui.label(RichText::new(&source.path).strong());
+                if let Some(Ok(text)) = &source.text
+                    && ui.button("Copy code").clicked()
+                {
+                    ui.ctx().copy_text(text.clone())
+                }
+            });
+            match &source.text {
+                None => {
+                    ui.spinner();
+                }
+                Some(Err(err)) => {
+                    ui.colored_label(RED, err);
+                }
+                Some(Ok(body)) => {
+                    ScrollArea::horizontal().show(ui, |ui| {
+                        ui.add(
+                            Label::new(RichText::new(body).monospace().size(13.))
+                                .extend()
+                                .selectable(true),
+                        );
+                    });
+                }
+            }
+            if back {
+                self.report.source = None
+            }
+        } else {
+            for path in &run.files {
+                if ui
+                    .selectable_label(false, RichText::new(path).monospace().color(BLUE))
+                    .clicked()
+                {
+                    let token = format!("source:{}", KeyId::now_v7());
+                    self.net.tool(
+                        token.clone(),
+                        "/api/file",
+                        json!({"run":run.id,"path":path}),
+                    );
+                    self.report.source = Some(Source {
+                        token,
+                        path: path.clone(),
+                        text: None,
+                    });
+                }
+            }
+        }
+    }
+
+    fn report_body(&mut self, ui: &mut Ui, run: &Run) {
+        if self.report.tab == Tab::Files {
+            return self.files(ui, run);
+        }
+        if self.report.tab == Tab::Design {
+            let diagram = &run.brief.diagram;
+            ui.label(
+                RichText::new(format!(
+                    "{}   /   revision {}",
+                    diagram.name, run.brief.revision
+                ))
+                .font(font(19.)),
+            );
+            if !run.instruction.is_empty() {
+                ui.label(&run.instruction);
+            }
+            for n in &diagram.nodes {
+                ui.separator();
+                ui.label(
+                    RichText::new(format!("{}   ·   {}", n.label, n.kind.name())).color(AMBER),
+                );
+                if !n.stack.is_empty() {
+                    ui.label(RichText::new(&n.stack).monospace().color(BLUE));
+                }
+                if !n.note.is_empty() {
+                    ui.label(&n.note);
+                }
+            }
+            let endpoint = |id| {
+                diagram
+                    .node(id)
+                    .map(|n| n.label.as_str())
+                    .or_else(|| {
+                        run.brief
+                            .context
+                            .iter()
+                            .find(|(k, _)| *k == id)
+                            .map(|(_, s)| s.as_str())
+                    })
+                    .unwrap_or("External")
+            };
+            for e in &diagram.links {
+                ui.separator();
+                ui.colored_label(
+                    BLUE,
+                    format!(
+                        "{}   to   {}   ·   {}",
+                        endpoint(e.from),
+                        endpoint(e.to),
+                        e.label
+                    ),
+                );
+                if !e.note.is_empty() {
+                    ui.label(&e.note);
+                }
+            }
+            return;
+        }
+        if !run.progress.is_empty() {
+            ui.label(
+                RichText::new(&run.progress).color(if run.phase == Phase::Failed {
+                    RED
+                } else {
+                    MUTED
+                }),
+            );
+        }
+        if let Some(docs) = &run.documents {
+            for (i, (title, body)) in docs.sections().into_iter().enumerate() {
+                if self.report.tab == Tab::All || self.report.tab == Tab::Section(i) {
+                    ui.add_space(6.);
+                    ui.label(RichText::new(title).font(font(21.)).color(AMBER));
+                    prose(ui, body);
+                    ui.add_space(8.);
+                }
+            }
+        } else if run.phase == Phase::Planning {
+            ui.spinner();
+            ui.label("You can close this window. Fleet will notify you when the plan is ready.");
+        }
+    }
+
+    pub(super) fn run_dialog(&mut self, ctx: &Context, id: KeyId) {
+        let Some(run) = self.net.runs.iter().find(|r| r.id == id).cloned() else {
+            self.dialog = None;
+            self.show_notice("Assignment unavailable.");
+            return;
+        };
+        let mut close = false;
+        let (state, c) = review::phase(run.phase);
+        let modal=Modal::new(Id::new(("assignment",id))).frame(Frame::window(&ctx.style()).inner_margin(18)).show(ctx,|ui|{
+            ui.set_width((ctx.content_rect().width()-74.).clamp(225.,843.));
+            ui.spacing_mut().item_spacing=vec2(8.,8.);
+            ui.horizontal(|ui|{
+                ui.label(RichText::new(format!("{:?}  /  {}",run.provider,shorten(&run.brief.diagram.name,38))).font(font(21.)));
+                ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
+                    let (r,_)=ui.allocate_exact_size(Vec2::splat(29.),Sense::hover());
+                    if icon_button(ui,r,Icon::Close,"Back to editor",false,true).clicked(){close=true}
+                    ui.colored_label(c,state);
+                });
+            });
+            caption(ui,&format!("{}    ·    {}    ·    {}",run.brief.project,review::summary(&run),run.created_at));
+            ui.horizontal_wrapped(|ui|{
+                ui.spacing_mut().item_spacing.x=3.;
+                ui.selectable_value(&mut self.report.tab,Tab::All,"Overview");
+                if let Some(docs)=&run.documents{
+                    for (i,(title,_)) in docs.sections().into_iter().enumerate(){
+                        ui.selectable_value(&mut self.report.tab,Tab::Section(i),title);
+                    }
+                }
+                ui.selectable_value(&mut self.report.tab,Tab::Design,"Diagram");
+                if !run.files.is_empty(){ui.selectable_value(&mut self.report.tab,Tab::Files,format!("Files ({})",run.files.len()));}
+            });
+            let height=(ctx.content_rect().height()-315.).clamp(96.,560.);
+            Frame::NONE.fill(DEEP).inner_margin(14).corner_radius(5).show(ui,|ui|{
+                ui.set_width(ui.available_width());
+                let key=(id,self.report.tab,self.report.source.as_ref().map(|s|&s.token));
+                ScrollArea::vertical().id_salt(key).auto_shrink([false,false]).max_height(height).show(ui,|ui|{
+                    ui.spacing_mut().item_spacing.y=5.;
+                    self.report_body(ui,&run)
+                });
+            });
+            if !self.form_error.is_empty(){ui.colored_label(RED,&self.form_error);}
+            if run.phase==Phase::Review{
+                ui.label(RichText::new("Approval authorizes this agent to implement all five sections in a new local release.").color(MUTED));
+            }
+            ui.horizontal_wrapped(|ui|{
+                if ui.button("Close").clicked(){close=true}
+                if self.net.submitting(){ui.spinner();return}
+                if run.phase.active()&&ui.button("Cancel assignment").clicked(){
+                    self.net.cancel(id);
+                    self.audio.cue(Cue::Cancel);
+                }
+                if run.phase==Phase::Review{
+                    let (r,_)=ui.allocate_exact_size(vec2(208.,36.),Sense::hover());
+                    if action_button(ui,r,"Approve and implement",Icon::Play,Some(AMBER)).clicked(){
+                        match approve(&run,&self.book){
+                            Ok(approval)=>{
+                                self.net.approve(approval);
+                                self.form_error.clear();
+                                self.audio.cue(Cue::Launch);
+                            },
+                            Err(error)=>self.form_error=error,
+                        }
+                    }
+                }
+                if let Some(url)=&run.preview{
+                    if ui.button("Open preview").clicked(){ctx.open_url(OpenUrl::new_tab(url))}
+                    if ui.button("Copy preview URL").clicked(){ctx.copy_text(url.clone());}
+                }
+                if let Some(docs)=&run.documents&&ui.button("Copy documents").clicked(){
+                    ctx.copy_text(docs.sections().map(|(heading,text)|format!("# {heading}\n\n{text}")).join("\n\n"))
+                }
+            });
+        });
+        if close || modal.should_close() {
+            self.dialog = None;
+            self.report.source = None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use station::{
+        Provider,
+        fleet::{Brief, Documents},
+    };
+    #[test]
+    fn only_the_locked_review_can_produce_an_exact_approval() {
+        let mut book = Book::new(station::examples::library());
+        book.lock(true, true).unwrap();
+        let docs = Documents {
+            scope: "A".into(),
+            specification: "B".into(),
+            plan: "C".into(),
+            directives: "D".into(),
+            checks: "E".into(),
+        };
+        let mut run = Run {
+            id: KeyId::now_v7(),
+            provider: Provider::Codex,
+            phase: Phase::Review,
+            brief: Brief::capture(&book.data, book.page().id, &[]).unwrap(),
+            instruction: String::new(),
+            documents: Some(docs.clone()),
+            progress: String::new(),
+            files: vec![],
+            baseline: None,
+            approved_at: None,
+            created_at: String::new(),
+            directory: None,
+            preview: None,
+        };
+        let approved = approve(&run, &book).unwrap();
+        assert_eq!(approved.id, run.id);
+        assert_eq!(approved.documents, docs);
+        run.phase = Phase::Cancelled;
+        assert!(approve(&run, &book).is_err());
+        run.phase = Phase::Review;
+        book.lock(true, false).unwrap();
+        assert!(approve(&run, &book).is_err());
+        book.lock(true, true).unwrap();
+        run.documents.as_mut().unwrap().checks.clear();
+        assert!(approve(&run, &book).is_err());
+    }
+}

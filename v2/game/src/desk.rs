@@ -3,6 +3,7 @@ mod chrome;
 mod inspector;
 mod keys;
 mod menus;
+mod report;
 mod review;
 use crate::transfer::{Format, Transfer};
 use crate::{
@@ -30,6 +31,7 @@ enum Panel {
 pub struct Desk {
     panel: Panel,
     review: review::Review,
+    report: report::Report,
     art: Option<Art>,
     book: Book,
     net: editor::net::Net,
@@ -64,6 +66,7 @@ impl Default for Desk {
             book,
             panel: Panel::Properties,
             review: Default::default(),
+            report: Default::default(),
             net: Default::default(),
             art: None,
             view: View::default(),
@@ -178,7 +181,13 @@ impl Desk {
                 }
                 editor::net::Event::Error(s) => {
                     self.audio.cue(Cue::Cancel);
+                    if matches!(self.dialog, Some(Dialog::Report(_))) {
+                        self.form_error = s.clone();
+                    }
                     self.show_notice(s)
+                }
+                editor::net::Event::Tool(token, result) if token.starts_with("source:") => {
+                    self.source_received(&token, result)
                 }
                 editor::net::Event::Run(_) => self.audio.cue(Cue::Confirm),
                 _ => {}

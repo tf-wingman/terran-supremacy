@@ -23,7 +23,7 @@ impl Default for Review {
     }
 }
 
-fn phase(phase: Phase) -> (&'static str, C) {
+pub(super) fn phase(phase: Phase) -> (&'static str, C) {
     match phase {
         Phase::Planning => ("Planning", BLUE),
         Phase::Review => ("Review", AMBER),
@@ -33,7 +33,7 @@ fn phase(phase: Phase) -> (&'static str, C) {
         Phase::Cancelled => ("Cancelled", MUTED),
     }
 }
-fn summary(run: &Run) -> String {
+pub(super) fn summary(run: &Run) -> String {
     if run.brief.selection.is_empty() {
         "Whole diagram".into()
     } else {
@@ -222,6 +222,7 @@ impl Desk {
                 "You can keep editing everything outside the locked scope.",
             );
         }
+        let mut details = None;
         let mut open = None;
         let mut cancel = None;
         for run in runs {
@@ -248,6 +249,14 @@ impl Desk {
                 if !run.instruction.is_empty() {
                     ui.label(shorten(&run.instruction, 160));
                 }
+                let (label, icon, accent) = match run.phase {
+                    Phase::Review => ("Review plan", Icon::Plan, Some(AMBER)),
+                    Phase::Complete => ("Open release", Icon::Code, None),
+                    _ => ("View assignment", Icon::Eye, None),
+                };
+                if wide(ui, label, icon, accent).clicked() {
+                    details = Some(run.id)
+                }
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("View scope").clicked() {
                         open = Some((run.brief.diagram.id, run.brief.selection.clone()))
@@ -261,6 +270,9 @@ impl Desk {
                     }
                 });
             });
+        }
+        if let Some(id) = details {
+            self.show_run(id)
         }
         if let Some((page, selection)) = open {
             if self.book.data.diagram(page).is_some() {
