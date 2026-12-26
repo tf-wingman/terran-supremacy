@@ -86,11 +86,43 @@ pub(super) fn ignite(p: &Painter, r: Rect, tint: Color32, age: f32) {
     }
 }
 
+pub(super) fn corners(r: Rect) -> [Pos2; 4] {
+    [r.min, r.max, r.right_top(), r.left_bottom()]
+}
+
+/// Reveal only the nearby resize point. A grabbed corner remains visible
+/// when snapping or the minimum size moves the hull away from the pointer.
+pub(super) fn resize_focus(
+    ctx: &Context,
+    drag: &mut Option<(Key, usize)>,
+    hovered: Option<(Key, Rect)>,
+) -> Option<(Key, usize)> {
+    let (at, pressed, down) = ctx.input(|i| {
+        let p = &i.pointer;
+        (p.latest_pos(), p.primary_pressed(), p.primary_down())
+    });
+    if down && !pressed {
+        return *drag;
+    }
+    *drag = None;
+    let (id, r) = hovered?;
+    let point = at?;
+    let radius = (r.size().min_elem() * 0.3).min(if pressed { 8. } else { 15. });
+    let index = corners(r)
+        .iter()
+        .position(|q| point.distance(*q) <= radius)?;
+    let focus = Some((id, index));
+    if down {
+        *drag = focus;
+    }
+    focus
+}
+
 /// The four real resize points sit in the open corners of this bracket.
 pub(super) fn brackets(p: &Painter, r: Rect, tint: Color32) {
     let arm = (r.size().min_elem() * 0.24).min(22.);
     let cut = (arm * 0.52).min(10.);
-    for q in [r.min, r.max, r.left_bottom(), r.right_top()] {
+    for q in corners(r) {
         let delta = r.center() - q;
         let sign = vec2(delta.x.signum(), delta.y.signum());
         let corner = [
@@ -310,6 +342,43 @@ pub(super) fn bloom(p: &Painter, center: Pos2, radius: Vec2, tint: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orbit_resize_handle_appears_near_a_corner_and_tracks_the_grab() {
+        let ctx = Context::default();
+        let id = Key::now_v7();
+        let r = Rect::from_min_size(pos2(40., 50.), vec2(100., 80.));
+        let mut drag = None;
+        let mut frame = |at: Pos2, press: Option<bool>| {
+            let mut events = vec![Event::PointerMoved(at)];
+            if let Some(pressed) = press {
+                events.push(Event::PointerButton {
+                    pos: at,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            let mut result = None;
+            let _ = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    result = resize_focus(ctx, &mut drag, r.contains(at).then_some((id, r)));
+                },
+            );
+            result
+        };
+        assert_eq!(frame(r.center(), None), None);
+        assert_eq!(frame(r.max - vec2(9., 5.), None), Some((id, 1)));
+        assert_eq!(frame(r.right_top(), Some(true)), Some((id, 2)));
+        assert_eq!(frame(Pos2::ZERO, None), Some((id, 2)));
+        assert_eq!(frame(Pos2::ZERO, Some(false)), None);
+        assert_eq!(frame(r.center(), Some(true)), None);
+        assert_eq!(frame(r.max, None), None);
+    }
 
     #[test]
     fn launch_and_selection_follow_identity_and_respect_reduced_motion() {

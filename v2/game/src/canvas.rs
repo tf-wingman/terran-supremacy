@@ -90,6 +90,7 @@ struct Projection {
     pixels_per_point: f32,
     preview: Option<Rect>,
     feedback: targeting::Feedback,
+    resizing: Option<(Key, usize)>,
 }
 
 /// Measure the lock as part of the label so its hit target matches the paint.
@@ -706,6 +707,12 @@ impl View {
         let tube_scale = self.scale.sqrt().clamp(0.4, 1.65);
         let size = tube_scale.max(0.86);
         let mut projection = self.projection(d);
+        let corner = hover
+            .filter(|id| !self.flat && !d.locked && selected.contains(id))
+            .and_then(|id| d.node(id))
+            .filter(|node| !node.locked)
+            .map(|node| (node.id, self.rect(node)));
+        let focus = targeting::resize_focus(p.ctx(), &mut projection.resizing, corner);
         if projection.pixels_per_point != p.pixels_per_point() {
             projection.placements.clear();
             projection.pixels_per_point = p.pixels_per_point();
@@ -911,7 +918,10 @@ impl View {
                     }
                 }
                 if sel && !locked {
-                    for q in [r.min, r.max, r.right_top(), r.left_bottom()] {
+                    for (index, q) in targeting::corners(r).into_iter().enumerate() {
+                        if !self.flat && focus != Some((n.id, index)) {
+                            continue;
+                        }
                         let handle = Rect::from_center_size(q, Vec2::splat(7.));
                         p.rect_filled(handle, 1., DEEP);
                         outline(p, handle, c, 1.);
