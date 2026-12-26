@@ -2,6 +2,8 @@
 //! geometry, labels, page links or connector endpoints in the editable file.
 //! File format reference: https://www.drawio.com/docs/reference/file-format/
 mod docs;
+mod vector;
+pub use vector::svg;
 mod read;
 #[cfg(test)]
 mod read_tests;
