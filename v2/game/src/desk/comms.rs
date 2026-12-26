@@ -130,6 +130,7 @@ impl Desk {
     }
 
     fn editor_context(&mut self) -> String {
+        let (hud, panel, overlay) = self.visible_hud();
         let stamp = self.comms.stamp(&self.book);
         let page = self.book.page();
         let selection = self
@@ -150,7 +151,8 @@ impl Desk {
             "project":self.book.project().name,"diagram":page.name,
             "diagram_id":page.id,"locked":page.locked,"revision":self.book.data.revision,
             "selection":selection,"selected_count":self.book.selection.len(),
-            "panel":format!("{:?}",self.panel),"nodes":page.nodes.len(),"links":page.links.len(),
+            "hud":hud,"panel":panel,"overlay":overlay,
+            "nodes":page.nodes.len(),"links":page.links.len(),
             "view":if self.view.flat{"flat"}else{"orbit"},
             "editing":self.book.serial,"save":self.net.status()
         })

@@ -31,8 +31,8 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "navigate",
-            "Use name or ID for project and diagram. For detail, name the source node or use the selected node. Fit frames all. Focus zooms to selection, center pans to it. Reload only on request.",
-            json!({"target":{"type":"string","enum":["diagram","project","master","detail","properties","emma","fleet","fit","focus","center","orbit","flat","reload","help"]},"name":text}),
+            "Projects shows inventory. Use name or ID only for project, diagram or detail source node (defaults to selection). Fit frames all. Focus zooms to selection, center pans to it. Unobstructed hides instruments, hud restores them. Reload only on request.",
+            json!({"target":{"type":"string","enum":["diagram","project","master","detail","projects","properties","shapes","emma","fleet","fit","focus","center","orbit","flat","reload","help","settings","unobstructed","hud"]},"name":text}),
             &["target"],
         ),
         tool(
@@ -179,7 +179,19 @@ mod tests {
         );
         let navigate = parameters("navigate");
         assert_eq!(navigate["required"], json!(["target"]));
-        for target in ["master", "detail", "fit", "focus", "center"] {
+        for target in [
+            "master",
+            "detail",
+            "fit",
+            "focus",
+            "center",
+            "projects",
+            "settings",
+            "help",
+            "shapes",
+            "unobstructed",
+            "hud",
+        ] {
             assert!(
                 navigate["properties"]["target"]["enum"]
                     .as_array()

@@ -164,7 +164,9 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
         Command::Navigate { target, name } => {
             if matches!(
                 target.as_str(),
-                "properties"
+                "projects"
+                    | "properties"
+                    | "shapes"
                     | "emma"
                     | "fleet"
                     | "fit"
@@ -174,7 +176,15 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
                     | "flat"
                     | "reload"
                     | "help"
+                    | "settings"
+                    | "unobstructed"
+                    | "hud"
             ) {
+                if name.is_some() {
+                    return Err(
+                        "Omit name for an editor view. Select items before focus or center.".into(),
+                    );
+                }
                 return Ok(Effect::Navigate(target));
             }
             let page = diagrams::destination(book, &target, name.as_deref())?;
