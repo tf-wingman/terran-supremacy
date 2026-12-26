@@ -1,0 +1,215 @@
+//! A local serial counts editing actions. Only the server assigns revisions.
+//! Have at most one library request in flight and retain the exact body of
+//! an unacknowledged write until it can be compared to a fresh snapshot.
+use super::{
+    Event,
+    wire::{Fault, Pending},
+};
+use crate::book::Book;
+use station::{Kind, Library};
+
+#[derive(Default)]
+pub struct Sync {
+    confirmed: Option<Library>,
+    saved: u64,
+    seen: u64,
+    due: f64,
+    retry: f64,
+    refresh: bool,
+    reload: Option<u64>,
+    upload: Option<Pending<i64>>,
+    submitted: Option<(u64, Library)>,
+    download: Option<Pending<Library>>,
+    offline: bool,
+    rejected: bool,
+    conflict: bool,
+    editing: bool,
+}
+
+impl Sync {
+    pub fn status(&self) -> &'static str {
+        if self.offline {
+            "Offline"
+        } else if self.reload.is_some() {
+            "Loading"
+        } else if self.conflict {
+            "Conflict"
+        } else if self.rejected {
+            "Save failed"
+        } else if self.confirmed.is_none() {
+            "Connecting"
+        } else if self.upload.is_some() {
+            "Saving"
+        } else if self.saved != self.seen {
+            "Unsaved"
+        } else {
+            "Saved"
+        }
+    }
+
+    pub fn blocked(&self) -> bool {
+        self.offline || self.conflict || self.rejected
+    }
+
+    pub fn synced(&self, book: &Book) -> bool {
+        self.confirmed
+            .as_ref()
+            .is_some_and(|l| l.revision == book.data.revision)
+            && !self.blocked()
+            && !self.editing
+            && self.reload.is_none()
+            && self.saved == book.serial
+            && self.submitted.is_none()
+            && !self.refresh
+            && self.download.is_none()
+    }
+
+    pub fn reload(&mut self) {
+        // Ignore a read started before the explicit discard. A write already
+        // on the wire must finish before we can know which revision to load.
+        self.download = None;
+        self.reload = Some(self.seen);
+        self.refresh = true;
+        self.retry = 0.;
+    }
+
+    pub fn poll(
+        &mut self,
+        book: &mut Book,
+        now: f64,
+        editing: bool,
+        invalid: bool,
+        events: &mut Vec<Event>,
+    ) {
+        self.refresh |= invalid;
+        self.editing = editing;
+        if book.serial != self.seen {
+            self.seen = book.serial;
+            self.due = now + 0.35;
+            self.rejected = false;
+            if self.reload.take().is_some() {
+                events.push(Event::Notice(
+                    "Reload cancelled to keep your new edits.".into(),
+                ));
+            }
+        }
+        if let Some(reply) = self.upload.as_ref().and_then(|r| r.poll(now)) {
+            self.upload = None;
+            match reply {
+                Ok(revision)
+                    if self
+                        .submitted
+                        .as_ref()
+                        .is_some_and(|(_, l)| l.revision.checked_add(1) == Some(revision)) =>
+                {
+                    self.accept(book, revision);
+                }
+                Ok(_) => self.refresh = true,
+                Err(Fault::Rejected(message)) => {
+                    // A stale revision and a newly protected scope both return
+                    // HTTP 409. Read the server token to distinguish them.
+                    self.rejected = self
+                        .submitted
+                        .as_ref()
+                        .is_some_and(|(serial, _)| *serial == book.serial);
+                    self.refresh = true;
+                    events.push(Event::Error(message));
+                }
+                Err(error) => self.disconnect(now, error, events),
+            }
+        }
+        if editing || self.upload.is_some() {
+            return;
+        }
+        if let Some(reply) = self.download.as_ref().and_then(|r| r.poll(now)) {
+            self.download = None;
+            match reply {
+                Ok(remote) => match remote.validate() {
+                    Ok(()) => self.reconcile(book, remote, events),
+                    Err(reason) => self.disconnect(now, Fault::Rejected(reason), events),
+                },
+                Err(error) => self.disconnect(now, error, events),
+            }
+        }
+        if self.download.is_some() || now < self.retry || (self.conflict && self.reload.is_none()) {
+            return;
+        }
+        if self.refresh || self.confirmed.is_none() {
+            self.refresh = false;
+            self.download = Some(Pending::get("/api/library", now));
+        } else if !self.rejected && book.serial != self.saved && now >= self.due {
+            self.submitted = Some((book.serial, book.data.clone()));
+            self.upload = Some(Pending::post("/api/library", &book.data, now));
+        }
+    }
+
+    fn disconnect(&mut self, now: f64, error: Fault, events: &mut Vec<Event>) {
+        if !self.offline {
+            events.push(Event::Error(format!(
+                "{}. Keeping local edits and retrying.",
+                error.message()
+            )));
+        }
+        self.offline = true;
+        self.retry = now + 2.;
+        self.refresh = true;
+    }
+
+    fn accept(&mut self, book: &mut Book, revision: i64) {
+        let Some((serial, mut snapshot)) = self.submitted.take() else {
+            return;
+        };
+        snapshot.revision = revision;
+        book.data.revision = revision;
+        self.saved = serial;
+        self.confirmed = Some(snapshot);
+        self.rejected = false;
+    }
+
+    fn reconcile(&mut self, book: &mut Book, remote: Library, events: &mut Vec<Event>) {
+        self.offline = false;
+        // A lost response can hide a successful save. Compare both revision
+        // and payload before acknowledging it, keeping later local edits.
+        if self.submitted.as_ref().is_some_and(|(_, snapshot)| {
+            snapshot.revision.checked_add(1) == Some(remote.revision)
+                && snapshot.projects == remote.projects
+        }) {
+            self.accept(book, remote.revision);
+        }
+        self.submitted = None;
+        let first = self.confirmed.is_none();
+        if self.reload.take().is_none() {
+            if self.confirmed.as_ref() == Some(&remote) {
+                return; // Own socket echo. Preserve undo, cursor and selection.
+            }
+            if book.serial != self.saved
+                || self
+                    .confirmed
+                    .as_ref()
+                    .is_some_and(|l| remote.revision <= l.revision)
+            {
+                self.conflict = true;
+                events.push(Event::Error("The library changed elsewhere. Your edits are still here. Export a copy before reloading.".into()));
+                return;
+            }
+        }
+        self.conflict = false;
+        self.rejected = false;
+        self.saved = book.serial;
+        self.confirmed = Some(remote.clone());
+        book.replace(remote);
+        if first
+            && book.project().name == "Atlas Commerce"
+            && book.page().name == "System overview"
+            && let Some(node) = book.page().nodes.get(2)
+            && node.kind == Kind::Server
+            && node.label == "Orders API"
+        {
+            book.select(node.id, false);
+        }
+        events.push(Event::Loaded);
+    }
+}
+
+#[cfg(test)]
+mod tests;
