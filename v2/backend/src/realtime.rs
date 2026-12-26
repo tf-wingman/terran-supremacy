@@ -189,7 +189,10 @@ impl Bridge {
         let item = event["item_id"].as_str().unwrap_or_default();
         match event["type"].as_str().unwrap_or_default() {
             "input_audio_buffer.speech_started" => {
-                self.turns.speaking = true;
+                let start = event["audio_start_ms"]
+                    .as_u64()
+                    .filter(|_| self.dialogue.is_none());
+                self.turns.started(item, start);
                 if let Some(d) = &mut self.dialogue {
                     d.speech_started(out);
                 }

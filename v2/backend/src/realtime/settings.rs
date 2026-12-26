@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 pub const DICTATION_URL: &str = "wss://api.openai.com/v1/realtime?intent=transcription";
 pub const EMMA_URL: &str = "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1";
+pub const DICTATION_PREFIX_MS: u64 = 320;
 
 const ORDERS: &str = r#"You are Emma, the AI captain and engineering coordinator of Terran Supremacy.
 This is a working software diagram editor. Speak like a calm, capable colleague.
@@ -34,7 +35,7 @@ pub fn update(dictation: bool, tools: &[Value]) -> Value {
     let session = if dictation {
         input["turn_detection"] = json!({
             "type": "server_vad", "threshold": 0.45,
-            "prefix_padding_ms": 320, "silence_duration_ms": 600
+            "prefix_padding_ms": DICTATION_PREFIX_MS, "silence_duration_ms": 600
         });
         json!({"type": "transcription", "audio": {"input": input}})
     } else {
