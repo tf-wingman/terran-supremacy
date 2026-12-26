@@ -16,6 +16,7 @@ const MAX_FRAME: usize = 256 * 1024; // Axum /api/voice message limit.
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Notice {
     Ready,
+    Finished,
     Status {
         text: String,
     },
@@ -284,9 +285,19 @@ impl Link {
     pub fn poll(&mut self, audio: &mut crate::audio::Audio, events: &mut Vec<Event>) -> bool {
         while let Some(event) = self.rx.try_recv() {
             match event {
-                WsEvent::Closed | WsEvent::Error(_) => return false,
+                WsEvent::Closed | WsEvent::Error(_) => {
+                    if self.draining.is_some() && !self.failed {
+                        events.push(Event::Error(
+                            "Dictation disconnected. Check the last sentence.".into(),
+                        ));
+                    }
+                    return false;
+                }
                 WsEvent::Message(WsMessage::Text(s)) => {
                     if let Ok(n) = serde_json::from_str::<Notice>(&s) {
+                        if self.finish_sent && matches!(n, Notice::Finished) {
+                            return false;
+                        }
                         self.notice(n, audio, events);
                     } else {
                         self.failed = true;

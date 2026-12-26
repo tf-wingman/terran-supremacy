@@ -268,14 +268,22 @@ async fn session(editor: &mut WebSocket, dictation: bool) -> Result<()> {
             .await
             .map_err(|_| DISCONNECTED)??;
         tokio::select! {
-            frame=editor.recv()=>match frame{
-                Some(Ok(Message::Close(_)))|None|Some(Err(_))=>break,
-                Some(Ok(frame))=>bridge.client(frame,&mut out)?,
+            frame = editor.recv() => match frame {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                Some(Ok(frame)) => bridge.client(frame, &mut out)?,
             },
-            event=provider_event(&mut ws)=>bridge.provider(event?,&mut out)?,
-            _=tick.tick()=>{
-                if bridge.turns.finished()? { break }
-                if let Some(d)=&mut bridge.dialogue { d.expire(&mut out) }
+            event = provider_event(&mut ws) => bridge.provider(event?, &mut out)?,
+            _ = tick.tick() => {
+                if bridge.turns.finished()? {
+                    // A normal close and a broken socket look identical to
+                    // some clients. Confirm delivery after the last transcript.
+                    let frame = Message::Text(json!({"type":"finished"}).to_string().into());
+                    let _ = timeout(TIMEOUT, editor.send(frame)).await;
+                    break;
+                }
+                if let Some(d) = &mut bridge.dialogue {
+                    d.expire(&mut out);
+                }
             }
         }
     }
