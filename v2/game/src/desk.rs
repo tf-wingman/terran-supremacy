@@ -454,7 +454,7 @@ impl Desk {
                 && button(
                     ui,
                     rect(x, y + 387., w, 34.),
-                    "Open detail diagram  →",
+                    "Open detail diagram",
                     true,
                 )
             {

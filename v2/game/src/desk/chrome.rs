@@ -111,7 +111,7 @@ impl Desk {
             }
             let r = rect(next, 32., width, 25.);
             let on = self.menu.is_some_and(|m| m.0 == menu);
-            let response = hot(ui, r, label, on);
+            let response = hot(ui, r, ("menu", label), on);
             text(
                 &p,
                 r.center(),
@@ -378,7 +378,7 @@ impl Desk {
                     Act::Orbit,
                 ),
             ] {
-                let resp = hot(ui, r, label, active);
+                let resp = hot(ui, r, ("mode", label), active);
                 if active {
                     p.rect_filled(r, 5., C::from_rgb(25, 64, 89));
                     outline(&p, r, C::from_rgb(46, 99, 132), 5.)
@@ -515,5 +515,52 @@ impl Desk {
                 MUTED,
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagram_menu_and_drawing_mode_have_distinct_targets() {
+        let ctx = Context::default();
+        let mut fonts = FontDefinitions::default();
+        let normal = fonts.families[&FontFamily::Proportional].clone();
+        fonts
+            .families
+            .insert(FontFamily::Name("Display".into()), normal);
+        ctx.set_fonts(fonts);
+        let mut desk = Desk::default();
+        let mut draw = |pos: Pos2, down: bool| {
+            let events = vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: down,
+                    modifiers: Modifiers::NONE,
+                },
+            ];
+            let _ = ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(rect(0., 0., 1400., 800.)),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                        desk.header(ui, 1400.);
+                        desk.toolbar(ui, 1400.);
+                    });
+                },
+            );
+            (desk.menu.is_some(), desk.view.flat)
+        };
+        draw(pos2(10., 600.), false);
+        draw(pos2(1204., 81.), true);
+        assert_eq!(draw(pos2(1204., 81.), false), (false, true));
+        draw(pos2(485., 41.), true);
+        assert_eq!(draw(pos2(485., 41.), false), (true, true));
     }
 }
