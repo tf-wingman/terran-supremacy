@@ -183,15 +183,32 @@ fn obstruction(candidate: Rect, occupied: &[Rect], routes: &[Vec<Pos2>], gap: f3
     overlap
 }
 
-/// Keep labels attached to their owners while panning. Only nudge a tag
-/// when a few points would otherwise be clipped by the viewport.
+fn inset_delta(tag: Rect, area: Rect) -> Vec2 {
+    tag.min.max(area.min).min(area.max - tag.size()) - tag.min
+}
+
+/// Only nudge a call sign a few points to keep it attached to the hull.
 fn near_edge(mut tag: Rect, area: Rect) -> Rect {
-    let inside = tag.min.max(area.min).min(area.max - tag.size());
-    let delta = inside - tag.min;
+    let delta = inset_delta(tag, area);
     if delta.abs().max_elem() <= 10. {
         tag = tag.translate(delta);
     }
     tag
+}
+
+/// During a pan, slide along a long bridge instead of hopping between
+/// sample points. Check the new anchor is still on the run after a bend.
+fn slide_protocol(tag: Rect, area: Rect, center: Pos2, dir: Vec2, path: &[Pos2]) -> Rect {
+    let delta = inset_delta(tag, area);
+    let anchor = center + dir * delta.dot(dir);
+    if delta.abs().max_elem() <= 10.
+        || (delta.dot(dir.rot90()).abs() <= 10.
+            && crosses(Rect::from_center_size(anchor, Vec2::splat(8.)), path))
+    {
+        tag.translate(delta)
+    } else {
+        tag
+    }
 }
 
 fn clipped_area(tag: Rect, area: Rect) -> f32 {
@@ -267,6 +284,9 @@ fn link_caption(
 ) -> Option<Rect> {
     let mut best = None;
     let mut least_overlap = f32::MAX;
+    if area != Rect::EVERYTHING && !crosses(area.expand(6.), path) {
+        return None;
+    }
     let (offsets, stops): (&[f32], &[f32]) = if area == Rect::EVERYTHING {
         (&[0., size.y + 4.], &[0.5, 0.37, 0.63, 0.23, 0.77])
     } else {
@@ -286,7 +306,8 @@ fn link_caption(
             for pos in [center + offset, center - offset] {
                 let mut candidate = Rect::from_center_size(pos, size);
                 if area != Rect::EVERYTHING {
-                    candidate = clear_protocol(near_edge(candidate, area), occupied, gap * 1.5);
+                    candidate = slide_protocol(candidate, area, center, dir, path);
+                    candidate = clear_protocol(candidate, occupied, gap * 1.5);
                 }
                 let overlap = obstruction(candidate, occupied, routes, gap * 0.55)
                     + clipped_area(candidate, area) * 2.;
@@ -1263,6 +1284,32 @@ mod tests {
         assert!(moved.right() < hull.left() - 3.);
         assert_eq!(moved.center().y, tag.center().y);
         assert_eq!(clear_protocol(tag, &[hull.expand(6.)], 1.), tag);
+    }
+
+    #[test]
+    fn panning_slides_protocols_smoothly_along_visible_runs() {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(800., 580.));
+        let size = vec2(62., 22.);
+        for (center, dir) in [(pos2(21.5, 90.), Vec2::RIGHT), (pos2(90., 1.5), Vec2::DOWN)] {
+            let slide = |pan: f32| {
+                let path = [center - dir * (300. + pan), center + dir * (300. - pan)];
+                link_caption(&path, size, &[], &[], 9., area)
+            };
+            let a = slide(0.).unwrap();
+            let b = slide(1.).unwrap();
+            assert!(area.contains_rect(a) && area.contains_rect(b));
+            assert!(a.center().distance(b.center()) < 2.);
+            assert!(slide(400.).is_none());
+        }
+    }
+
+    #[test]
+    fn protocols_never_slide_past_an_elbow_into_empty_space() {
+        let path = [pos2(-100., 90.), pos2(12., 90.), pos2(12., 180.)];
+        let center = pos2(-30., 90.);
+        let tag = Rect::from_center_size(center + vec2(0., -20.), vec2(62., 22.));
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(400., 300.));
+        assert_eq!(slide_protocol(tag, area, center, Vec2::RIGHT, &path), tag);
     }
 
     #[test]
