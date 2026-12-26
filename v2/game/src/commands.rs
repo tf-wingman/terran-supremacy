@@ -12,7 +12,7 @@ use std::collections::HashSet;
 
 mod diagrams;
 mod view;
-pub use view::{AdjustView, Track};
+pub use view::{AdjustView, Backdrop, Track};
 
 // An omitted side leaves the endpoint untouched. Auto explicitly unpins it.
 #[derive(Deserialize, Serialize)]

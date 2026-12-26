@@ -254,7 +254,7 @@ impl Desk {
         let result = match effect {
             Effect::Reply(value) => value,
             Effect::Navigate(target) => self.navigate_view(&target)?,
-            Effect::AdjustView(settings) => self.adjust_view(settings),
+            Effect::AdjustView(settings) => self.adjust_view(settings)?,
             Effect::Plan {
                 provider,
                 all,

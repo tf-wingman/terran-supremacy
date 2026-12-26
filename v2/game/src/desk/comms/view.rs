@@ -1,36 +1,62 @@
 //! Local view commands share the operator's camera and HUD controls.
 use super::*;
 use cameras::SelectionMove;
-use commands::{AdjustView, Track};
+use commands::{AdjustView, Backdrop, Track};
+use editor::canvas::Sky;
 
 fn percent(level: f32) -> i16 {
     (level * 100.).round() as i16
 }
 
-fn volume(level: &mut f32, absolute: Option<i16>, delta: Option<i16>) {
+fn set_level(level: &mut f32, absolute: Option<i16>, delta: Option<i16>, low: i16, high: i16) {
     if let Some(points) = absolute.or_else(|| delta.map(|d| percent(*level) + d)) {
-        *level = f32::from(points.clamp(0, 100)) / 100.;
+        *level = f32::from(points.clamp(low, high)) / 100.;
     }
 }
 
 impl Desk {
     pub(super) fn view_settings(&self) -> Value {
+        let sky = match self.view.sky {
+            Sky::Orbit => Backdrop::BlackHole,
+            Sky::WhiteHole => Backdrop::WhiteHole,
+            Sky::Gravastar => Backdrop::Gravastar,
+            Sky::DeepSpace => Backdrop::Stars,
+        };
         json!({
             "track":Track::ALL.get(self.soundtrack),"mute":self.mute,
-            "music":percent(self.music),"effects":percent(self.effects)
+            "music":percent(self.music),"effects":percent(self.effects),
+            "sky":sky,"motion":self.view.motion,"zoom":percent(self.view.scale),
+            "grid":self.view.grid,"snap":self.view.snap,"labels":self.view.labels
         })
     }
 
-    pub(super) fn adjust_view(&mut self, v: AdjustView) -> Value {
-        volume(&mut self.music, v.music, v.music_delta);
-        volume(&mut self.effects, v.effects, v.effects_delta);
+    pub(super) fn adjust_view(&mut self, v: AdjustView) -> Result<Value, String> {
+        if v.zoom.is_some() || v.zoom_delta.is_some() {
+            self.settle_camera()?;
+            set_level(&mut self.view.scale, v.zoom, v.zoom_delta, 8, 400);
+        }
+        if let Some(sky) = v.sky {
+            self.view.sky = match sky {
+                Backdrop::BlackHole => Sky::Orbit,
+                Backdrop::WhiteHole => Sky::WhiteHole,
+                Backdrop::Gravastar => Sky::Gravastar,
+                Backdrop::Stars => Sky::DeepSpace,
+            };
+            self.view.flat = false;
+        }
+        self.view.grid = v.grid.unwrap_or(self.view.grid);
+        self.view.motion = v.motion.unwrap_or(self.view.motion);
+        self.view.snap = v.snap.unwrap_or(self.view.snap);
+        self.view.labels = v.labels.unwrap_or(self.view.labels);
+        set_level(&mut self.music, v.music, v.music_delta, 0, 100);
+        set_level(&mut self.effects, v.effects, v.effects_delta, 0, 100);
         self.mute = v.mute.unwrap_or(self.mute);
         self.apply_mix();
         if let Some(track) = v.track {
             self.soundtrack = track as usize;
             self.audio.soundtrack(self.soundtrack);
         }
-        self.view_settings()
+        Ok(self.view_settings())
     }
 
     pub(super) fn visible_hud(&self) -> (bool, Option<&'static str>, Option<&'static str>) {
@@ -154,6 +180,8 @@ mod tests {
     fn invalid_or_stale_mix_changes_do_not_apply_partially() {
         let mut d = Desk::default();
         let state = d.view_settings();
+        assert!(adjust(&mut d, json!({"zoom":100,"mute":true})).is_err());
+        assert!(adjust(&mut d, json!({"zoom":401,"grid":true,"music":20})).is_err());
         assert!(adjust(&mut d, json!({"mute":true,"track":"Voyage","effects":101})).is_err());
         assert!(adjust(&mut d, json!({"music":90,"microphone":true})).is_err());
         let stamp = d.comms.stamp(&d.book).to_owned();
@@ -164,6 +192,63 @@ mod tests {
         );
         assert_eq!(d.view_settings(), state);
         assert!(d.comms.voice.mode().is_none());
+    }
+
+    #[test]
+    fn sky_uses_the_scene_selector_and_display_switches_are_independent() {
+        let mut d = Desk::default();
+        let serial = d.book.serial;
+        for (name, sky) in [
+            ("stars", Sky::DeepSpace),
+            ("white_hole", Sky::WhiteHole),
+            ("gravastar", Sky::Gravastar),
+            ("black_hole", Sky::Orbit),
+        ] {
+            navigate(&mut d, "flat").unwrap();
+            let changed = adjust(&mut d, json!({"sky":name})).unwrap();
+            assert_eq!(d.view.sky, sky);
+            assert_eq!(changed["sky"], name);
+            assert_eq!(context(&mut d)["view"], "orbit");
+        }
+        navigate(&mut d, "flat").unwrap();
+        adjust(
+            &mut d,
+            json!({"motion":false,"labels":false,"snap":false,"grid":true}),
+        )
+        .unwrap();
+        let state = adjust(&mut d, json!({"snap":true})).unwrap();
+        assert_eq!(state, context(&mut d)["settings"]);
+        assert!(!d.view.motion && !d.view.labels && d.view.grid && d.view.snap && d.view.flat);
+        assert_eq!(d.book.serial, serial);
+    }
+
+    #[test]
+    fn zoom_after_a_pan_reaches_the_destination_and_clamps_relative_changes() {
+        let mut d = Desk::default();
+        d.time = 1.;
+        let area = rect(0., 0., 1280., 720.);
+        d.frame_page(area);
+        let n = &d.book.page().nodes[0];
+        let (id, destination) = (n.id, pos2(n.x, n.y));
+        d.book.select(id, false);
+        navigate(&mut d, "center").unwrap();
+        assert!(d.flying());
+        assert_eq!(adjust(&mut d, json!({"zoom":350})).unwrap()["zoom"], 350);
+        d.time += 1.;
+        d.frame_page(area);
+        assert_eq!(d.view.center, destination);
+        assert_eq!(d.view.scale, 3.5);
+        assert_eq!(
+            adjust(&mut d, json!({"zoom_delta":80})).unwrap()["zoom"],
+            400
+        );
+        adjust(&mut d, json!({"zoom":30})).unwrap();
+        assert_eq!(
+            adjust(&mut d, json!({"zoom_delta":-50})).unwrap()["zoom"],
+            8
+        );
+        assert_eq!(d.view.center, destination);
+        assert_eq!(d.view.scale, 0.08);
     }
 
     #[test]

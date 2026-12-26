@@ -115,6 +115,21 @@ impl Desk {
         self.cameras.flight.is_some() || self.cameras.absorb_press
     }
 
+    /// A zoom issued right after navigation belongs at the requested destination,
+    /// even if the camera has yet to reach it.
+    pub(super) fn settle_camera(&mut self) -> Result<(), &'static str> {
+        if !self.view.area.is_positive() || self.gesture.active() {
+            return Err("Wait for the diagram to be ready.");
+        }
+        self.frame_page(self.view.area);
+        if let Some(flight) = self.cameras.flight.take() {
+            flight.to.apply(&mut self.view);
+        }
+        self.cameras.automatic = None;
+        self.cameras.focus = None;
+        Ok(())
+    }
+
     pub(super) fn focus_flight(&mut self) {
         if let Err(message) = self.frame_selection(SelectionMove::Toggle) {
             self.show_notice(message);

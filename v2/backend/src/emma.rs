@@ -40,9 +40,12 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "adjust_view",
-            "Read settings or set only requested fields. Use percent or signed _delta points per channel. Zero silences one channel. Mute covers both. Track selects music. For playback, unmute and set positive music if needed.",
+            "Read settings or set requested fields. Use percent or signed _delta points for zoom and volume. Zero silences one channel. Mute covers both. Track selects music. For playback, unmute and set positive music if needed. Sky enables orbit view.",
             json!({"music":level,"music_delta":delta,"effects":level,"effects_delta":delta,"mute":flag,
-                "track":{"type":"string","enum":["Orbital Dawn","Voyage"]}}),
+                "track":{"type":"string","enum":["Orbital Dawn","Voyage"]},
+                "zoom":{"type":"integer","minimum":8,"maximum":400},"zoom_delta":delta,
+                "sky":{"type":"string","enum":["black_hole","white_hole","gravastar","stars"]},
+                "motion":flag,"grid":flag,"snap":flag,"labels":flag}),
             &[],
         ),
         tool(
@@ -296,7 +299,19 @@ mod tests {
                 json!({"type":"integer","minimum":-100,"maximum":100})
             );
         }
-        assert_eq!(controls.as_object().unwrap().len(), 6);
+        assert_eq!(
+            controls["zoom"],
+            json!({"type":"integer","minimum":8,"maximum":400})
+        );
+        assert_eq!(controls["zoom_delta"], controls["music_delta"]);
+        assert_eq!(
+            controls["sky"]["enum"],
+            json!(["black_hole", "white_hole", "gravastar", "stars"])
+        );
+        for key in ["motion", "grid", "snap", "labels"] {
+            assert_eq!(controls[key]["type"], "boolean");
+        }
+        assert_eq!(controls.as_object().unwrap().len(), 13);
     }
 
     #[test]

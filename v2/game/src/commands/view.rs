@@ -13,6 +13,15 @@ impl Track {
     pub const ALL: [Self; 2] = [Self::OrbitalDawn, Self::Voyage];
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backdrop {
+    BlackHole,
+    WhiteHole,
+    Gravastar,
+    Stars,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdjustView {
@@ -22,19 +31,27 @@ pub struct AdjustView {
     pub music_delta: Option<i16>,
     pub effects: Option<i16>,
     pub effects_delta: Option<i16>,
+    pub zoom: Option<i16>,
+    pub zoom_delta: Option<i16>,
+    pub sky: Option<Backdrop>,
+    pub motion: Option<bool>,
+    pub grid: Option<bool>,
+    pub snap: Option<bool>,
+    pub labels: Option<bool>,
 }
 
 impl AdjustView {
     pub(super) fn validate(&self) -> Result<(), String> {
-        for (name, level, delta) in [
-            ("music", self.music, self.music_delta),
-            ("effects", self.effects, self.effects_delta),
+        for (name, level, delta, low, high) in [
+            ("music", self.music, self.music_delta, 0, 100),
+            ("effects", self.effects, self.effects_delta, 0, 100),
+            ("zoom", self.zoom, self.zoom_delta, 8, 400),
         ] {
             if level.is_some() && delta.is_some() {
                 return Err(format!("Choose either {name} or {name}_delta."));
             }
-            if level.is_some_and(|value| !(0..=100).contains(&value)) {
-                return Err(format!("Set {name} between 0 and 100 percent."));
+            if level.is_some_and(|value| !(low..=high).contains(&value)) {
+                return Err(format!("Set {name} between {low} and {high} percent."));
             }
             if delta.is_some_and(|value| !(-100..=100).contains(&value)) {
                 return Err(format!("Use -100 to 100 points for {name}_delta."));
