@@ -444,7 +444,7 @@ impl View {
             (n.locked, &n.label).hash(&mut screen);
         }
         for e in &d.links {
-            (e.id, e.from, e.to, e.route as u8).hash(&mut graph);
+            (e.id, e.from, e.to, e.from_port, e.to_port, e.route as u8).hash(&mut graph);
             e.bend.map(|b| b.map(f32::to_bits)).hash(&mut graph);
             (e.locked, &e.label).hash(&mut screen);
         }
@@ -888,6 +888,12 @@ mod tests {
         d.links[0].locked = true;
         assert!(view.projection(&d).placements.is_empty());
         assert_eq!(view.projection(&d).stamp.unwrap().0, graph);
+        d.links[0].from_port = Some(station::Port::Top);
+        assert_ne!(view.projection(&d).stamp.unwrap().0, graph);
+        d.links[0].from_port = None;
+        d.links[0].to_port = Some(station::Port::Right);
+        assert_ne!(view.projection(&d).stamp.unwrap().0, graph);
+        d.links[0].to_port = None;
         d.links[0].bend = Some([44., 102.]);
         assert_ne!(view.projection(&d).stamp.unwrap().0, graph);
     }
