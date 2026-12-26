@@ -1,3 +1,5 @@
+mod operations;
+
 use crate::art::*;
 use crate::icons::{Icon, glyph};
 use bevy_egui::egui::*;
@@ -30,6 +32,7 @@ struct Projection {
     tags: Vec<(Key, Rect)>,
     placements: HashMap<Key, Option<Rect>>,
     pixels_per_point: f32,
+    preview: Option<Rect>,
 }
 
 /// Measure the lock as part of the label so its hit target matches the paint.
@@ -526,16 +529,16 @@ impl View {
         pt: Pos2,
         occupied: &[Rect],
         routes: &[Vec<Pos2>],
-    ) {
+    ) -> Option<Rect> {
         let (label, stack, note, limit) = if let Some(n) = d.node(id) {
             (&n.label, n.stack.trim(), n.note.trim(), 26)
         } else if let Some(e) = d.link(id) {
             (&e.label, "", e.note.trim(), 22)
         } else {
-            return;
+            return None;
         };
         if stack.is_empty() && note.is_empty() && self.labels && label.chars().count() <= limit {
-            return;
+            return None;
         }
         let width = (self.area.width() - 60.).clamp(80., 245.);
         let mut job = text::LayoutJob::simple(shorten(label, 64), font(15.), FG, width);
@@ -552,7 +555,7 @@ impl View {
             }
         }
         if job.text.is_empty() {
-            return;
+            return None;
         }
         let g = p.layout_job(job);
         let size = g.size() + vec2(42., 17.);
@@ -561,6 +564,7 @@ impl View {
         outline(p, tip, LINE, 5.);
         glyph(p, Icon::Note, tip.min + vec2(16., 17.), 15., BLUE);
         p.galley(tip.min + vec2(30., 8.), g, FG);
+        Some(tip)
     }
     fn background(&self, p: &Painter, art: &Art, t: f32) {
         let r = self.area;
@@ -775,15 +779,17 @@ impl View {
                 }
             }
         }
-        if let Some(id) = hover
+        projection.preview = if let Some(id) = hover
             && let Some(pt) = idle_pointer(p.ctx())
             && self.area.contains(pt)
             && p.ctx()
                 .layer_id_at(pt)
                 .is_none_or(|layer| layer.order <= p.layer_id().order)
         {
-            self.preview(p, d, id, pt, &occupied, paths);
-        }
+            self.preview(p, d, id, pt, &occupied, paths)
+        } else {
+            None
+        };
     }
 }
 fn path_length(path: &[Pos2]) -> f32 {
