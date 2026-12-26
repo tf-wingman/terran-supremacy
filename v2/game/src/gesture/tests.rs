@@ -225,6 +225,25 @@ fn middle_pan_and_wheel_zoom_preserve_scene_under_pointer() {
 }
 
 #[test]
+fn right_drag_pans_over_ports_without_losing_a_pending_connection() {
+    let mut c = Canvas::new();
+    c.tool = Tool::Connect;
+    c.click(c.rect(0).right_center());
+    let p = c.rect(1).left_center();
+    let q = p + vec2(-38., 52.);
+    c.button(p, Secondary, true);
+    assert!(c.frame(vec![Input::PointerMoved(q)]).is_empty());
+    assert!(c.button(q, Secondary, false).is_empty());
+    assert_eq!(c.rect(1).left_center(), q);
+    assert_eq!(c.book.single(), Some(c.id(0)));
+    assert_eq!(c.book.serial, 0);
+    assert_eq!(c.click(q), [Event::Connected]);
+    assert_eq!(c.book.page().links[0].to_port, Some(Port::Left));
+    c.button(q, Secondary, true);
+    assert_eq!(c.button(q, Secondary, false), [Event::Context(q)]);
+}
+
+#[test]
 fn locked_node_and_diagram_remain_selectable_but_unchanged() {
     let mut c = Canvas::new();
     c.book.page_mut().nodes[0].locked = true;

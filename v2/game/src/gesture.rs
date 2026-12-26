@@ -176,12 +176,15 @@ impl Gesture {
         if let Some(edge) = &edge {
             edge.paint(&painter);
         }
-        let middle = response.drag_started_by(PointerButton::Middle);
-        if (middle || response.drag_started_by(PointerButton::Primary))
+        // Let egui distinguish a right-button drag from a context click.
+        // Panning keeps the armed tool and any unfinished link intact.
+        let pan = response.drag_started_by(PointerButton::Middle)
+            || response.drag_started_by(PointerButton::Secondary);
+        if (pan || response.drag_started_by(PointerButton::Primary))
             && let Some(start) = origin.filter(|p| view.area.contains(*p))
         {
             self.last_click = None;
-            let action = if hand || middle {
+            let action = if hand || pan {
                 Ok(Some(Action::Pan {
                     center: view.center,
                 }))
