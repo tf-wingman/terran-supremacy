@@ -522,7 +522,7 @@ fn snap_drag(view: &View, anchor: Pos2, delta: Vec2) -> Pos2 {
     )
 }
 
-fn snap(view: &View, p: Pos2) -> Pos2 {
+pub fn snap(view: &View, p: Pos2) -> Pos2 {
     if view.snap {
         pos2((p.x / 16.).round() * 16., (p.y / 16.).round() * 16.)
     } else {

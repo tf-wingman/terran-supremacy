@@ -4,6 +4,7 @@ mod comms;
 mod inspector;
 mod keys;
 mod menus;
+mod palette;
 mod radio;
 mod report;
 mod review;
@@ -57,6 +58,7 @@ pub struct Desk {
     inspector_open: bool,
     fit: bool,
     search: String,
+    folded: [bool; 3],
     notice: String,
     until: f64,
     time: f64,
@@ -92,6 +94,7 @@ impl Default for Desk {
             inspector_open: true,
             fit: true,
             search: String::new(),
+            folded: [false; 3],
             notice: String::new(),
             until: 0.,
             time: 0.,
@@ -239,7 +242,7 @@ impl Desk {
         } else if w >= 1000. {
             210.
         } else {
-            155.
+            185.
         };
         let right = if self.inspector_open && w >= 910. {
             if self.panel == Panel::Emma {
@@ -322,146 +325,6 @@ impl Desk {
         }
     }
 
-    fn palette(&mut self, ui: &mut Ui, r: Rect) {
-        let p = ui.painter().clone();
-        p.rect_filled(r, 0., PANEL);
-        let x = r.left();
-        let mut y = r.top() + 14.;
-        ui.put(
-            rect(x + 12., y, r.width() - 24., 32.),
-            TextEdit::singleline(&mut self.search)
-                .id(Id::new("shape search"))
-                .hint_text("Search shapes")
-                .margin(vec2(10., 6.)),
-        );
-        y += 56.;
-        for (heading, shapes, cols) in [
-            (
-                "GENERAL",
-                vec![
-                    Kind::Rectangle,
-                    Kind::Ellipse,
-                    Kind::Decision,
-                    Kind::Database,
-                    Kind::User,
-                    Kind::Cloud,
-                    Kind::Text,
-                    Kind::Note,
-                ],
-                4,
-            ),
-            ("SYSTEMS", Kind::ALL[..9].to_vec(), 3),
-        ] {
-            title(&p, pos2(x + 16., y), A::LEFT_CENTER, heading, 13., MUTED);
-            y += 19.;
-            let size = (r.width() - 14.) / cols as f32;
-            let height = if cols == 4 { 47. } else { 76. };
-            let mut count = 0;
-            for kind in shapes {
-                if !kind
-                    .name()
-                    .to_lowercase()
-                    .contains(&self.search.to_lowercase())
-                {
-                    continue;
-                }
-                let cell = rect(
-                    x + 7. + (count % cols) as f32 * size,
-                    y + (count / cols) as f32 * height,
-                    size,
-                    height,
-                );
-                count += 1;
-                let resp = ui
-                    .interact(
-                        cell,
-                        ui.make_persistent_id((heading, kind as u8)),
-                        Sense::click_and_drag(),
-                    )
-                    .on_hover_cursor(CursorIcon::Grab)
-                    .on_hover_text(kind.name());
-                if resp.hovered() || self.tool == Tool::Place(kind) {
-                    p.rect_filled(cell.shrink(1.), 4., LINE);
-                }
-                if cols == 3 {
-                    let ship =
-                        Rect::from_center_size(cell.center() - vec2(0., 9.), vec2(size - 10., 47.));
-                    self.art.as_ref().unwrap().ship(&p, kind, ship);
-                    text(
-                        &p,
-                        cell.center_bottom() - vec2(0., 6.),
-                        A::CENTER_BOTTOM,
-                        kind.name(),
-                        12.,
-                        FG,
-                    );
-                } else {
-                    conventional(
-                        &p,
-                        kind,
-                        Rect::from_center_size(cell.center(), vec2(26., 21.)),
-                        FG,
-                        RAISED,
-                    )
-                }
-                if resp.clicked() {
-                    self.tool = Tool::Place(kind)
-                }
-                if resp.dragged()
-                    && let Some(pt) = resp.interact_pointer_pos()
-                {
-                    self.art.as_ref().unwrap().ship(
-                        &ui.ctx().debug_painter(),
-                        kind,
-                        Rect::from_center_size(pt, vec2(95., 75.)),
-                    )
-                }
-                if resp.drag_stopped()
-                    && let Some(pt) = resp.interact_pointer_pos()
-                    && self.view.area.contains(pt)
-                {
-                    self.place(kind, pt);
-                }
-            }
-            y += ((count + cols - 1) / cols) as f32 * height + 28.;
-            line(&p, pos2(x, y - 15.), pos2(r.right(), y - 15.), LINE, 1.);
-        }
-        title(
-            &p,
-            pos2(x + 16., y + 4.),
-            A::LEFT_CENTER,
-            "DIAGRAMS",
-            13.,
-            MUTED,
-        );
-        y += 26.;
-        for (id, name) in self
-            .book
-            .project()
-            .diagrams
-            .iter()
-            .map(|d| (d.id, d.name.clone()))
-            .collect::<Vec<_>>()
-        {
-            if button(
-                ui,
-                rect(x + 10., y, r.width() - 20., 34.),
-                &shorten(&name, 21),
-                id == self.book.page().id,
-            ) {
-                self.open(id)
-            }
-            y += 36.;
-        }
-    }
-
-    fn place(&mut self, k: Kind, point: Pos2) {
-        let q = self.view.world(point);
-        let r = self.book.add(Node::new(k, q.x, q.y));
-        self.done(r);
-        self.tool = Tool::Select;
-        self.audio.cue(Cue::Dock);
-    }
     fn canvas(&mut self, ui: &mut Ui, area: Rect) {
         let hover = ui
             .ctx()
@@ -479,6 +342,12 @@ impl Desk {
         );
         if self.dialog.is_some() || self.menu.is_some() {
             return;
+        }
+        if let Tool::Place(k) = self.tool
+            && let Some(pt) = ui.ctx().pointer_hover_pos().filter(|p| area.contains(*p))
+            && !ui.input(|i| i.pointer.any_down())
+        {
+            self.ghost(ui.ctx(), k, pt);
         }
         for event in self
             .gesture
