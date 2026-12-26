@@ -9,6 +9,12 @@ struct QueuedPlan {
     brief: Brief,
 }
 
+enum Command {
+    Plan(Brief),
+    Replan(Id),
+    Update,
+}
+
 // The host compares each review with all releases, including those outside
 // the bounded history displayed here.
 #[derive(serde::Deserialize)]
@@ -22,7 +28,7 @@ struct ListedRun {
 #[derive(Default)]
 pub(super) struct Fleet {
     plans: Vec<QueuedPlan>,
-    writes: Vec<(Pending<Run>, Option<Brief>)>,
+    writes: Vec<(Pending<Run>, Command)>,
     read: Option<Pending<Vec<ListedRun>>>,
     stale: HashSet<Id>,
     refresh: bool,
@@ -38,10 +44,10 @@ impl Fleet {
         self.next_read = 0.;
     }
 
-    fn submit(&mut self, request: Pending<Run>, scope: Option<Brief>) {
+    fn submit(&mut self, request: Pending<Run>, command: Command) {
         // Don't let a GET started before this command overwrite its response.
         self.read = None;
-        self.writes.push((request, scope));
+        self.writes.push((request, command));
         self.refresh = true;
         self.next_read = 0.;
     }
@@ -60,20 +66,14 @@ impl Net {
         self.fleet
             .plans
             .iter()
-            .map(|plan| &plan.brief)
-            .chain(
-                self.fleet
-                    .writes
-                    .iter()
-                    .filter_map(|(_, brief)| brief.as_ref()),
+            .any(|plan| scope.overlaps(&plan.brief))
+            || self.fleet.writes.iter().any(
+                |(_, command)| matches!(command, Command::Plan(brief) if scope.overlaps(brief)),
             )
-            .chain(
-                self.runs
-                    .iter()
-                    .filter(|run| run.phase.active())
-                    .map(|run| &run.brief),
-            )
-            .any(|other| scope.overlaps(other))
+            || self
+                .runs
+                .iter()
+                .any(|run| run.phase.active() && scope.overlaps(&run.brief))
     }
 
     pub fn plan(&mut self, book: &Book, request: RequestPlan) -> Result<(), String> {
@@ -108,28 +108,47 @@ impl Net {
         plans
     }
 
+    pub fn replan(&mut self, id: Id, request: RequestPlan) {
+        self.fleet.submit(
+            Pending::post(&format!("/api/replan/{id}"), &request, self.now),
+            Command::Replan(id),
+        );
+    }
+
     pub fn approve(&mut self, approval: Approval) {
-        self.fleet
-            .submit(Pending::post("/api/approve", &approval, self.now), None);
+        self.fleet.submit(
+            Pending::post("/api/approve", &approval, self.now),
+            Command::Update,
+        );
     }
 
     pub fn cancel(&mut self, id: Id) {
         self.fleet.submit(
             Pending::post(&format!("/api/cancel/{id}"), &(), self.now),
-            None,
+            Command::Update,
         );
     }
 
     pub(super) fn poll_fleet(&mut self, book: &mut Book, invalid: bool, events: &mut Vec<Event>) {
         let fleet = &mut self.fleet;
         fleet.refresh |= invalid;
-        fleet.writes.retain(|(pending, _)| {
+        fleet.writes.retain(|(pending, command)| {
             let Some(reply) = pending.poll(self.now) else {
                 return true;
             };
             match reply {
                 Ok(run) => {
                     let id = run.id;
+                    // The host retires the old review and creates the planning
+                    // run together. Keep the old lock until it confirms both.
+                    if let Command::Replan(previous) = command
+                        && let Some(old) = self.runs.iter_mut().find(|r| r.id == *previous)
+                        && old.phase == Phase::Review
+                    {
+                        old.phase = Phase::Cancelled;
+                        old.progress = format!("Replaced by assignment {id}");
+                        fleet.stale.remove(previous);
+                    }
                     fleet.stale.remove(&id);
                     if let Some(slot) = self.runs.iter_mut().find(|old| old.id == run.id) {
                         // An in-flight approval can arrive after cancellation.
@@ -202,7 +221,7 @@ impl Net {
             } else if self.synced(book) {
                 for plan in self.ready_plans(book, events) {
                     let pending = Pending::post("/api/plan", &plan.request, self.now);
-                    self.fleet.submit(pending, Some(plan.brief));
+                    self.fleet.submit(pending, Command::Plan(plan.brief));
                 }
             }
         }

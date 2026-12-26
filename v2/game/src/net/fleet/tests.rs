@@ -38,8 +38,10 @@ fn stale_refresh_cannot_overwrite_an_action_and_finished_runs_release_scopes() {
     let mut run = waiting(&mut b);
     let mut events = vec![];
     net.fleet.read = Some(Pending::ready(Ok(vec![])));
-    net.fleet
-        .submit(Pending::ready(Ok(run.clone())), Some(run.brief.clone()));
+    net.fleet.submit(
+        Pending::ready(Ok(run.clone())),
+        Command::Plan(run.brief.clone()),
+    );
     assert!(net.submitting());
     assert!(
         net.plan(&b, request(&b, vec![b.page().nodes[0].id]))
@@ -80,10 +82,49 @@ fn review_status_comes_from_the_host_even_without_release_history() {
         assert_eq!(net.runs, std::slice::from_ref(&run));
     }
     run.phase = Phase::Cancelled;
-    net.fleet.submit(Pending::ready(Ok(run.clone())), None);
+    net.fleet
+        .submit(Pending::ready(Ok(run.clone())), Command::Update);
     net.fleet.next_read = 2.;
     net.poll_fleet(&mut b, false, &mut vec![]);
     assert!(!net.stale(run.id));
+}
+
+#[test]
+fn a_replan_retires_the_previous_review_only_on_success() {
+    let mut net = Net::default();
+    let mut b = Book::new(examples::library());
+    let next = waiting(&mut b);
+    let mut old = next.clone();
+    old.id = Id::now_v7();
+    old.phase = Phase::Review;
+    net.fleet.read = Some(Pending::ready(Ok(vec![ListedRun {
+        run: old.clone(),
+        stale: true,
+    }])));
+    net.poll_fleet(&mut b, false, &mut vec![]);
+    let denied = super::super::wire::Fault::Rejected("Save first".into());
+    net.fleet
+        .submit(Pending::ready(Err(denied)), Command::Replan(old.id));
+    net.fleet.next_read = 2.;
+    let mut events = vec![];
+    net.poll_fleet(&mut b, false, &mut events);
+    assert_eq!(events, [Event::Error("Save first".into())]);
+    assert!(net.stale(old.id));
+    assert_eq!(net.runs, std::slice::from_ref(&old));
+    assert_eq!(b.protected, std::slice::from_ref(&old.brief));
+
+    net.fleet
+        .submit(Pending::ready(Ok(next.clone())), Command::Replan(old.id));
+    assert!(net.submitting() && net.stale(old.id));
+    net.fleet.next_read = 2.;
+    events.clear();
+    net.poll_fleet(&mut b, false, &mut events);
+    assert_eq!(events, [Event::Run(next.id)]);
+    assert!(!net.submitting() && !net.stale(old.id));
+    assert_eq!(net.runs[0], next);
+    assert_eq!(net.runs[1].id, old.id);
+    assert_eq!(net.runs[1].phase, Phase::Cancelled);
+    assert_eq!(b.protected, [next.brief]);
 }
 
 #[test]
@@ -92,9 +133,11 @@ fn late_approval_response_does_not_relock_a_cancelled_assignment() {
     let mut b = Book::new(examples::library());
     let mut run = waiting(&mut b);
     run.phase = Phase::Cancelled;
-    net.fleet.submit(Pending::ready(Ok(run.clone())), None);
+    net.fleet
+        .submit(Pending::ready(Ok(run.clone())), Command::Update);
     run.phase = Phase::Building;
-    net.fleet.submit(Pending::ready(Ok(run.clone())), None);
+    net.fleet
+        .submit(Pending::ready(Ok(run.clone())), Command::Update);
     assert!(net.submitting());
     net.fleet.next_read = 2.;
     let mut events = vec![];
@@ -175,6 +218,7 @@ fn model_requests_cannot_dispatch_approval_or_mutate_library() {
     let mut net = Net::default();
     for path in [
         "/api/approve",
+        "/api/replan/00000000-0000-0000-0000-000000000000",
         "/api/library",
         "/api/search/../approve",
         "https://example.invalid",
