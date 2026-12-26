@@ -88,3 +88,67 @@ impl Desk {
         p.galley(r.center() - g.size() * 0.5 + vec2(6., 0.), g, WHITE);
     }
 }
+
+pub fn blade(p: &Painter, r: Rect, slant: f32, active: bool, hot: bool) {
+    let s = slant.clamp(-r.width() * 0.45, r.width() * 0.45);
+    let u = vec2(s.abs(), 0.);
+    let (a, b) = if s < 0. {
+        (u, Vec2::ZERO)
+    } else {
+        (Vec2::ZERO, u)
+    };
+    let points = [
+        r.left_top() + b,
+        r.right_top() - a,
+        r.right_bottom() - b,
+        r.left_bottom() + a,
+    ];
+    let (high, low, edge) = if active {
+        (ink(195, 111, 33, 252), ink(93, 48, 17, 246), GOLD)
+    } else if hot {
+        (ink(43, 102, 125, 254), ink(16, 56, 76, 247), ICE)
+    } else {
+        (
+            ink(23, 57, 77, 234),
+            ink(6, 24, 39, 228),
+            STEEL.gamma_multiply(0.56),
+        )
+    };
+    ramp(p, &points, high, low);
+    p.add(Shape::closed_line(
+        points.to_vec(),
+        Stroke::new(0.9_f32, edge),
+    ));
+    line(
+        p,
+        points[0],
+        points[1],
+        edge,
+        if active || hot { 1.9 } else { 1.1 },
+    );
+}
+
+pub fn target(
+    ui: &mut Ui,
+    r: Rect,
+    id: impl std::hash::Hash,
+    tip: impl Into<WidgetText>,
+) -> Response {
+    ui.interact(
+        r,
+        ui.make_persistent_id(id),
+        Sense::click() - Sense::focusable_noninteractive(),
+    )
+    .on_hover_cursor(CursorIcon::PointingHand)
+    .on_hover_text(tip)
+}
+
+/// Fit a user-defined name to the glass, including non-Latin fonts.
+pub fn nameplate(p: &Painter, r: Rect, label: &str, size: f32, c: C) {
+    let mut job = egui::text::LayoutJob::simple_singleline(label.into(), font(size), c);
+    job.wrap.max_width = r.width().max(1.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let g = p.layout_job(job);
+    p.galley(r.left_center() - vec2(0., g.size().y * 0.5), g, c);
+}

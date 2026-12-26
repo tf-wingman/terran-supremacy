@@ -8,6 +8,7 @@ mod menus;
 mod palette;
 mod panels;
 use panels::{Panels, Side};
+mod radar;
 mod radio;
 mod report;
 mod review;
@@ -79,7 +80,10 @@ impl Default for Desk {
             report: Default::default(),
             net: Default::default(),
             art: None,
-            view: View::default(),
+            view: View {
+                grid: false,
+                ..Default::default()
+            },
             audio: Default::default(),
             avatar: Default::default(),
             tool: Tool::Select,
@@ -137,29 +141,6 @@ fn counts(nodes: usize, links: usize) -> String {
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w, h))
 }
-fn button(ui: &mut Ui, r: Rect, label: &str, on: bool) -> bool {
-    let resp = ui
-        .interact(
-            r,
-            ui.make_persistent_id((label, r.min.x as i32, r.min.y as i32)),
-            Sense::click(),
-        )
-        .on_hover_cursor(CursorIcon::PointingHand);
-    if on || resp.hovered() {
-        ui.painter()
-            .rect_filled(r, 5., if on { C::from_rgb(25, 61, 87) } else { LINE });
-    }
-    text(
-        ui.painter(),
-        r.center(),
-        A::CENTER_CENTER,
-        label,
-        14.,
-        if on { BLUE } else { FG },
-    );
-    resp.clicked()
-}
-
 impl Desk {
     fn inspect(&mut self, panel: Panel) {
         self.panel = panel;
@@ -204,7 +185,16 @@ impl Desk {
                 editor::net::Event::Tool(token, result) if token.starts_with("source:") => {
                     self.source_received(&token, result)
                 }
-                editor::net::Event::Run(_) => self.audio.cue(Cue::Confirm),
+                editor::net::Event::Run(id) => {
+                    use station::fleet::Phase;
+                    let cue = match self.net.runs.iter().find(|r| r.id == id).map(|r| r.phase) {
+                        Some(Phase::Planning | Phase::Building) => Cue::Assign,
+                        Some(Phase::Complete) => Cue::Complete,
+                        Some(Phase::Failed) => Cue::Alert,
+                        _ => Cue::Confirm,
+                    };
+                    self.audio.cue(cue);
+                }
                 editor::net::Event::Tool(token, result) => self.tool_reply(token, result),
             }
         }
@@ -231,28 +221,21 @@ impl Desk {
         }
         self.keys(ui.ctx());
         let full = ui.max_rect();
-        let w = full.width();
-        let h = full.height();
-        let (left, right) = self.panels.sizes(self.panel);
-        let drawing = right < w;
-        let area = Rect::from_min_max(pos2(left, 104.), pos2(w - right, h - 40.));
-        if drawing {
-            self.frame_page(area);
-        } else {
-            self.gesture.cancel(&mut self.book);
-        }
-        pad.canvas = Some(if drawing && self.dialog.is_none() && self.menu.is_none() {
-            area
-        } else {
-            Rect::NOTHING
-        });
-        for action in pad.actions.drain(..) {
+        self.frame_page(full);
+        let blocked = ui
+            .ctx()
+            .pointer_latest_pos()
+            .is_some_and(|pt| self.panels.blocks(pt));
+        let drawing = self.dialog.is_none() && self.menu.is_none() && !blocked;
+        pad.canvas = Some(if drawing { full } else { Rect::NOTHING });
+        pad.precise = self.tool != Tool::Select || self.gesture.active();
+        for action in std::mem::take(&mut pad.actions) {
             match action {
                 PadAction::Emma => self.toggle_voice(crate::voice::Mode::Emma, ui.ctx()),
                 PadAction::Dictate => self.toggle_voice(crate::voice::Mode::Dictate, ui.ctx()),
                 _ if self.dialog.is_some() || !drawing => continue,
                 PadAction::Fit => self.cameras.explicit = true,
-                PadAction::Zoom(k) => self.view.zoom(k, area.center()),
+                PadAction::Zoom(k) => self.view.zoom(k, pad.reticle().unwrap_or(full.center())),
                 PadAction::Pan(x, y) => self.view.center += vec2(x, y) / self.view.scale,
                 PadAction::Previous | PadAction::Next => {
                     self.gesture.cancel(&mut self.book);
@@ -264,26 +247,14 @@ impl Desk {
                 }
                 PadAction::Help => self.act(Act::Help),
                 PadAction::Quick => {
-                    self.menu = Some((Menu::Quick, area.center() - vec2(110., 150.)))
+                    self.menu = Some((Menu::Quick, full.center() - vec2(110., 150.)))
                 }
             }
         }
-        let p = ui.painter().clone();
-        self.header(ui, w);
-        self.toolbar(ui, w);
-        if left > 0. {
-            self.palette(ui, rect(0., 104., left, h - 104.));
-        }
-        if right > 0. {
-            self.inspector(ui, rect(w - right, 104., right, h - 104.));
-        }
-        if drawing {
-            self.frame_page(area);
-            self.canvas(ui, area);
-            self.tabs(ui, area);
-        }
-        let area = if area.width() < 350. { full } else { area };
-        self.notice_banner(&p, area);
+        self.frame_page(full);
+        self.canvas(ui, full, blocked);
+        self.hud(ui, full);
+        self.notice_banner(ui.painter(), full);
         self.popup(ui.ctx());
         self.dialogs(ui.ctx());
         if ui.input(|i| i.pointer.any_click()) {
@@ -291,11 +262,11 @@ impl Desk {
         }
     }
 
-    fn canvas(&mut self, ui: &mut Ui, area: Rect) {
+    fn canvas(&mut self, ui: &mut Ui, area: Rect, blocked: bool) {
         let hover = ui
             .ctx()
             .pointer_latest_pos()
-            .filter(|q| area.contains(*q))
+            .filter(|q| !blocked && area.contains(*q))
             .and_then(|pt| self.view.hit(self.book.page(), pt));
         let p = ui.painter().with_clip_rect(area);
         self.view.draw(
@@ -308,7 +279,7 @@ impl Desk {
         );
         self.view
             .operations(&p, self.book.page(), &self.net.runs, self.time as f32);
-        if self.dialog.is_some() || self.menu.is_some() {
+        if self.dialog.is_some() || self.menu.is_some() || (blocked && !self.gesture.active()) {
             return;
         }
         if let Tool::Place(k) = self.tool
@@ -317,6 +288,9 @@ impl Desk {
         {
             self.ghost(ui.ctx(), k, pt);
         }
+        let pan = ui.ctx().pointer_latest_pos().map_or(0., |pt| {
+            ((pt.x - area.center().x) * 1.6 / area.width()).clamp(-1., 1.)
+        });
         for event in self
             .gesture
             .frame(ui, &mut self.view, &mut self.book, &mut self.tool)
@@ -325,9 +299,10 @@ impl Desk {
                 DragEvent::Error(e) => self.show_notice(e),
                 DragEvent::Context(pt) => self.menu = Some((Menu::Context, pt)),
                 DragEvent::Rename(id) => self.dialog(Dialog::Name(Name::Item(id))),
-                DragEvent::Placed | DragEvent::Connected => self.audio.cue(Cue::Dock),
+                DragEvent::Placed => self.audio.cue_at(Cue::Deploy, pan),
+                DragEvent::Connected => self.audio.cue_at(Cue::Connect, pan),
                 DragEvent::Selected => self.audio.cue(Cue::Select),
-                DragEvent::Moved => self.audio.cue(Cue::Servo),
+                DragEvent::Moved => self.audio.cue_at(Cue::Servo, pan),
             }
         }
     }

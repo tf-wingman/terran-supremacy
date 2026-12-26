@@ -47,6 +47,7 @@ fn shortcut(i: &InputState) -> Option<Act> {
             (Key::F2, Rename),
             (Key::F1, Help),
             (Key::F, Fit),
+            (Key::B, Left),
             (Key::V, Tool(T::Select)),
             (Key::H, Tool(T::Hand)),
             (Key::C, Tool(T::Connect)),
@@ -76,16 +77,45 @@ impl Desk {
         {
             return;
         }
+        if ctx.input(|i| !i.modifiers.any() && i.key_pressed(Key::E)) {
+            if self.panels.visible(Side::Inspector) && self.panel == Panel::Properties {
+                self.panels.close();
+            } else {
+                self.inspect(Panel::Properties);
+            }
+            return;
+        }
+        if ctx.input(|i| !i.modifiers.any() && i.key_pressed(Key::M)) {
+            self.act(if self.view.flat {
+                Act::Orbit
+            } else {
+                Act::Diagram
+            });
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(Key::F10)) {
+            self.panels.close();
+            self.panels.quiet ^= true;
+            self.audio.cue(Cue::Servo);
+            return;
+        }
         if let Some(action) = ctx.input(shortcut) {
             self.act(action);
             self.audio.cue(Cue::Select);
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            if self.tool == Tool::Select {
-                self.book.selection.clear()
+            if self.panels.quiet {
+                self.panels.quiet = false
+            } else if self.tool != Tool::Select {
+                self.tool = Tool::Select;
+            } else if !self.panels.close() {
+                if self.book.selection.is_empty() {
+                    self.toggle_menu(Menu::File, pos2(4., 70.));
+                } else {
+                    self.book.selection.clear();
+                }
             }
-            self.tool = Tool::Select;
             return;
         }
         let (delta, big) = ctx.input(|i| {

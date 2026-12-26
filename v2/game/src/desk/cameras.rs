@@ -29,6 +29,7 @@ impl Desk {
     }
 
     pub(super) fn frame_page(&mut self, area: Rect) {
+        let s = self.panels.scale();
         let page = self.book.page();
         let camera = &mut self.cameras;
         let pose = Pose(self.view.center, self.view.scale);
@@ -55,7 +56,15 @@ impl Desk {
             camera.refit = true;
         }
         if camera.refit || camera.explicit {
+            // The map always occupies the window. Frame the ships a little
+            // inside the controls, then restore that full camera projection.
+            let pad = vec2(
+                (area.width() * 0.05).min(84. * s),
+                (area.height() * 0.072).min(76. * s),
+            );
+            self.view.area = area.shrink2(pad);
             self.view.fit(page);
+            self.view.area = area;
             camera.automatic = if camera.explicit {
                 None
             } else {

@@ -1,120 +1,88 @@
-//! Keep both tools in reach at every width. Desktop, single-sidebar and
-//! phone-sized windows remember independent visibility preferences.
+//! Flight instruments occupy a few explicit hit regions. Opening a dossier
+//! never resizes the diagram or changes its coordinate system.
 use super::*;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Side {
     Shapes,
     Inspector,
 }
 
+#[derive(Default)]
 pub(super) struct Panels {
     pub width: f32,
-    wide: [bool; 2],
-    single: Option<Side>,
-    small: Option<Side>,
-}
-
-impl Default for Panels {
-    fn default() -> Self {
-        Self {
-            width: 1440.,
-            wide: [true; 2],
-            single: Some(Side::Shapes),
-            small: None,
-        }
-    }
+    active: Option<Side>,
+    pub hits: Vec<Rect>,
+    pub radar: Option<Rect>,
+    pub quiet: bool,
 }
 
 impl Panels {
-    fn side(&mut self) -> &mut Option<Side> {
-        if self.width < 570. {
-            &mut self.small
-        } else {
-            &mut self.single
-        }
+    pub fn scale(&self) -> f32 {
+        (self.width / 1440.).clamp(0.82, 1.12)
     }
-
     pub fn visible(&self, side: Side) -> bool {
-        if self.width < 570. {
-            self.small == Some(side)
-        } else if self.width < 910. {
-            self.single == Some(side)
-        } else {
-            self.wide[side as usize]
-        }
+        self.active == Some(side)
     }
-
     pub fn show(&mut self, side: Side) {
-        if self.width >= 910. {
-            self.wide[side as usize] = true;
-        } else {
-            *self.side() = Some(side);
-        }
+        self.quiet = false;
+        self.active = Some(side);
     }
-
+    pub fn close(&mut self) -> bool {
+        self.active.take().is_some()
+    }
     pub fn toggle(&mut self, side: Side) {
-        if self.width >= 910. {
-            self.wide[side as usize] ^= true;
-        } else if self.visible(side) {
-            *self.side() = None;
+        if self.visible(side) {
+            self.close();
         } else {
             self.show(side);
         }
     }
-
-    pub fn sizes(&self, panel: Panel) -> (f32, f32) {
-        let w = self.width;
-        let left = if !self.visible(Side::Shapes) {
-            0.
-        } else if w >= 1000. {
-            210.
-        } else {
-            185.
-        };
-        let right = if !self.visible(Side::Inspector) {
-            0.
-        } else if w < 570. {
-            w
-        } else if panel == Panel::Emma {
-            (w * 0.25).clamp(330., 426.).min(w - 255.)
-        } else if w > 1300. {
-            310.
-        } else {
-            292.
-        };
-        (left, right)
+    pub fn blocks(&self, pt: Pos2) -> bool {
+        self.hits.iter().any(|r| r.contains(pt))
+            || self.radar.is_some_and(|r| {
+                let d = (pt - r.center()).abs();
+                d.x + d.y <= r.width() * 0.5
+            })
+    }
+    pub fn begin(&mut self) {
+        self.hits.clear();
+        self.radar = None;
+    }
+    pub fn claim(&mut self, r: Rect) {
+        self.hits.push(r);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn inspector_and_shapes_can_open_at_every_width() {
-        let mut panels = Panels::default();
-        for width in [400., 540., 570., 800., 909., 910., 1280., 1800.] {
-            panels.width = width;
-            panels.show(Side::Inspector);
-            let (left, right) = panels.sizes(Panel::Emma);
-            assert!(right >= 285.);
-            assert!(right == width || width - right - left >= 250.);
-            panels.toggle(Side::Inspector);
-            assert_eq!(panels.sizes(Panel::Emma).1, 0.);
-            panels.show(Side::Shapes);
-            let (left, right) = panels.sizes(Panel::Properties);
-            assert!(left > 0. && width - left - right >= 200.);
-        }
+    fn corners_outside_radar_belong_to_space() {
+        let mut panels = Panels {
+            radar: Some(rect(10., 10., 200., 200.)),
+            ..Default::default()
+        };
+        assert!(panels.blocks(pos2(110., 15.)));
+        assert!(!panels.blocks(pos2(15., 15.)));
+        panels.claim(rect(0., 0., 30., 30.));
+        assert!(panels.blocks(pos2(15., 15.)));
+        panels.begin();
+        assert!(!panels.blocks(pos2(110., 15.)));
+        assert!(!panels.blocks(pos2(15., 15.)));
     }
 
     #[test]
-    fn changing_window_size_keeps_the_desktop_layout() {
-        let mut panels = Panels::default();
-        panels.toggle(Side::Shapes);
-        panels.width = 770.;
-        panels.show(Side::Shapes);
-        assert_eq!(panels.sizes(Panel::Properties), (185., 0.));
-        panels.width = 1440.;
-        assert_eq!(panels.sizes(Panel::Properties), (0., 310.));
+    fn one_instrument_opens_at_a_time() {
+        let mut p = Panels {
+            quiet: true,
+            ..Default::default()
+        };
+        p.show(Side::Inspector);
+        assert!(!p.quiet);
+        p.toggle(Side::Shapes);
+        assert!(p.visible(Side::Shapes) && !p.visible(Side::Inspector));
+        p.toggle(Side::Shapes);
+        assert!(!p.visible(Side::Shapes));
     }
 }
