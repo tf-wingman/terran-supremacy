@@ -72,13 +72,6 @@ pub fn frame(
     let ctx = contexts.ctx_mut()?;
     if desk.art.is_none() {
         desk.art = Some(Art::init(ctx));
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Ok(scale) = std::env::var("TERRAN_UI_SCALE")
-            .unwrap_or_default()
-            .parse::<f32>()
-        {
-            ctx.set_zoom_factor(scale.clamp(0.8, 2.5));
-        }
         return Ok(());
     }
     desk.time = ctx.input(|i| i.time);
