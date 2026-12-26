@@ -1,4 +1,5 @@
 mod conduits;
+mod docks;
 mod operations;
 mod targeting;
 
@@ -753,9 +754,8 @@ impl View {
         for n in &d.nodes {
             let r = self.rect(n);
             if !self.flat && hull(n.kind) {
-                // Reach the angled nose of a carrier even on a diagonal.
-                let depth = if n.kind == Kind::Server { 0.82 } else { 0.6 };
-                hulls.insert(n.id, (r.center(), depth));
+                let frame = r.expand((r.size().min_elem() * 0.065).min(5. * size));
+                hulls.insert(n.id, (n.kind, frame));
             }
             if let Some(mut tag) = self.node_caption(p, n, d.locked || n.locked, size) {
                 if !self.flat && tag.text.is_some() && !tag.inlay {
@@ -769,6 +769,7 @@ impl View {
             }
         }
         let mut link_labels = Vec::new();
+        let mut sockets = Vec::new();
         let mut directions = Vec::new();
         let mut handles = Vec::new();
         for ((e, path), route) in d.links.iter().zip(paths.iter()).zip(world.iter()) {
@@ -782,7 +783,13 @@ impl View {
                 let width = if hot { 3.0_f32 } else { 1.75 };
                 p.add(Shape::line(path.clone(), Stroke::new(width, c)));
             } else {
-                let dock = |key, port: Pos2| hulls.get(&key).map(|&(q, depth)| port.lerp(q, depth));
+                let mut dock = |key, port| {
+                    let &(kind, frame) = hulls.get(&key)?;
+                    let socket = docks::Socket::new(art, kind, frame, port, tube_scale, c)?;
+                    let end = socket.endpoint();
+                    sockets.push(socket);
+                    Some(end)
+                };
                 let docks = [dock(e.from, path[0]), dock(e.to, path[path.len() - 1])];
                 let traffic = self.motion.then_some(conduits::Traffic {
                     time: t,
@@ -845,6 +852,9 @@ impl View {
                 handles.push(q);
             }
         }
+        for socket in sockets {
+            socket.paint(p);
+        }
         // Reciprocal links can share the same physical port. Finish every
         // truss before painting the direction and editing overlays.
         for (tip, dir, c) in directions {
@@ -875,15 +885,14 @@ impl View {
             if !self.area.intersects(r.expand(68.)) {
                 continue;
             }
-            let ship = hulls.contains_key(&n.id);
-            if ship {
+            let ship = hulls.get(&n.id);
+            if let Some(&(_, frame)) = ship {
                 let offset = if self.motion {
                     (t * 1.34 + i as f32 * 2.7).sin() * (r.height() * 0.025).min(2.)
                 } else {
                     0.
                 };
                 let span = r.size().min_elem();
-                let frame = r.expand((span * 0.065).min(5. * size));
                 targeting::bloom(
                     p,
                     r.center(),
@@ -928,7 +937,7 @@ impl View {
                     outline(p, r, tint, 4.);
                 } else {
                     targeting::brackets(p, r, tint);
-                    if ship && sel {
+                    if ship.is_some() && sel {
                         targeting::lock_on(p, r, tint, t, feedback.acquisition(n.id, t));
                     }
                 }

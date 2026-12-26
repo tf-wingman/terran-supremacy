@@ -73,6 +73,44 @@ fn upload(ctx: &Context, name: &str, rgba: &image::RgbaImage) -> TextureHandle {
     )
 }
 
+/// Sample alpha once on load. Each hull retains a 1 KiB angular profile
+/// of the distance to its outer edge in atlas coordinates.
+const RAYS: usize = 256;
+struct Outline([f32; RAYS]);
+
+impl Outline {
+    fn trace(pixels: &image::RgbaImage, uv: Rect) -> Self {
+        let side = pixels.width() as f32;
+        let center = uv.center().to_vec2() * side;
+        let half = uv.size() * (side * 0.5);
+        Self(std::array::from_fn(|i| {
+            let dir = Vec2::angled(i as f32 * TAU / RAYS as f32);
+            let edge = (half / dir.abs()).min_elem() as usize;
+            let mut opaque = 0;
+            for radius in (1..edge).rev() {
+                let q = center + dir * radius as f32;
+                if pixels.get_pixel(q.x as u32, q.y as u32)[3] >= 150 {
+                    // Ignore isolated sparkles and hairline antennae.
+                    opaque += 1;
+                    if opaque == 3 {
+                        return (radius + 2) as f32 / side;
+                    }
+                } else {
+                    opaque = 0;
+                }
+            }
+            0.
+        }))
+    }
+
+    fn radius(&self, direction: Vec2) -> f32 {
+        let ray = direction.angle().rem_euclid(TAU) * (RAYS as f32 / TAU);
+        let i = ray as usize % RAYS;
+        let j = (i + 1) % RAYS;
+        self.0[i] + (self.0[j] - self.0[i]) * ray.fract()
+    }
+}
+
 pub struct Art {
     pub crest: TextureHandle,
     sky: TextureHandle,
@@ -80,6 +118,7 @@ pub struct Art {
     white_hole: OnceCell<TextureHandle>,
     fleet: TextureHandle,
     thumbs: TextureHandle,
+    outlines: [Option<Box<Outline>>; Kind::ALL.len()],
 }
 impl Art {
     pub fn init(ctx: &Context) -> Self {
@@ -119,6 +158,12 @@ impl Art {
             .expect("bundled fleet failed to decode");
         let thumbs = fleet.thumbnail(342, 342).into_rgba8();
         let fleet = fleet.into_rgba8();
+        let mut outlines = std::array::from_fn(|_| None);
+        for k in Kind::ALL {
+            if let Some(uv) = Self::ship_uv(k) {
+                outlines[k as usize] = Some(Box::new(Outline::trace(&fleet, uv)));
+            }
+        }
         Self {
             crest: texture(
                 ctx,
@@ -131,6 +176,7 @@ impl Art {
             white_hole: OnceCell::new(),
             fleet: upload(ctx, "hulls", &fleet),
             thumbs: upload(ctx, "ships", &thumbs),
+            outlines,
         }
     }
     /// The two alternate skies are decoded only when the pilot selects them.
@@ -205,6 +251,28 @@ impl Art {
             p.image(texture, rect, uv, Color32::WHITE);
         }
     }
+
+    pub(crate) fn hull_edge(&self, k: Kind, frame: Rect, outward: Vec2) -> Option<Pos2> {
+        let uv = Self::ship_uv(k)?;
+        let scale = (frame.size() / uv.size()).min_elem();
+        let radius = self.outlines[k as usize].as_ref()?.radius(outward) * scale;
+        Some(frame.center() + outward * radius)
+    }
+}
+
+#[test]
+fn radial_hull_contacts_follow_solid_parts_and_ignore_detached_glints() {
+    let atlas = image::RgbaImage::from_fn(64, 64, |x, y| {
+        let solid = (15..42).contains(&x) && (21..54).contains(&y);
+        let glint = x == 58;
+        image::Rgba([0, 0, 0, if solid || glint { 255 } else { 0 }])
+    });
+    let uv = Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.));
+    let hull = Outline::trace(&atlas, uv);
+    assert_eq!(hull.radius(Vec2::RIGHT) * 64., 9.);
+    assert_eq!(hull.radius(Vec2::LEFT) * 64., 17.);
+    assert_eq!(hull.radius(Vec2::DOWN) * 64., 21.);
+    assert_eq!(hull.radius(Vec2::UP) * 64., 11.);
 }
 
 pub fn ellipse(p: &Painter, rect: Rect, fill: Color32, stroke: Stroke) {
