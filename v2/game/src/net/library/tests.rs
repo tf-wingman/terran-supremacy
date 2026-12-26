@@ -74,6 +74,21 @@ fn remote_replacement_waits_for_editing_and_requires_discard_if_dirty() {
 }
 
 #[test]
+fn releasing_a_scope_retries_only_the_edits_it_prevented() {
+    let (mut state, mut b) = load(examples::library());
+    b.lock(true, true).unwrap();
+    let scope = station::fleet::Brief::capture(&b.data, b.page().id, &[]).unwrap();
+    b.lock(true, false).unwrap();
+    state.rejected = true;
+    state.set_active(&mut b, &[]);
+    assert!(state.rejected && !state.refresh);
+    b.protected.push(scope);
+    state.set_active(&mut b, &[]);
+    assert!(!state.rejected && state.refresh);
+    assert!(!state.synced(&b));
+}
+
+#[test]
 fn failed_save_reconciles_exact_sent_body_before_retrying() {
     let (mut state, mut b) = load(examples::library());
     let mut events = vec![];

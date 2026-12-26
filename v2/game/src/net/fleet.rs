@@ -84,7 +84,7 @@ impl Net {
                     } else {
                         self.runs.insert(0, run);
                     }
-                    book.set_active(&self.runs);
+                    self.sync.set_active(book, &self.runs);
                     events.push(Event::Run(id));
                 }
                 Err(error) => events.push(Event::Error(error.message())),
@@ -119,7 +119,7 @@ impl Net {
                         }
                     }
                     self.runs = runs;
-                    book.set_active(&self.runs);
+                    self.sync.set_active(book, &self.runs);
                     fleet.failed = false;
                 }
                 Err(error) => {

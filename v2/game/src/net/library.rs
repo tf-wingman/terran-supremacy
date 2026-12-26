@@ -2,7 +2,7 @@
 //! Have at most one library request in flight and retain the exact body of
 //! an unacknowledged write until it can be compared to a fresh snapshot.
 use super::{
-    Event,
+    Event, Run,
     wire::{Fault, Pending},
 };
 use crate::book::Book;
@@ -49,6 +49,18 @@ impl Sync {
 
     pub fn blocked(&self) -> bool {
         self.offline || self.conflict || self.rejected
+    }
+
+    pub fn set_active(&mut self, book: &mut Book, runs: &[Run]) {
+        // Another editor can assign a scope between our unlock and autosave.
+        // Once that scope is free, check the revision before retrying the edit.
+        let conflicts = |b: &Book| b.protected.iter().any(|s| !s.protected(&b.data));
+        let blocked = self.rejected && conflicts(book);
+        book.set_active(runs);
+        if blocked && !conflicts(book) {
+            self.rejected = false;
+            self.refresh = true;
+        }
     }
 
     pub fn synced(&self, book: &Book) -> bool {
