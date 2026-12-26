@@ -1,22 +1,31 @@
 <!doctype html>
 <html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<meta name="theme-color" content="#080d16">
-<title>Terran Supremacy · Diagram editor</title>
-<style>
-  html,body { margin:0; width:100%; height:100%; overflow:hidden; background:#080d16; color:#e7effc }
-  main { position:absolute; inset:0; display:grid; place-content:center; text-align:center; font:600 20px system-ui; letter-spacing:.16em; z-index:1 }
-  progress { width:100%; height:4px; accent-color:#ffbd56; margin:20px 0 }
-  a { color:#97afc8; font:14px system-ui; letter-spacing:normal }
-  canvas { position:absolute; inset:0; display:block; outline:0; touch-action:none }
-</style>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#060a10">
+  <title>Terran Supremacy</title>
+  <link rel="icon" href="crest.png">
+  <link rel="stylesheet" href="launch.css">
+  <noscript><style>.systems { display: none }</style></noscript>
+</head>
 <body>
-<main id="loading">TERRAN SUPREMACY
-  <progress aria-label="Starting editor"></progress>
-  <a href="?webgl">Start with WebGL 2</a>
-</main>
-<canvas id="station" tabindex="0" aria-label="Software diagram editor"></canvas>
-<script src="pkg/launcher.js" onload="launch()"></script>
+  <main id="loading" aria-labelledby="title">
+    <div class="flight">
+      <div class="insignia"><img src="crest.png" alt="" width="640" height="640"></div>
+      <h1 id="title">Terran Supremacy</h1>
+      <div class="systems">
+        <div class="telemetry">
+          <span id="phase" role="status">Starting editor</span>
+          <span id="amount" aria-hidden="true"></span>
+        </div>
+        <progress aria-labelledby="phase"></progress>
+        <a href="?webgl">Start with WebGL 2</a>
+      </div>
+      <noscript><p>Enable JavaScript to start the diagram editor.</p></noscript>
+    </div>
+  </main>
+  <canvas id="station" tabindex="0" aria-label="Software diagram editor"></canvas>
+  <script src="pkg/launcher.js" onload="launch()"></script>
 </body>
 </html>

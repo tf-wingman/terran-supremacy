@@ -1,0 +1,144 @@
+@font-face {
+  font-family: "Chakra Petch";
+  src: url("ChakraPetch-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-display: swap;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  color-scheme: dark;
+  background: #060a10;
+}
+
+#station {
+  position: absolute;
+  inset: 0;
+  display: block;
+  touch-action: none;
+  outline: none;
+}
+
+#loading {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow: auto;
+  display: grid;
+  color: #ecf6ff;
+  background: #060a10 url("orbit.jpg") 84% 18% / cover no-repeat;
+  text-align: center;
+  font: 600 1rem/1.4 "Chakra Petch", system-ui, sans-serif;
+}
+
+.flight {
+  margin: auto;
+  padding: 1rem;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.insignia {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2vmin;
+}
+
+.insignia img {
+  width: clamp(6.5rem, 25vmin, 16rem);
+  height: auto;
+  filter: drop-shadow(0 0 1rem #669cbb40);
+}
+
+.insignia::before, .insignia::after {
+  content: "";
+  width: min(18vw, 15rem);
+  height: 1px;
+  background: linear-gradient(to right, transparent, #66d4ff91);
+}
+
+.insignia::after { transform: scaleX(-1) }
+
+h1 {
+  margin: 0 0 clamp(1.5rem, 6vmin, 4rem);
+  font: inherit;
+  font-size: clamp(1.1rem, min(6.6vw, 10vh), 5.25rem);
+  line-height: 1.15;
+  text-transform: uppercase;
+  letter-spacing: .14em;
+  padding-left: .14em;
+  text-shadow: 0 0 .55em #76c6ff66;
+}
+
+.systems {
+  width: min(100%, 28rem);
+  margin: auto;
+}
+
+.telemetry {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem;
+  text-align: left;
+  letter-spacing: .035em;
+}
+
+#amount {
+  color: #8ee5ff;
+  font-variant-numeric: tabular-nums;
+}
+
+progress {
+  display: block;
+  width: 100%;
+  margin: .55rem 0 .75rem;
+  height: .35rem;
+  border: 0;
+  appearance: none;
+  transform: skewX(-18deg);
+  background: #173346;
+  color: #ffbc54;
+  box-shadow: 0 0 .8rem #43bff32e;
+}
+
+progress::-webkit-progress-bar { background: transparent }
+progress::-webkit-progress-value { background: currentColor }
+progress::-moz-progress-bar { background: currentColor }
+progress:indeterminate {
+  background: linear-gradient(90deg, transparent, currentColor, transparent)
+    0 0 / 45% 100% no-repeat #173346;
+  animation: sweep 1.45s ease-in-out infinite alternate;
+}
+
+a, button {
+  display: inline-block;
+  padding: .8rem 1rem;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: #8ee5ff;
+  text-underline-offset: .3em;
+  text-decoration-color: #427890;
+  cursor: pointer;
+}
+
+:is(a, button):hover { color: #fff }
+:is(a, button):focus-visible { outline: 2px solid #ffbc54 }
+
+@keyframes sweep { to { background-position: 100% 0 } }
+@keyframes arrive { from { opacity: 0; transform: translateY(.7rem) } }
+
+@media (orientation: portrait) {
+  #loading { background-position-x: 86% }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .insignia { animation: arrive .4s ease-out }
+}
+@media (prefers-reduced-motion: reduce) {
+  progress:indeterminate { animation: none; background-position: center }
+}
