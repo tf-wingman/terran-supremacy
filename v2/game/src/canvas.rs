@@ -4,6 +4,7 @@ use bevy_egui::egui::*;
 use station::{Diagram, Id as Key, Kind, Link, Node, geometry};
 use std::{
     cell::{RefCell, RefMut},
+    collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
 };
@@ -57,6 +58,89 @@ impl Caption {
             let pos = center + vec2(self.lock * 0.5, 0.) - text_size * 0.5;
             p.galley(pos, g.clone(), tint);
         }
+    }
+}
+
+fn crosses(rect: Rect, path: &[Pos2]) -> bool {
+    path.windows(2).any(|ab| {
+        // Test the two box axes and the segment's normal. A bounding-box
+        // test alone would rule out most useful space beside a diagonal.
+        if !Rect::from_two_pos(ab[0], ab[1]).intersects(rect) {
+            return false;
+        }
+        let normal = (ab[1] - ab[0]).rot90();
+        (rect.center() - ab[0]).dot(normal).abs() <= rect.size().dot(normal.abs()) * 0.5
+    })
+}
+
+/// Prefer the midpoint beside the run, then try both sides closer to each
+/// endpoint. In a crowded drawing retain the least obstructed label.
+fn link_caption(
+    path: &[Pos2],
+    size: Vec2,
+    occupied: &[Rect],
+    routes: &[Vec<Pos2>],
+    gap: f32,
+) -> Option<Rect> {
+    let mut best = None;
+    let mut least_overlap = f32::MAX;
+    for extra in [0., size.y + 4.] {
+        for progress in [0.5, 0.37, 0.63, 0.23, 0.77] {
+            let (center, dir) = along(path, progress)?;
+            let mut normal = dir.rot90();
+            if normal.y > 0.5 {
+                normal = -normal;
+            }
+            let offset = normal * (gap + extra + normal.abs().dot(size) * 0.5);
+            for pos in [center + offset, center - offset] {
+                let candidate = Rect::from_center_size(pos, size);
+                let mut overlap = 0.;
+                for rect in occupied {
+                    let shared = rect.intersect(candidate);
+                    if shared.is_positive() {
+                        overlap += shared.area();
+                    }
+                }
+                if routes
+                    .iter()
+                    .any(|run| crosses(candidate.expand(gap * 0.55), run))
+                {
+                    overlap += candidate.area() * 0.25;
+                }
+                if overlap == 0. {
+                    return Some(candidate);
+                }
+                if overlap < least_overlap {
+                    best = Some(candidate);
+                    least_overlap = overlap;
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Walk back from a port along the actual route, clearing any intervening
+/// caption. This also handles bottom-entry curves and reversed arrows.
+fn arrow_site(
+    path: &[Pos2],
+    reverse: bool,
+    caption: Option<Rect>,
+    size: f32,
+) -> Option<(Pos2, Vec2)> {
+    let length = path_length(path);
+    if length <= 0.001 {
+        return None;
+    }
+    let mut distance = (7. * size).min(length * 0.2);
+    loop {
+        let fraction = distance / length;
+        let (tip, dir) = along(path, if reverse { fraction } else { 1. - fraction })?;
+        if distance >= length * 0.70 || !caption.is_some_and(|r| r.expand(6. * size).contains(tip))
+        {
+            return Some((tip, if reverse { -dir } else { dir }));
+        }
+        distance = (distance + 3.).min(length * 0.70);
     }
 }
 
@@ -331,6 +415,17 @@ impl View {
         let mut projection = self.projection(d);
         let Projection { paths, tags, .. } = &mut *projection;
         tags.clear();
+        let mut occupied = Vec::new();
+        let mut captions = HashMap::new();
+        for n in &d.nodes {
+            let r = self.rect(n);
+            occupied.push(r.expand(6.));
+            if let Some(tag) = self.node_caption(p, n, d.locked || n.locked, size) {
+                occupied.push(tag.rect.expand(3.));
+                captions.insert(n.id, tag);
+            }
+        }
+        let mut link_labels = Vec::new();
         for (i, (e, path)) in d.links.iter().zip(paths.iter()).enumerate() {
             let chosen = selected.contains(&e.id);
             let c = if chosen { AMBER } else { color(e.color) };
@@ -354,10 +449,15 @@ impl View {
                 Stroke::new(width as f32, c.gamma_multiply(0.88)),
             ));
             if e.arrows != station::Arrows::None {
-                let end = path.len() - 1;
-                arrow(p, path[end], path[end] - path[end - 1], 10. * size, c);
+                let point_to = |key, reverse| {
+                    let tag = captions.get(&key).map(|tag| tag.rect);
+                    if let Some((tip, dir)) = arrow_site(path, reverse, tag, size) {
+                        arrow(p, tip, dir, 11. * size, c);
+                    }
+                };
+                point_to(e.to, false);
                 if e.arrows == station::Arrows::Both {
-                    arrow(p, path[0], path[0] - path[1], 10. * size, c)
+                    point_to(e.from, true);
                 }
             }
             if !self.flat
@@ -369,16 +469,18 @@ impl View {
             }
             let locked = d.locked || e.locked;
             let show = self.labels && self.scale > 0.34 && !e.label.is_empty();
-            if (show || locked)
-                && let Some((mid, _)) = along(path, 0.5)
-            {
+            if show || locked {
                 let text = show.then(|| {
                     p.layout_no_wrap(shorten(&e.label, 22), FontId::proportional(14. * size), c)
                 });
                 let mut tag = Caption::new(text, locked, size, vec2(10., 4.));
-                tag.rect.set_center(mid);
-                tags.push((e.id, tag.rect));
-                tag.paint(p, c, c.gamma_multiply(0.42));
+                if let Some(rect) = link_caption(path, tag.rect.size(), &occupied, paths, 9. * size)
+                {
+                    tag.rect = rect;
+                    occupied.push(rect.expand(3.));
+                    tags.push((e.id, rect));
+                    link_labels.push((tag, c));
+                }
             }
             if chosen
                 && !locked
@@ -387,6 +489,9 @@ impl View {
                 p.circle(q, 5., DEEP, Stroke::new(2.0_f32, AMBER));
                 p.circle_filled(q, 2., FG);
             }
+        }
+        for (tag, c) in link_labels {
+            tag.paint(p, c, c.gamma_multiply(0.28));
         }
         for (i, n) in d.nodes.iter().enumerate() {
             let r = self.rect(n);
@@ -440,7 +545,7 @@ impl View {
             } else {
                 conventional(p, n.kind, r, c, Color32::from_rgb(15, 39, 59));
             }
-            if let Some(tag) = self.node_caption(p, n, locked, size) {
+            if let Some(tag) = captions.get(&n.id) {
                 tags.push((n.id, tag.rect));
                 tag.paint(p, FG, if sel { c } else { LINE });
             }
@@ -462,8 +567,11 @@ impl View {
         }
     }
 }
+fn path_length(path: &[Pos2]) -> f32 {
+    path.windows(2).map(|ab| ab[0].distance(ab[1])).sum()
+}
 pub fn along(path: &[Pos2], fraction: f32) -> Option<(Pos2, Vec2)> {
-    let mut left = fraction * path.windows(2).map(|ab| ab[0].distance(ab[1])).sum::<f32>();
+    let mut left = fraction * path_length(path);
     for w in path.windows(2) {
         let delta = w[1] - w[0];
         let length = delta.length();
@@ -540,5 +648,31 @@ mod tests {
         d.nodes[0].y -= 200.;
         assert_eq!(view.hit(&d, tag), None);
         assert_eq!(view.hit(&d, mid), None);
+    }
+
+    #[test]
+    fn captions_leave_midpoint_clear_and_swap_sides_for_adjacent_links() {
+        let path = [pos2(50., 100.), pos2(180., 100.)];
+        let mid = pos2(115., 100.);
+        let first = link_caption(&path, vec2(70., 23.), &[], &[], 9.).unwrap();
+        let second = link_caption(&path, vec2(65., 25.), &[first.expand(3.)], &[], 9.).unwrap();
+        assert!(first.max.y < mid.y - 6.);
+        assert!(second.min.y > mid.y + 6.);
+        let routes = [vec![pos2(66., 70.), pos2(170., 85.)]];
+        let alternate = link_caption(&path, vec2(65., 25.), &[], &routes, 9.).unwrap();
+        assert_eq!(alternate, second);
+    }
+
+    #[test]
+    fn arrows_entering_a_bottom_port_clear_the_name_in_both_directions() {
+        let path = [pos2(100., 230.), pos2(100., 134.)];
+        let tag = Rect::from_center_size(pos2(100., 155.), vec2(110., 26.));
+        let (tip, dir) = arrow_site(&path, false, Some(tag), 1.).unwrap();
+        assert!(tip.y > tag.bottom() + 5.);
+        assert_eq!(dir, Vec2::UP);
+        let inverted = [path[1], path[0]];
+        let (reverse, dir) = arrow_site(&inverted, true, Some(tag), 1.).unwrap();
+        assert!(tip.distance(reverse) < 0.001);
+        assert_eq!(dir, Vec2::UP);
     }
 }
