@@ -131,10 +131,15 @@ impl Desk {
 
     fn files(&mut self, ui: &mut Ui, run: &Run) {
         if let Some(dir) = &run.directory {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 caption(ui, "Read-only release folder");
                 if ui.small_button("Copy path").clicked() {
                     ui.ctx().copy_text(dir.clone());
+                }
+                if let Some(url) = &run.preview
+                    && ui.small_button("Copy preview URL").clicked()
+                {
+                    ui.ctx().copy_text(url.clone());
                 }
             });
             ui.add(
@@ -309,7 +314,16 @@ impl Desk {
             );
         }
         if let Some(docs) = &run.documents {
-            ui.checkbox(&mut self.report.raw_markdown, "Raw Markdown");
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.report.raw_markdown, "Raw Markdown");
+                if ui.small_button("Copy documents").clicked() {
+                    ui.ctx().copy_text(
+                        docs.sections()
+                            .map(|(heading, text)| format!("# {heading}\n\n{text}"))
+                            .join("\n\n"),
+                    );
+                }
+            });
             for (i, (title, body)) in docs.sections().into_iter().enumerate() {
                 if self.report.tab == Tab::All || self.report.tab == Tab::Section(i) {
                     ui.add_space(6.);
@@ -477,18 +491,21 @@ impl Desk {
                 if ui.button("Open preview").clicked() {
                     ui.ctx().open_url(OpenUrl::new_tab(url));
                 }
-                if ui.button("Copy preview URL").clicked() {
-                    ui.ctx().copy_text(url.clone());
+                if ui.button("Test with Emma")
+                    .on_hover_text("Send the approved checks to Emma to test in the isolated browser")
+                    .clicked()
+                {
+                    if self.book.project().id != run.brief.project_id {
+                        self.form_error = "Open the release’s project before testing.".into();
+                    } else {
+                        self.dialog = None;
+                        self.inspect(Panel::Emma);
+                        self.ask_emma(&format!(
+                            "Read the approved checks for run {}. Test this release in the isolated browser with sample data, then close it. Report what you observed, what failed and what remains untested.",
+                            run.id
+                        ));
+                    }
                 }
-            }
-            if let Some(docs) = &run.documents
-                && ui.button("Copy documents").clicked()
-            {
-                ui.ctx().copy_text(
-                    docs.sections()
-                        .map(|(heading, text)| format!("# {heading}\n\n{text}"))
-                        .join("\n\n"),
-                );
             }
         });
         close

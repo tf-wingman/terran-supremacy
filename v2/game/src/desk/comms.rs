@@ -115,6 +115,10 @@ impl Desk {
             return;
         }
         self.comms.targets.draft += 1;
+        self.ask_emma(message);
+    }
+
+    pub(super) fn ask_emma(&mut self, message: &str) {
         self.comms.push(Speaker::You, message);
         let context = self.editor_context();
         self.comms
