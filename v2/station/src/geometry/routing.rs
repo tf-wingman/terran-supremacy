@@ -541,6 +541,32 @@ mod tests {
     }
 
     #[test]
+    fn parallel_links_with_left_ports_separate_outside_the_source() {
+        let mut d = pair();
+        d.links.push(Link::new(d.nodes[1].id, d.nodes[0].id));
+        for route in [Route::Direct, Route::Curve, Route::Orthogonal] {
+            for e in &mut d.links {
+                e.route = route;
+                e.from_port = Some(Port::Left);
+                e.to_port = Some(Port::Left);
+            }
+            let first = path(&d, &d.links[0]);
+            let mut second = path(&d, &d.links[1]);
+            second.reverse();
+            assert_ne!(first, second);
+            for p in [first, second] {
+                for w in p.windows(2) {
+                    for n in &d.nodes {
+                        for t in [0.25, 0.5, 0.75] {
+                            assert!(radius(n, mix(w[0], w[1], t)) > 1., "{p:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn elbow_bypasses_horizontal_and_vertical_obstacles_and_their_captions() {
         let mut d = pair();
         d.links.push(Link::new(d.nodes[1].id, d.nodes[0].id));

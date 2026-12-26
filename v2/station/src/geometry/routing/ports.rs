@@ -195,6 +195,33 @@ fn rounded(points: &[Point], bend: Option<Point>) -> Vec<Point> {
     result
 }
 
+// Offset the longest clear run. When both ports face the same way,
+// the midpoint between the two exits can lie inside a hull.
+fn parallel_bend(guide: &[Point], obstacles: &[Bounds], lane: f32) -> Option<Point> {
+    let mut best = None;
+    let mut score = 0.;
+    for w in guide.windows(2) {
+        let [x, y] = delta(w[0], w[1]);
+        let len = x.hypot(y);
+        let [mx, my] = mix(w[0], w[1], 0.5);
+        for scale in [1., 0.5, 0.25] {
+            if len * scale <= score {
+                break;
+            }
+            let amount = lane * scale / len;
+            let candidate = [mx - y * amount, my + x * amount];
+            if !obstacles
+                .iter()
+                .any(|&r| crosses(r, &[w[0], candidate, w[1]]))
+            {
+                best = Some(candidate);
+                score = len * scale;
+            }
+        }
+    }
+    best
+}
+
 pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> Vec<Point> {
     let (pa, pb) = if a.id == link.from {
         (link.from_port, link.to_port)
@@ -224,7 +251,6 @@ pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> 
             mid[1] + amount * dx / distance,
         ]
     };
-    let through = link.bend.or_else(|| (lane != 0.).then(|| offset(lane)));
     let mut points = vec![start[0]];
     if link.route == Route::Curve && s != t {
         // A pair of top ports needs the opposite bow from two bottom ports.
@@ -247,6 +273,12 @@ pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> 
     }
     if points.len() == 1 {
         let straight = link.route != Route::Orthogonal;
+        let through = if link.bend.is_none() && lane != 0. {
+            let guide = leg(start, end, &obstacles, straight, 0.);
+            parallel_bend(&guide, &obstacles, lane)
+        } else {
+            link.bend
+        };
         if let Some(p) = through {
             points.extend(leg(start, [p, p], &obstacles, straight, lane));
             let prev = points[points.len() - 2];
