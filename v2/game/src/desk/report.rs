@@ -222,15 +222,13 @@ impl Desk {
             };
             for e in &diagram.links {
                 ui.separator();
-                ui.colored_label(
-                    BLUE,
-                    format!(
-                        "{}   to   {}   ·   {}",
-                        endpoint(e.from),
-                        endpoint(e.to),
-                        e.label
-                    ),
-                );
+                let mut label =
+                    inspector::connection_label(e, endpoint(e.from), endpoint(e.to), true);
+                if !e.label.is_empty() {
+                    label.push_str("  ·  ");
+                    label.push_str(&e.label);
+                }
+                ui.colored_label(BLUE, label);
                 if !e.note.is_empty() {
                     ui.label(&e.note);
                 }

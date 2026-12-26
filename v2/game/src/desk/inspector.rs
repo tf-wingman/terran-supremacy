@@ -2,7 +2,39 @@
 //! typing into one undo step without postponing autosave until focus moves.
 use super::*;
 use editor::icons::{Icon, action_button, glyph, icon_button};
-use station::{Arrows, Route};
+use station::{Arrows, Link, Port, Route};
+
+fn port_name(port: Option<Port>) -> &'static str {
+    match port {
+        None => "Auto",
+        Some(Port::Left) => "Left",
+        Some(Port::Top) => "Top",
+        Some(Port::Right) => "Right",
+        Some(Port::Bottom) => "Bottom",
+    }
+}
+
+fn reverse(edge: &mut Link) {
+    std::mem::swap(&mut edge.from, &mut edge.to);
+    std::mem::swap(&mut edge.from_port, &mut edge.to_port);
+}
+
+pub(super) fn connection_label(edge: &Link, from: &str, to: &str, ports: bool) -> String {
+    let join = match edge.arrows {
+        Arrows::Forward => "→",
+        Arrows::Both => "↔",
+        Arrows::None => "—",
+    };
+    let end = |name: &str, port: Option<Port>| match port {
+        Some(_) if ports => format!("{name} ({})", port_name(port)),
+        _ => name.to_string(),
+    };
+    format!(
+        "{}  {join}  {}",
+        end(from, edge.from_port),
+        end(to, edge.to_port)
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Property {
@@ -57,6 +89,18 @@ impl Changes {
             self.mark(&ui.add(widget))
         }
     }
+    fn endpoint(&mut self, ui: &mut Ui, label: &str, side: &mut Option<Port>) {
+        caption(ui, label);
+        ComboBox::from_id_salt(label)
+            .width(ui.available_width())
+            .selected_text(port_name(*side))
+            .show_ui(ui, |ui| {
+                for port in std::iter::once(None).chain(Port::ALL.map(Some)) {
+                    self.mark(&ui.selectable_value(side, port, port_name(port)));
+                }
+            });
+    }
+
     fn swatches(&mut self, ui: &mut Ui, tint: &mut u8) {
         caption(ui, "Color");
         ui.horizontal(|ui| {
@@ -349,15 +393,17 @@ impl Desk {
                     .unwrap_or_default()
             };
             ui.label(RichText::new("Connection").font(font(17.)));
-            ui.horizontal_wrapped(|ui| {
-                ui.label(endpoint(edge.from));
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(17.), Sense::hover());
-                glyph(ui.painter(), Icon::Arrow, r.center(), 17., BLUE);
-                ui.label(endpoint(edge.to));
-            });
+            ui.colored_label(
+                BLUE,
+                connection_label(&edge, &endpoint(edge.from), &endpoint(edge.to), false),
+            );
             ui.add_enabled_ui(editable, |ui| {
                 change.text(ui, id, Property::Label, &mut edge.label);
                 change.text(ui, id, Property::Notes, &mut edge.note);
+                ui.columns(2, |cols| {
+                    change.endpoint(&mut cols[0], "Source side", &mut edge.from_port);
+                    change.endpoint(&mut cols[1], "Target side", &mut edge.to_port);
+                });
                 caption(ui, "Route");
                 ui.horizontal_wrapped(|ui| {
                     for (route, s) in [
@@ -380,7 +426,7 @@ impl Desk {
                 });
                 change.swatches(ui, &mut edge.color);
                 if wide(ui, "Reverse connection", Icon::Refresh, None).clicked() {
-                    std::mem::swap(&mut edge.from, &mut edge.to);
+                    reverse(&mut edge);
                     change.changed = true;
                 }
                 if edge.bend.is_some() && wide(ui, "Reset bend", Icon::Route, None).clicked() {
@@ -417,5 +463,28 @@ impl Desk {
         {
             self.last_field = None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reversing_keeps_fixed_sides_with_their_nodes() {
+        let mut link = Link::new(KeyId::now_v7(), KeyId::now_v7());
+        link.from_port = Some(Port::Right);
+        link.to_port = Some(Port::Top);
+        link.arrows = Arrows::Both;
+        let original = link.clone();
+        reverse(&mut link);
+        assert_eq!(link.from, original.to);
+        assert_eq!(link.to, original.from);
+        assert_eq!(
+            connection_label(&link, "B", "A", true),
+            "B (Top)  ↔  A (Right)"
+        );
+        reverse(&mut link);
+        assert_eq!(link, original);
     }
 }
