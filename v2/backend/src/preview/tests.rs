@@ -25,36 +25,6 @@ fn rejects_noncanonical_paths_and_private_resources() {
     }
 }
 
-#[test]
-fn only_reads_bounded_regular_files_beneath_the_root() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("root");
-    fs::create_dir(&root).unwrap();
-    fs::write(root.join("file.js"), "ok").unwrap();
-    assert_eq!(read(&root, "file.js").unwrap(), b"ok");
-    let alias = dir.path().join("alias");
-    symlink("root", &alias).unwrap();
-    assert_eq!(read(&alias, "file.js"), None);
-    fs::write(dir.path().join("private.js"), "secret").unwrap();
-    symlink("../private.js", root.join("symbolic.js")).unwrap();
-    symlink("..", root.join("parent")).unwrap();
-    fs::hard_link(dir.path().join("private.js"), root.join("hard.js")).unwrap();
-    File::create(root.join("large.js"))
-        .unwrap()
-        .set_len(MAX_ASSET + 1)
-        .unwrap();
-    for path in [
-        "../private.js",
-        "parent/private.js",
-        "symbolic.js",
-        "hard.js",
-        "large.js",
-        ".",
-    ] {
-        assert_eq!(read(&root, path), None);
-    }
-}
-
 async fn fixture(index: &str) -> (tempfile::TempDir, u16, Id, Id) {
     let (project, run) = (Id::now_v7(), Id::now_v7());
     let temp = tempfile::tempdir().unwrap();
@@ -67,6 +37,27 @@ async fn fixture(index: &str) -> (tempfile::TempDir, u16, Id, Id) {
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(listener, router(root, port)).await.unwrap() });
     (temp, port, project, run)
+}
+
+#[tokio::test]
+async fn the_preview_cannot_bypass_source_permissions() {
+    let (tmp, port, project, run) = fixture("OK").await;
+    let dir = tmp.path().join(project.to_string()).join(run.to_string());
+    let secret = tmp.path().join("sensitive.js");
+    fs::write(&secret, "secret").unwrap();
+    symlink(&secret, dir.join("linked.js")).unwrap();
+    fs::hard_link(&secret, dir.join("hard.js")).unwrap();
+    fs::write(dir.join("credentials.js"), "secret").unwrap();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for file in ["linked.js", "hard.js", "credentials.js"] {
+        let response = client
+            .get(format!("{}{file}", url(port, project, run)))
+            .header("Sec-Fetch-Dest", "script")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 404);
+    }
 }
 
 #[tokio::test]

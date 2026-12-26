@@ -10,9 +10,8 @@ use axum::{
     http::{HeaderMap, Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
-use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
 use station::Id;
-use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 const SHELL: &str = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -21,7 +20,6 @@ const SHELL: &str = r#"<!doctype html>
 <style>html,body,iframe{display:block;width:100%;height:100%;margin:0;border:0}</style>
 </head><body><iframe id="release" title="Project preview" sandbox="allow-scripts allow-forms" src="./index.html"></iframe></body></html>"#;
 const HTML: &str = "text/html; charset=utf-8";
-const MAX_ASSET: u64 = 8 * 1024 * 1024;
 
 struct Preview {
     root: PathBuf,
@@ -63,52 +61,14 @@ fn release(path: &str) -> Option<(Id, Id, &str)> {
     Some((project, run, asset))
 }
 
-fn mime(asset: &str) -> Option<&'static str> {
+fn mime(asset: &str) -> Option<(&'static str, &'static str)> {
     Some(match asset.rsplit_once('.')?.1 {
-        "html" => HTML,
-        "css" => "text/css; charset=utf-8",
-        "js" | "mjs" => "text/javascript; charset=utf-8",
-        "png" => "image/png",
-        "svg" => "image/svg+xml",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "avif" => "image/avif",
-        "ico" => "image/x-icon",
-        "woff" => "font/woff",
-        "woff2" => "font/woff2",
-        "ttf" => "font/ttf",
+        "html" => (HTML, "iframe"),
+        "css" => ("text/css; charset=utf-8", "style"),
+        "js" | "mjs" => ("text/javascript; charset=utf-8", "script"),
+        "svg" => ("image/svg+xml", "image"),
         _ => return None,
     })
-}
-
-/// Pin the directory and open the file in one kernel-enforced resolution.
-/// A canonicalize-then-read sequence would race local edits to parent paths.
-fn read(root: &Path, relative: &str) -> Option<Vec<u8>> {
-    let dir = openat2(
-        CWD,
-        root,
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::NO_SYMLINKS,
-    )
-    .ok()?;
-    let descriptor = openat2(
-        dir,
-        relative,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
-    )
-    .ok()?;
-    let file = File::from(descriptor);
-    let metadata = file.metadata().ok()?;
-    if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > MAX_ASSET {
-        return None;
-    }
-    let mut data = Vec::with_capacity(metadata.len() as usize);
-    file.take(MAX_ASSET + 1).read_to_end(&mut data).ok()?;
-    (data.len() as u64 <= MAX_ASSET).then_some(data)
 }
 
 async fn serve(
@@ -132,40 +92,37 @@ async fn serve(
     let base = url(preview.port, project, run);
     let shell = asset.is_empty();
     let asset = if shell { "index.html" } else { asset };
-    let ty = mime(asset).ok_or(StatusCode::NOT_FOUND)?;
+    let (ty, target) = mime(asset).ok_or(StatusCode::NOT_FOUND)?;
     // Never execute generated HTML or SVG as a standalone document. Even a
     // sandboxed top-level document can otherwise navigate its own window.
     let destination = headers.get("Sec-Fetch-Dest").and_then(|v| v.to_str().ok());
-    if !shell
-        && if ty == HTML {
-            destination != Some("iframe")
-        } else {
-            !matches!(destination, Some("image" | "style" | "script" | "font"))
-        }
-    {
+    if !shell && destination != Some(target) {
         return Err(StatusCode::FORBIDDEN);
     }
-    let relative = format!("{project}/{run}/{asset}");
-    let bytes = tokio::task::spawn_blocking(move || read(&preview.root, &relative))
-        .await
-        .ok()
-        .flatten()
-        .ok_or(StatusCode::NOT_FOUND)?;
+    // Use the exact same descriptor-safe, size-limited source reader as the
+    // code inspector. A release can contain only text, including SVG images.
+    let source = asset.to_owned();
+    let contents = tokio::task::spawn_blocking(move || {
+        crate::release::file(&preview.root, project, run, &source)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+    .map_err(|_| StatusCode::NOT_FOUND)?;
     // The frame's own policy controls all its subresources. The parent's
     // frame-src separately constrains navigations initiated inside the frame.
     // allow-forms lets JS receive submit events. form-action prevents posts.
     let (body, csp) = if shell {
         (
-            SHELL.as_bytes().to_vec(),
+            SHELL.to_owned(),
             format!(
                 "default-src 'none'; frame-src {base}; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
             ),
         )
     } else {
         (
-            bytes,
+            contents,
             format!(
-                "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' {base}; style-src 'unsafe-inline' {base}; img-src data: {base}; font-src {base}; connect-src 'none'; worker-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+                "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' {base}; style-src 'unsafe-inline' {base}; img-src data: {base}; connect-src 'none'; worker-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
             ),
         )
     };
