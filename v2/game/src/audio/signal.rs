@@ -74,6 +74,15 @@ pub fn level(power: f32) -> f32 {
     ((power.sqrt() - 0.003) * 6.).clamp(0., 1.)
 }
 
+/// First-difference RMS relative to speech RMS. Shorter device sample
+/// intervals give smaller differences, so normalize to the socket clock.
+pub fn brightness(power: f32, difference: f32, rate: u32) -> f32 {
+    if power <= 0.003 * 0.003 {
+        return 0.;
+    }
+    ((difference / power).sqrt() * rate as f32 / RATE as f32).clamp(0., 1.)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +137,9 @@ mod tests {
         assert_eq!(speech.decode(&[128, 0, 64]), [-1., 0.5]);
         assert_eq!(level(0.), 0.);
         assert_eq!(level(1.), 1.);
+        assert_eq!(brightness(0., 1., RATE), 0.);
+        assert_eq!(brightness(0.25, 0.0625, RATE), 0.5);
+        assert_eq!(brightness(0.25, 0.015625, 48_000), 0.5);
+        assert_eq!(brightness(0.25, 1., RATE), 1.);
     }
 }

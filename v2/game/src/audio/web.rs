@@ -2,7 +2,7 @@
 use super::{
     Cue, EFFECTS, MUSIC,
     mic::Input,
-    signal::{RATE, Speech, level},
+    signal::{RATE, Speech, brightness, level},
 };
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use wasm_bindgen::{JsCast, JsValue};
@@ -226,20 +226,37 @@ impl Audio {
         }
     }
 
-    pub fn level(&self) -> f32 {
+    fn metrics(&self) -> (f32, f32) {
         let Some(output) = &self.output else {
-            return 0.;
+            return (0., 0.);
         };
         if !output
             .voices
             .back()
             .is_some_and(|(_, end)| *end > output.context.current_time())
         {
-            return 0.;
+            return (0., 0.);
         }
         let mut samples = [0.; 1024];
         output.meter.get_float_time_domain_data(&mut samples);
-        level(samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32)
+        let rate = output.context.sample_rate() as u32;
+        let count = (rate as usize * 16 / 1000).min(samples.len());
+        let samples = &samples[samples.len() - count..];
+        let power = samples.iter().map(|s| s * s).sum::<f32>() / count as f32;
+        let differences = samples
+            .array_windows::<2>()
+            .map(|[a, b]| (b - a).powi(2))
+            .sum::<f32>()
+            / (count - 1) as f32;
+        (level(power), brightness(power, differences, rate))
+    }
+
+    pub fn level(&self) -> f32 {
+        self.metrics().0
+    }
+
+    pub fn brightness(&self) -> f32 {
+        self.metrics().1
     }
 
     pub fn volume(&mut self, music: f32, effects: f32) {

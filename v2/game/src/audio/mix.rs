@@ -1,5 +1,5 @@
 //! Desktop mixer. Clip decoding runs off the device and editor threads.
-use super::signal::{RATE, level};
+use super::signal::{RATE, brightness, level};
 use lewton::inside_ogg::OggStreamReader;
 use std::{collections::VecDeque, io::Cursor};
 
@@ -43,13 +43,15 @@ pub struct Mixer {
     pub effects: [Option<Clip>; 6],
     pub volume: [f32; 2],
     pub listening: bool,
-    pub level: f32,
     voices: Vec<(usize, f64)>,
     score: f64,
     gain: f32,
     speech: VecDeque<f32>,
     phase: u32,
     power: f32,
+    difference: f32,
+    previous: f32,
+    output_rate: u32,
 }
 
 impl Mixer {
@@ -69,8 +71,17 @@ impl Mixer {
     pub fn interrupt(&mut self) {
         self.speech.clear();
         self.phase = 0;
-        self.level = 0.;
         self.power = 0.;
+        self.difference = 0.;
+        self.previous = 0.;
+    }
+
+    pub fn level(&self) -> f32 {
+        level(self.power)
+    }
+
+    pub fn brightness(&self) -> f32 {
+        brightness(self.power, self.difference, self.output_rate)
     }
 
     fn speech_sample(&mut self, rate: u32) -> f32 {
@@ -95,8 +106,12 @@ impl Mixer {
         let time = if target < self.gain { 0.025 } else { 0.22 };
         self.gain += (target - self.gain) * dt as f32 / time;
         let voice = self.speech_sample(rate);
-        self.power += (voice * voice - self.power) * dt as f32 / 0.012;
-        self.level = level(self.power);
+        let delta = voice - self.previous;
+        let alpha = dt as f32 / 0.012;
+        self.power += (voice * voice - self.power) * alpha;
+        self.difference += (delta * delta - self.difference) * alpha;
+        self.previous = voice;
+        self.output_rate = rate;
         let mut out = [voice; 2];
         if let Some(music) = &self.music {
             let frame = music.sample(&mut self.score, dt);
@@ -131,10 +146,10 @@ mod tests {
             assert_eq!(mixer.frame(44_100), [0.5; 2]);
         }
         assert_eq!(mixer.frame(44_100), [0.; 2]);
-        assert!(mixer.level > 0.9);
+        assert!(mixer.level() > 0.9);
         mixer.voice(vec![0.5; 100]);
         mixer.interrupt();
-        assert_eq!(mixer.level, 0.);
+        assert_eq!(mixer.level(), 0.);
         assert_eq!(mixer.frame(48_000), [0.; 2]);
     }
 
@@ -165,6 +180,23 @@ mod tests {
             mixer.frame(48_000);
         }
         assert!(mixer.frame(48_000)[1] < 0.07);
-        assert_eq!(mixer.level, 0.);
+        assert_eq!(mixer.level(), 0.);
+    }
+
+    #[test]
+    fn changing_speech_is_brighter_than_sustained_speech() {
+        let mut mixer = Mixer::default();
+        mixer.voice(vec![0.2; 2400]);
+        mixer.voice([0.2, -0.2].repeat(1200));
+        for _ in 0..4800 {
+            mixer.frame(48_000);
+        }
+        assert!(mixer.brightness() < 0.05);
+        for _ in 0..4800 {
+            mixer.frame(48_000);
+        }
+        assert!(mixer.brightness() > 0.95);
+        mixer.interrupt();
+        assert_eq!(mixer.brightness(), 0.);
     }
 }

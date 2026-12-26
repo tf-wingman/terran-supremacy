@@ -271,7 +271,14 @@ impl Audio {
         self.output
             .as_ref()
             .filter(|d| !d.failed.load(Ordering::Relaxed))
-            .map_or(0., |d| d.data.lock().unwrap().level)
+            .map_or(0., |d| d.data.lock().unwrap().level())
+    }
+
+    pub fn brightness(&self) -> f32 {
+        self.output
+            .as_ref()
+            .filter(|d| !d.failed.load(Ordering::Relaxed))
+            .map_or(0., |d| d.data.lock().unwrap().brightness())
     }
 
     pub fn error(&mut self) -> Option<String> {
