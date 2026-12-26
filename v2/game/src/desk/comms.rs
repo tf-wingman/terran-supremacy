@@ -38,10 +38,20 @@ enum Target {
 
 impl Comms {
     fn push(&mut self, speaker: Speaker, text: impl Into<String>) {
+        let text = text.into();
+        // A browser session can generate dozens of calls in a single turn.
+        if speaker == Speaker::Activity
+            && self
+                .log
+                .back()
+                .is_some_and(|(who, message)| *who == speaker && message == &text)
+        {
+            return;
+        }
         if self.log.len() == 100 {
             self.log.pop_front();
         }
-        self.log.push_back((speaker, text.into()));
+        self.log.push_back((speaker, text));
     }
 }
 
@@ -358,6 +368,19 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_activity_has_one_line_per_turn() {
+        let mut c = Comms::default();
+        for _ in 0..10 {
+            c.push(Speaker::Activity, "Testing the local preview");
+        }
+        c.push(Speaker::Emma, "All checks passed.");
+        c.push(Speaker::You, "Try again");
+        c.push(Speaker::Activity, "Testing the local preview");
+        c.push(Speaker::Activity, "Reading release code");
+        assert_eq!(c.log.len(), 5);
+    }
+
     #[test]
     fn attaching_dictation_respects_locks_and_link_notes() {
         let mut book = Book::new(station::examples::library());

@@ -143,40 +143,23 @@ impl Desk {
         let p = ui.painter().clone();
         let bottom = r.bottom() - 80.;
         let history = Rect::from_min_max(r.left_top(), pos2(r.right(), bottom));
-        ui.scope_builder(UiBuilder::new().id_salt("chat").max_rect(history).layout(Layout::top_down(Align::Min)),|ui|{
-            ui.set_clip_rect(history);
-            ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false,false]).show(ui,|ui|{
-                Frame::NONE.inner_margin(15).show(ui,|ui|{
-                    ui.set_width(ui.available_width());
-                    if self.comms.log.is_empty(){
-                        ui.label(RichText::new("What are we building?").font(font(20.)));
-                        ui.add_space(4.);
-                        ui.label("Ask Emma to edit the diagram, research a decision or direct a coding agent.");
-                        ui.add_space(10.);
-                        for suggestion in ["Explain this diagram","List the technologies in this project","Review the selected items for gaps"]{
-                            if ui.selectable_label(false,RichText::new(suggestion).color(BLUE)).clicked(){
-                                self.comms.entry=suggestion.into()
-                            }
-                        }
-                    }
-                    for (who,s) in &self.comms.log{
-                        let (label,c)=match who{
-                            Speaker::You=>("You",FG),Speaker::Emma=>("Emma",BLUE),
-                            Speaker::Transcript=>("Dictation",AMBER),Speaker::Activity=>("Activity",MINT),
-                            Speaker::Sources=>("Web search",MINT),Speaker::Error=>("Notice",RED)
-                        };
-                        ui.horizontal(|ui|{
-                            ui.label(RichText::new(label).font(font(14.)).color(c));
-                            ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                                if ui.small_button("Copy").clicked(){ui.ctx().copy_text(s.clone());}
-                            });
-                        });
-                        ui.add(Label::new(s).wrap().selectable(true));
-                        ui.add_space(9.);
-                    }
-                });
-            });
-        });
+        ui.scope_builder(
+            UiBuilder::new()
+                .id_salt("chat")
+                .max_rect(history)
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                ui.set_clip_rect(history.intersect(ui.clip_rect()));
+                ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        Frame::NONE
+                            .inner_margin(15)
+                            .show(ui, |ui| self.chat_history(ui));
+                    });
+            },
+        );
         line(
             &p,
             pos2(r.left(), bottom),
@@ -229,6 +212,52 @@ impl Desk {
         .clicked()
         {
             self.comms.voice.interrupt(&mut self.audio);
+        }
+    }
+
+    fn chat_history(&mut self, ui: &mut Ui) {
+        ui.set_width(ui.available_width());
+        if self.comms.log.is_empty() {
+            ui.label(RichText::new("What are we building?").font(font(20.)));
+            ui.add_space(4.);
+            ui.label("Ask Emma to edit the diagram, research a decision or direct a coding agent.");
+            ui.add_space(10.);
+            for suggestion in [
+                "Explain this diagram",
+                "List the technologies in this project",
+                "Review the selected items for gaps",
+            ] {
+                if ui
+                    .selectable_label(false, RichText::new(suggestion).color(BLUE))
+                    .clicked()
+                {
+                    self.comms.entry = suggestion.into();
+                }
+            }
+        }
+        for (who, s) in &self.comms.log {
+            let (label, c) = match who {
+                Speaker::You => ("You", FG),
+                Speaker::Emma => ("Emma", BLUE),
+                Speaker::Transcript => ("Dictation", AMBER),
+                Speaker::Sources => ("Web search", MINT),
+                Speaker::Error => ("Notice", RED),
+                Speaker::Activity => {
+                    ui.label(RichText::new(s).size(13.).color(MINT));
+                    ui.add_space(6.);
+                    continue;
+                }
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(label).font(font(14.)).color(c));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.small_button("Copy").clicked() {
+                        ui.ctx().copy_text(s.clone());
+                    }
+                });
+            });
+            ui.add(Label::new(s).wrap().selectable(true));
+            ui.add_space(9.);
         }
     }
 }
