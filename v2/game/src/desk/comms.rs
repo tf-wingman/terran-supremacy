@@ -1,5 +1,6 @@
 //! One Realtime connection for the entire editor. Dictation has no command
 //! channel. A model cannot enter the human approval path.
+mod dictation;
 use super::*;
 use crate::voice::{self, Mode, Voice};
 use editor::commands::{self, Effect};
@@ -23,17 +24,7 @@ pub(super) struct Comms {
     pub log: VecDeque<(Speaker, String)>,
     pub entry: String,
     tools: HashMap<String, (String, &'static str)>,
-    destination: Option<Target>,
-}
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Target {
-    Property(KeyId, Property),
-    Note(KeyId),
-    Entry,
-    Name,
-    Direction,
-    Search,
-    Inventory,
+    targets: dictation::Destinations,
 }
 
 impl Comms {
@@ -55,120 +46,7 @@ impl Comms {
     }
 }
 
-fn append(s: &mut String, words: &str) {
-    if !s.is_empty() && !s.ends_with(char::is_whitespace) {
-        s.push(' ')
-    }
-    s.push_str(words.trim());
-}
-fn note(book: &mut Book, id: KeyId, kind: Property, transcript: &str) -> Result<(), String> {
-    let d = book.page();
-    if d.locked(id) {
-        return Err("This item is locked.".into());
-    }
-    if d.node(id).is_none() && d.link(id).is_none() {
-        return Err("The dictation target changed.".into());
-    }
-    book.edit(|b| {
-        if let Some(n) = b.page_mut().nodes.iter_mut().find(|n| n.id == id) {
-            append(
-                match kind {
-                    Property::Label => &mut n.label,
-                    Property::Stack => &mut n.stack,
-                    Property::Notes => &mut n.note,
-                },
-                transcript,
-            );
-        } else if let Some(l) = b.page_mut().links.iter_mut().find(|l| l.id == id) {
-            append(
-                if kind == Property::Label {
-                    &mut l.label
-                } else {
-                    &mut l.note
-                },
-                transcript,
-            );
-        }
-    })
-}
-
 impl Desk {
-    fn target(&self, ctx: &Context) -> Target {
-        match self.dialog {
-            Some(Dialog::Name(_)) => return Target::Name,
-            Some(Dialog::Plan) => return Target::Direction,
-            Some(Dialog::Inventory) => return Target::Inventory,
-            _ => {}
-        }
-        let focused = ctx.memory(|m| m.focused());
-        if focused == Some(Id::new("shape search")) {
-            return Target::Search;
-        }
-        if focused == Some(Id::new("message")) {
-            return Target::Entry;
-        }
-        if let Some(id) = self.book.single() {
-            for property in [Property::Label, Property::Stack, Property::Notes] {
-                if focused == Some(Id::new((id, property))) {
-                    return Target::Property(id, property);
-                }
-            }
-            if let Some(Target::Property(previous, p)) = self.comms.destination
-                && previous == id
-                && self.comms.voice.mode() == Some(Mode::Dictate)
-            {
-                return Target::Property(id, p);
-            }
-            return Target::Property(id, Property::Notes);
-        }
-        Target::Note(self.book.page().id)
-    }
-
-    fn dictate(&mut self, ctx: &Context, s: &str) -> Result<(), String> {
-        let target = self.comms.destination.unwrap_or_else(|| self.target(ctx));
-        if self.gesture.active() {
-            return Err("Finish dragging before dictating.".into());
-        }
-        let widget = match target {
-            Target::Property(id, p) => Some(Id::new((id, p))),
-            Target::Entry => Some(Id::new("message")),
-            Target::Direction => Some(Id::new("direction")),
-            Target::Search => Some(Id::new("shape search")),
-            Target::Name => Some(Id::new("name field")),
-            Target::Inventory => Some(Id::new("inventory search")),
-            Target::Note(_) => None,
-        };
-        if let Some(id) = widget
-            && ctx.memory(|m| m.has_focus(id))
-        {
-            ctx.input_mut(|input| input.events.push(Event::Text(format!("{} ", s.trim()))));
-            return Ok(());
-        }
-        match target {
-            Target::Property(id, p) => note(&mut self.book, id, p, s)?,
-            Target::Note(page) if self.book.page().id == page => {
-                let mut n = Node::new(Kind::Note, self.view.center.x, self.view.center.y);
-                n.note = s.trim().into();
-                let id = n.id;
-                self.book.add(n)?;
-                self.comms.destination = Some(Target::Property(id, Property::Notes));
-            }
-            Target::Name if matches!(self.dialog, Some(Dialog::Name(_))) => {
-                append(&mut self.field, s)
-            }
-            Target::Inventory if self.dialog == Some(Dialog::Inventory) => {
-                append(&mut self.field, s)
-            }
-            Target::Direction if self.dialog == Some(Dialog::Plan) => {
-                append(&mut self.review.direction, s)
-            }
-            Target::Entry => append(&mut self.comms.entry, s),
-            Target::Search => append(&mut self.search, s),
-            _ => return Err("The dictation target changed.".into()),
-        }
-        Ok(())
-    }
-
     pub(super) fn toggle_voice(&mut self, mode: Mode, ctx: &Context) {
         let current = self.comms.voice.mode();
         if current == Some(mode) {
@@ -180,10 +58,10 @@ impl Desk {
             }
             self.audio.cue(Cue::Cancel)
         } else {
-            if mode == Mode::Dictate {
-                self.comms.destination = Some(self.target(ctx));
-            }
             self.comms.voice.start(mode, &mut self.audio);
+            if mode == Mode::Dictate {
+                self.set_voice_target(ctx);
+            }
             self.audio.cue(Cue::Confirm)
         }
     }
@@ -194,6 +72,7 @@ impl Desk {
         if message.is_empty() {
             return;
         }
+        self.comms.targets.draft += 1;
         self.comms.push(Speaker::You, message);
         self.comms.voice.say(message.to_owned(), &mut self.audio);
         self.audio.cue(Cue::Servo)
@@ -230,13 +109,7 @@ impl Desk {
 
     pub(super) fn poll_voice(&mut self, ctx: &Context) {
         if self.comms.voice.mode() == Some(Mode::Dictate) {
-            let target = self.target(ctx);
-            if ctx.wants_keyboard_input()
-                || !matches!(self.comms.destination, Some(Target::Entry | Target::Search))
-                || self.dialog.is_some()
-            {
-                self.comms.destination = Some(target);
-            }
+            self.set_voice_target(ctx);
         }
         let context = self.editor_context();
         for event in self.comms.voice.poll(&mut self.audio, &context) {
@@ -244,8 +117,8 @@ impl Desk {
                 voice::Event::User(s) => self.comms.push(Speaker::You, s),
                 voice::Event::Emma(s) => self.comms.push(Speaker::Emma, s),
                 voice::Event::Dictation(s) => {
-                    self.comms.push(Speaker::Transcript, &s);
-                    if let Err(error) = self.dictate(ctx, &s) {
+                    self.comms.push(Speaker::Transcript, &s.text);
+                    if let Err(error) = self.dictate(ctx, s.target, &s.text) {
                         self.show_notice(format!("{error} Transcript saved in Emma."));
                     }
                 }
@@ -381,29 +254,6 @@ mod tests {
         assert_eq!(c.log.len(), 5);
     }
 
-    #[test]
-    fn attaching_dictation_respects_locks_and_link_notes() {
-        let mut book = Book::new(station::examples::library());
-        let link = book.page().links[0].clone();
-        note(
-            &mut book,
-            link.id,
-            Property::Notes,
-            "Recheck authentication",
-        )
-        .unwrap();
-        assert!(
-            book.page()
-                .link(link.id)
-                .unwrap()
-                .note
-                .ends_with("Recheck authentication")
-        );
-        book.selection = vec![link.id];
-        book.lock(false, true).unwrap();
-        assert!(note(&mut book, link.id, Property::Label, "no").is_err());
-        assert_eq!(book.page().links[0].label, link.label);
-    }
     #[test]
     fn a_voice_action_can_edit_but_never_approve_or_interrupt_a_confirmation() {
         let mut desk = Desk::default();

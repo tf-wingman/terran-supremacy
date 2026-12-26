@@ -86,7 +86,21 @@ impl Desk {
         );
         let intensity = (self.audio.level() * 3.8).clamp(0., 1.);
         let bars = ((r.right() - a - 17.) / 4.).floor() as i32;
-        for i in 0..bars {
+        if current == Some(Mode::Dictate) {
+            text(
+                &p,
+                pos2(a, top + 61.),
+                A::LEFT_CENTER,
+                self.dictation_label(),
+                13.,
+                AMBER,
+            );
+        }
+        for i in 0..if current == Some(Mode::Dictate) {
+            0
+        } else {
+            bars
+        } {
             let wave = if active || intensity > 0. {
                 self.time as f32 * 5.
             } else {

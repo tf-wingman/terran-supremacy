@@ -123,6 +123,7 @@ impl Desk {
         };
         self.form_error.clear();
         self.need_focus = true;
+        self.new_voice_form();
         self.dialog = Some(dlg);
     }
     fn name(&mut self, what: Name) -> Result<(), String> {

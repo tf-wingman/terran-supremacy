@@ -1,0 +1,355 @@
+//! Speech can arrive after the operator changes selection, opens a dialog,
+//! or starts a fresh recording. Bind each audio segment to a stable recipient.
+//! Unknown or expired bindings remain copyable in the conversation.
+use super::*;
+use egui::text::{CCursor, CCursorRange};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Property(KeyId, Property),
+    Note(KeyId),
+    Entry(u64),
+    Name(u64),
+    Direction(u64),
+    Search,
+    Inventory(u64),
+    History,
+}
+
+#[derive(Default)]
+pub(super) struct Destinations {
+    serial: u64,
+    bindings: VecDeque<(u64, Target)>,
+    dialog: u64,
+    pub(super) draft: u64,
+}
+
+impl Destinations {
+    fn bind(&mut self, target: Target) -> u64 {
+        if let Some(&(token, current)) = self.bindings.back()
+            && target == current
+        {
+            return token;
+        }
+        self.serial += 1;
+        self.bindings.push_back((self.serial, target));
+        if self.bindings.len() > 256 {
+            self.bindings.pop_front();
+        }
+        self.serial
+    }
+
+    fn lookup(&self, token: u64) -> Option<Target> {
+        self.bindings
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == token)
+            .map(|(_, t)| *t)
+    }
+}
+
+impl Desk {
+    pub(in crate::desk) fn new_voice_form(&mut self) {
+        self.comms.targets.dialog += 1;
+    }
+
+    fn target(&self, ctx: &Context) -> Target {
+        let form = self.comms.targets.dialog;
+        match self.dialog {
+            Some(Dialog::Name(_)) => return Target::Name(form),
+            Some(Dialog::Plan) => return Target::Direction(form),
+            Some(Dialog::Inventory) => return Target::Inventory(form),
+            Some(_) => return Target::History,
+            None => {}
+        }
+        let focused = ctx.memory(|m| m.focused());
+        if focused == Some(Id::new("shape search")) {
+            return Target::Search;
+        }
+        if focused == Some(Id::new("message")) {
+            return Target::Entry(self.comms.targets.draft);
+        }
+        if let Some(id) = self.book.single() {
+            if self.book.page().locked(id) {
+                return Target::History;
+            }
+            for p in [Property::Label, Property::Stack, Property::Notes] {
+                if focused == Some(Id::new((id, p))) {
+                    return Target::Property(id, p);
+                }
+            }
+            if let Some((_, Target::Property(previous, p))) = self.comms.targets.bindings.back()
+                && *previous == id
+                && self.comms.voice.mode() == Some(Mode::Dictate)
+            {
+                return Target::Property(id, *p);
+            }
+            return Target::Property(id, Property::Notes);
+        }
+        if self.book.page().locked {
+            return Target::History;
+        }
+        Target::Note(self.book.page().id)
+    }
+
+    pub(super) fn set_voice_target(&mut self, ctx: &Context) {
+        let target = self.target(ctx);
+        let token = self.comms.targets.bind(target);
+        self.comms.voice.set_target(token);
+    }
+
+    pub(in crate::desk) fn dictation_label(&self) -> String {
+        match self
+            .comms
+            .targets
+            .bindings
+            .back()
+            .map(|(_, target)| *target)
+        {
+            Some(Target::Property(id, property)) => {
+                let d = self.book.page();
+                let label = d
+                    .node(id)
+                    .map(|n| n.label.as_str())
+                    .or_else(|| d.link(id).map(|e| e.label.as_str()))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Selection");
+                let field = match property {
+                    Property::Label => "Label",
+                    Property::Notes => "Notes",
+                    Property::Stack => "Tech",
+                };
+                format!("{} · {field}", shorten(label, 13))
+            }
+            Some(Target::Entry(_)) => "Message Emma".into(),
+            Some(Target::Name(_)) => "Name".into(),
+            Some(Target::Direction(_)) => "Plan instructions".into(),
+            Some(Target::Inventory(_)) => "Project search".into(),
+            Some(Target::Search) => "Shape search".into(),
+            Some(Target::Note(_)) => "New canvas note".into(),
+            _ => "Transcript only".into(),
+        }
+    }
+
+    pub(super) fn dictate(&mut self, ctx: &Context, token: u64, words: &str) -> Result<(), String> {
+        let old = "The dictation target changed.";
+        let target = self.comms.targets.lookup(token).ok_or(old)?;
+        if words.trim().is_empty() {
+            return Ok(());
+        }
+        if self.gesture.active() {
+            return Err("Finish dragging before dictating.".into());
+        }
+        let form = self.comms.targets.dialog;
+        match target {
+            Target::Property(id, p) => note(&mut self.book, ctx, id, p, words)?,
+            Target::Note(page) if self.book.page().id == page && self.book.single().is_none() => {
+                let mut n = Node::new(Kind::Note, self.view.center.x, self.view.center.y);
+                n.note = words.trim().into();
+                let id = n.id;
+                self.book.add(n)?;
+                // Consecutive phrases started before the first result arrived
+                // belong in a single free note.
+                if let Some((_, destination)) = self
+                    .comms
+                    .targets
+                    .bindings
+                    .iter_mut()
+                    .find(|(t, _)| *t == token)
+                {
+                    *destination = Target::Property(id, Property::Notes);
+                }
+            }
+            Target::Name(epoch)
+                if epoch == form && matches!(self.dialog, Some(Dialog::Name(_))) =>
+            {
+                insert(ctx, Id::new("name field"), &mut self.field, words)
+            }
+            Target::Inventory(epoch) if epoch == form && self.dialog == Some(Dialog::Inventory) => {
+                insert(ctx, Id::new("inventory search"), &mut self.field, words)
+            }
+            Target::Direction(epoch) if epoch == form && self.dialog == Some(Dialog::Plan) => {
+                insert(ctx, Id::new("direction"), &mut self.review.direction, words)
+            }
+            Target::Entry(draft) if draft == self.comms.targets.draft => {
+                insert(ctx, Id::new("message"), &mut self.comms.entry, words)
+            }
+            Target::Search => insert(ctx, Id::new("shape search"), &mut self.search, words),
+            Target::History => return Err("No editable field.".into()),
+            _ => return Err(old.into()),
+        }
+        Ok(())
+    }
+}
+
+// Edit the bound buffer directly. A global text event could reach a different
+// widget if a click, Tab or dialog change is processed in this same frame.
+fn insert(ctx: &Context, widget: Id, buffer: &mut String, words: &str) {
+    let mut state = ctx
+        .memory(|m| m.has_focus(widget))
+        .then(|| TextEdit::load_state(ctx, widget))
+        .flatten();
+    let count = buffer.chars().count();
+    let range = state
+        .as_ref()
+        .and_then(|s| s.cursor.char_range())
+        .map(|r| r.as_sorted_char_range())
+        .unwrap_or(count..count);
+    let offset = |i: usize| {
+        buffer
+            .char_indices()
+            .nth(i)
+            .map_or(buffer.len(), |(n, _)| n)
+    };
+    let start = offset(range.start);
+    let end = offset(range.end);
+    let mut text = String::new();
+    if start > 0
+        && !buffer[..start].ends_with(char::is_whitespace)
+        && !words.trim().starts_with([',', '.', '?', '!'])
+    {
+        text.push(' ');
+    }
+    text.push_str(words.trim());
+    if end < buffer.len() && buffer[end..].starts_with(char::is_alphanumeric) {
+        text.push(' ');
+    }
+    buffer.replace_range(start..end, &text);
+    if let Some(mut state) = state.take() {
+        let caret = range.start.min(count) + text.chars().count();
+        state
+            .cursor
+            .set_char_range(Some(CCursorRange::one(CCursor::new(caret))));
+        state.store(ctx, widget);
+    }
+}
+
+fn note(
+    book: &mut Book,
+    ctx: &Context,
+    id: KeyId,
+    kind: Property,
+    transcript: &str,
+) -> Result<(), String> {
+    let d = book.page();
+    if d.locked(id) {
+        return Err("This item is locked.".into());
+    }
+    if d.node(id).is_none() && d.link(id).is_none() {
+        return Err("The dictation target changed.".into());
+    }
+    let widget = Id::new((id, kind));
+    book.edit(|b| {
+        if let Some(n) = b.page_mut().nodes.iter_mut().find(|n| n.id == id) {
+            insert(
+                ctx,
+                widget,
+                match kind {
+                    Property::Label => &mut n.label,
+                    Property::Stack => &mut n.stack,
+                    Property::Notes => &mut n.note,
+                },
+                transcript,
+            );
+        } else if let Some(l) = b.page_mut().links.iter_mut().find(|l| l.id == id) {
+            insert(
+                ctx,
+                widget,
+                if kind == Property::Label {
+                    &mut l.label
+                } else {
+                    &mut l.note
+                },
+                transcript,
+            );
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_late_transcript_never_follows_selection_to_another_item() {
+        let ctx = Context::default();
+        let mut desk = Desk::default();
+        let origin = desk.book.single().unwrap();
+        let next = desk.book.page().links[0].clone();
+        desk.set_voice_target(&ctx);
+        let first = desk.comms.targets.serial;
+        desk.set_voice_target(&ctx);
+        assert_eq!(desk.comms.targets.serial, first);
+        desk.book.select(next.id, false);
+        desk.set_voice_target(&ctx);
+        let second = desk.comms.targets.serial;
+        desk.dictate(&ctx, second, "HTTPS").unwrap();
+        desk.dictate(&ctx, first, "Validate requests").unwrap();
+        let page = desk.book.page();
+        assert!(
+            page.node(origin)
+                .unwrap()
+                .note
+                .ends_with("Validate requests")
+        );
+        assert!(page.link(next.id).unwrap().note.ends_with("HTTPS"));
+        desk.book.lock(false, true).unwrap();
+        assert!(desk.dictate(&ctx, second, "no").is_err());
+        assert!(desk.dictate(&ctx, 0, "ambiguous").is_err());
+        assert!(
+            desk.book
+                .page()
+                .link(next.id)
+                .unwrap()
+                .note
+                .ends_with("HTTPS")
+        );
+    }
+
+    #[test]
+    fn reopened_dialog_rejects_late_results_from_previous_form() {
+        let ctx = Context::default();
+        let mut desk = Desk::default();
+        desk.dialog(Dialog::Name(Name::NewPage));
+        desk.set_voice_target(&ctx);
+        let first = desk.comms.targets.serial;
+        desk.dialog(Dialog::Name(Name::NewPage));
+        assert!(desk.dictate(&ctx, first, "Wrong name").is_err());
+        assert!(desk.field.is_empty());
+    }
+
+    #[test]
+    fn consecutive_phrases_create_just_one_canvas_note() {
+        let ctx = Context::default();
+        let mut desk = Desk::default();
+        desk.book.selection.clear();
+        let before = desk.book.page().nodes.len();
+        desk.set_voice_target(&ctx);
+        let token = desk.comms.targets.serial;
+        desk.dictate(&ctx, token, "Use Rust.").unwrap();
+        desk.dictate(&ctx, token, "Use Axum.").unwrap();
+        assert_eq!(desk.book.page().nodes.len(), before + 1);
+        assert_eq!(
+            desk.book.page().nodes.last().unwrap().note,
+            "Use Rust. Use Axum."
+        );
+    }
+
+    #[test]
+    fn voice_replaces_selected_characters_and_advances_the_caret() {
+        let ctx = Context::default();
+        let id = Id::new("unicode");
+        let mut text = String::from("Đơn hàng");
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            ctx.memory_mut(|m| m.request_focus(id));
+            let mut state = egui::text_edit::TextEditState::default();
+            state
+                .cursor
+                .set_char_range(Some(CCursorRange::two(CCursor::new(4), CCursor::new(8))));
+            state.store(ctx, id);
+            insert(ctx, id, &mut text, "vị");
+            insert(ctx, id, &mut text, "mới");
+        });
+        assert_eq!(text, "Đơn vị mới");
+    }
+}
