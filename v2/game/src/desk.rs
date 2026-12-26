@@ -1,5 +1,6 @@
 mod actions;
 mod cameras;
+mod captain;
 mod chrome;
 mod comms;
 mod hangar;
@@ -51,6 +52,7 @@ pub struct Desk {
     view: View,
     audio: Audio,
     avatar: Avatar,
+    companion: captain::Companion,
     tool: Tool,
     gesture: Gesture,
     transfer: Transfer,
@@ -90,6 +92,7 @@ impl Default for Desk {
             },
             audio: Default::default(),
             avatar: Default::default(),
+            companion: Default::default(),
             tool: Tool::Select,
             gesture: Default::default(),
             transfer: Default::default(),

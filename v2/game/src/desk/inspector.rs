@@ -198,13 +198,7 @@ impl Desk {
             glyph(&p, icon, r.center() - vec2(half.x + 3., 0.), 16., c);
             p.galley(r.center() - half + vec2(11., 0.), g, c);
         }
-        let h = if r.height() < 515. || r.height() < 686. && self.panel != Panel::Emma {
-            82.
-        } else {
-            147.
-        };
-        let foot = rect(r.left(), r.bottom() - h, r.width(), h);
-        let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
+        let body = Rect::from_min_max(head.left_bottom(), r.right_bottom());
         let id = self.book.single().unwrap_or(self.book.page().id);
         match self.panel {
             Panel::Properties => scroll(ui, body, ("properties", id), |ui| self.properties(ui)),
@@ -213,7 +207,6 @@ impl Desk {
                 self.fleet_panel(ui)
             }),
         }
-        self.captain(ui, foot)
     }
 
     fn action_row(&mut self, ui: &mut Ui) {

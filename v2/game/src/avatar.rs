@@ -19,10 +19,6 @@ impl Avatar {
         self.brightness = Some(brightness);
     }
 
-    pub fn paint(&mut self, painter: &Painter, rect: Rect, time: f32, voice: f32, listening: bool) {
-        self.floating(painter, rect, time, voice, listening);
-    }
-
     /// Draw the transparent captain and dissolve her shoulders into the projector.
     pub fn floating(
         &mut self,

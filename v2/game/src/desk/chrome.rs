@@ -48,6 +48,7 @@ impl Desk {
             self.panels.claim(r);
             self.inspector(ui, r);
         }
+        self.captain(ui, full, s);
     }
 
     fn ribbon(&mut self, ui: &mut Ui, w: f32, s: f32) {
@@ -254,11 +255,6 @@ impl Desk {
             ) {
                 self.new_plan()
             }
-        }
-        if span > 880. {
-            let v = pos2(w - 359. * s, 6. * s);
-            self.panels.claim(Rect::from_min_size(v, vec2(68., 31.)));
-            self.voice_icons(ui, v);
         }
     }
 
