@@ -1,6 +1,7 @@
 mod actions;
 mod cameras;
 mod captain;
+mod charts;
 mod chrome;
 mod command;
 mod comms;

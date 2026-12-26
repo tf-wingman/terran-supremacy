@@ -92,7 +92,12 @@ impl Desk {
         let dismissed = skin::console(ctx, Id::new(("dialog", title)), tint, |ui| {
             // ScrollArea otherwise inherits egui's 400-point popup height.
             ui.set_max_height((screen.height() - 54.).max(120.));
-            ui.set_width((screen.width() - 54.).clamp(208., 455.));
+            let width = if dialog == Dialog::Inventory {
+                698.
+            } else {
+                455.
+            };
+            ui.set_width((screen.width() - 54.).clamp(208., width));
             ui.spacing_mut().item_spacing = vec2(8., 10.);
             ui.horizontal(|ui| {
                 ui.set_height(32.);
@@ -215,72 +220,6 @@ impl Desk {
             }
         }
         false
-    }
-
-    fn inventory(&mut self, ui: &mut Ui) -> Option<Act> {
-        let search = ui.add(
-            TextEdit::singleline(&mut self.field)
-                .id(Id::new("inventory search"))
-                .hint_text("Find a project or diagram")
-                .desired_width(f32::INFINITY)
-                .margin(vec2(9., 7.)),
-        );
-        if self.need_focus {
-            search.request_focus();
-            self.need_focus = false;
-        }
-        let enter = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        let q = self.field.trim().to_lowercase();
-        let mut action = None;
-        let mut matches = 0;
-        ScrollArea::vertical()
-            .max_height((ui.ctx().content_rect().height() * 0.54).min(475.))
-            .show(ui, |ui| {
-                for project in &self.book.data.projects {
-                    let all = project.name.to_lowercase().contains(&q);
-                    if !all
-                        && !project
-                            .diagrams
-                            .iter()
-                            .any(|p| p.name.to_lowercase().contains(&q))
-                    {
-                        continue;
-                    }
-                    ui.label(RichText::new(&project.name).font(font(17.)).color(AMBER));
-                    for (i, d) in project.diagrams.iter().enumerate() {
-                        if !all && !d.name.to_lowercase().contains(&q) {
-                            continue;
-                        }
-                        let badge = if i == 0 { "   /   Master" } else { "" };
-                        let label = format!(
-                            "{}{badge}    ·    {}",
-                            d.name,
-                            quantity(d.nodes.len(), "node")
-                        );
-                        let selected = d.id == self.book.page().id;
-                        if ui.selectable_label(selected, label).clicked() || enter && matches == 0 {
-                            action = Some(Act::Open(d.id));
-                        }
-                        matches += 1;
-                    }
-                    ui.separator();
-                }
-                if matches == 0 {
-                    ui.label("No matching projects or diagrams.");
-                }
-            });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("New project").clicked() {
-                action = Some(Act::NewProject)
-            }
-            if ui.button("New diagram").clicked() {
-                action = Some(Act::NewPage)
-            }
-            if ui.button("Import diagram").clicked() {
-                action = Some(Act::Import)
-            }
-        });
-        action
     }
 
     fn settings(&mut self, ui: &mut Ui) {

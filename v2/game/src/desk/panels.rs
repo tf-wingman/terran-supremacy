@@ -18,6 +18,7 @@ pub(super) struct Panels {
     pub general: bool,
     pub mission: Option<bool>,
     pub command: usize,
+    pub chart_cursor: Option<KeyId>,
     pub menu_fresh: bool,
 }
 
