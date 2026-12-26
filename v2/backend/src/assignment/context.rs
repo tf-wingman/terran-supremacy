@@ -8,18 +8,17 @@ use std::collections::{HashMap, HashSet};
 pub(super) fn payload(run: &Run, code: &[(String, String)]) -> Result<Value> {
     let brief = &run.brief;
     let diagram = &brief.diagram;
-    let selection: HashSet<_> = brief.selection.iter().copied().collect();
+    let mut selection: HashSet<_> = brief.selection.iter().copied().collect();
     let whole = selection.is_empty();
+    // Remove each ID exactly once to reject extra or repeated elements
+    // without rescanning the full diagram for each lock.
+    let mut in_scope = |id, locked| (diagram.locked || locked) && (whole || selection.remove(&id));
     ensure!(
         diagram.ids().next().is_some()
-            && if whole {
-                diagram.locked
-            } else {
-                diagram.ids().count() == selection.len()
-                    && diagram
-                        .ids()
-                        .all(|id| selection.contains(&id) && diagram.locked(id))
-            },
+            && (!whole || diagram.locked)
+            && diagram.nodes.iter().all(|n| in_scope(n.id, n.locked))
+            && diagram.links.iter().all(|l| in_scope(l.id, l.locked))
+            && selection.is_empty(),
         "The assignment must match a nonempty locked scope"
     );
 

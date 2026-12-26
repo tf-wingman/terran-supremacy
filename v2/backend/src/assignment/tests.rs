@@ -89,8 +89,28 @@ fn reject_inconsistent_snapshots_before_sending_work() {
     run.brief.selection.pop();
     assert!(context::payload(&run, &[]).is_err());
     run = sample();
+    run.brief.diagram.links[0].id = run.brief.diagram.nodes[0].id;
+    assert!(context::payload(&run, &[]).is_err());
+    run = sample();
     run.brief.context.clear();
     assert!(context::payload(&run, &[]).is_err());
+}
+
+#[test]
+fn whole_page_lock_covers_free_notes_and_nodes_without_individual_locks() {
+    let mut run = sample();
+    run.brief.selection.clear();
+    run.brief.context.clear();
+    let d = &mut run.brief.diagram;
+    d.locked = true;
+    d.links.clear();
+    d.nodes[0].locked = false;
+    let mut note = Node::new(Kind::Note, 50., 50.);
+    note.note = "Retry on timeout".into();
+    d.nodes.push(note);
+    let data = context::payload(&run, &[]).unwrap();
+    assert_eq!(data["scope"], "whole diagram");
+    assert_eq!(data["nodes"][1]["note"], "Retry on timeout");
 }
 
 fn documents() -> Documents {
