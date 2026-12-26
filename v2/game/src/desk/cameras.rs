@@ -7,6 +7,13 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Pose(Pos2, f32);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SelectionMove {
+    Toggle,
+    Focus,
+    Pan,
+}
+
 impl Pose {
     fn read(view: &View) -> Self {
         Self(view.center, view.scale)
@@ -108,14 +115,21 @@ impl Desk {
         self.cameras.flight.is_some() || self.cameras.absorb_press
     }
 
-    /// Focus includes the actual route and its endpoints for selected links.
-    /// A second visit to the same target returns to the previous view.
     pub(super) fn focus_flight(&mut self) {
-        let area = self.view.area;
-        let page = self.book.page();
-        if !area.is_positive() || self.gesture.active() || self.cameras.page != Some(page.id) {
-            return;
+        if let Err(message) = self.frame_selection(SelectionMove::Toggle) {
+            self.show_notice(message);
         }
+    }
+
+    /// Focus includes the actual route and its endpoints for selected links.
+    /// Only the manual shortcut toggles back. Repeated voice requests always
+    /// land on the same selection.
+    pub(super) fn frame_selection(&mut self, action: SelectionMove) -> Result<(), &'static str> {
+        let area = self.view.area;
+        if !area.is_positive() || self.gesture.active() {
+            return Err("Wait for the diagram to be ready.");
+        }
+        let page = self.book.page();
         let mut ids: HashSet<_> = self.book.selection.iter().copied().collect();
         let mut bounds = Rect::NOTHING;
         for e in &page.links {
@@ -132,20 +146,33 @@ impl Desk {
             }
         }
         if !bounds.is_positive() {
-            self.show_notice("Select a ship or link to focus");
-            return;
+            return Err("Select a ship or link to focus.");
+        }
+        // Emma may switch pages and move the camera in one input frame.
+        if self.cameras.page != Some(page.id) || self.cameras.explicit {
+            self.frame_page(area);
         }
         let room = if ids.len() == 1 { 0.48 } else { 0.68 };
-        let scale = (area.size() * room / bounds.size())
-            .min_elem()
-            .clamp(0.08, 3.8);
+        let scale = if action == SelectionMove::Pan {
+            self.view.scale
+        } else {
+            (area.size() * room / bounds.size())
+                .min_elem()
+                .clamp(0.08, 3.8)
+        };
         let target = Pose(bounds.center(), scale);
         let here = Pose::read(&self.view);
         let camera = &mut self.cameras;
-        if camera.flight.as_ref().is_some_and(|f| f.to == target) {
-            return;
+        if camera.flight.as_ref().is_some_and(|f| f.to == target)
+            || action != SelectionMove::Toggle && here == target && camera.flight.is_none()
+        {
+            return Ok(());
         }
-        let next = if let Some((last, home)) = camera.focus.take()
+        let next = if action == SelectionMove::Pan {
+            camera.focus = None;
+            target
+        } else if action == SelectionMove::Toggle
+            && let Some((last, home)) = camera.focus.take()
             && last == target
             && here == target
         {
@@ -155,6 +182,7 @@ impl Desk {
             target
         };
         camera.go(&mut self.view, next, self.time);
+        Ok(())
     }
 
     /// Called once per input frame before drawing. The first press stops

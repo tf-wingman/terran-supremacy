@@ -164,7 +164,16 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
         Command::Navigate { target, name } => {
             if matches!(
                 target.as_str(),
-                "properties" | "emma" | "fleet" | "fit" | "orbit" | "flat" | "reload" | "help"
+                "properties"
+                    | "emma"
+                    | "fleet"
+                    | "fit"
+                    | "focus"
+                    | "center"
+                    | "orbit"
+                    | "flat"
+                    | "reload"
+                    | "help"
             ) {
                 return Ok(Effect::Navigate(target));
             }

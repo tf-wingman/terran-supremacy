@@ -1,6 +1,7 @@
 //! One Realtime connection for the entire editor. Dictation has no command
 //! channel. A model cannot enter the human approval path.
 mod dictation;
+mod view;
 use super::*;
 use crate::voice::{self, Mode, Voice};
 use editor::commands::{self, Effect};
@@ -248,23 +249,7 @@ impl Desk {
         }
         let result = match effect {
             Effect::Reply(value) => value,
-            Effect::Navigate(target) => {
-                self.menu = None;
-                self.dialog = None;
-                match target.as_str() {
-                    "properties" => self.inspect(Panel::Properties),
-                    "emma" => self.inspect(Panel::Emma),
-                    "fleet" => self.inspect(Panel::Fleet),
-                    "fit" => self.execute(Act::Fit)?,
-                    "orbit" => self.execute(Act::Orbit)?,
-                    "flat" => self.execute(Act::Diagram)?,
-                    "reload" if self.net.synced(&self.book) => self.net.reload(),
-                    "reload" => return Err("Wait for edits to save before reloading.".into()),
-                    "help" => self.execute(Act::Help)?,
-                    _ => return Err("Unknown editor view.".into()),
-                }
-                json!({"opened":target})
-            }
+            Effect::Navigate(target) => self.navigate_view(&target)?,
             Effect::Plan {
                 provider,
                 all,
