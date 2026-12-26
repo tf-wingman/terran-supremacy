@@ -88,7 +88,7 @@ impl Cue {
                 const {
                     &[
                         layer(Switch, 0, 14, 70, 0.8, 0.52, 0.),
-                        layer(Clamp, 3, 116, 665, 1.02, 0.75, 0.),
+                        layer(Clamp, 3, 116, 665, 1.02, 0.60, 0.),
                     ]
                 }
             }
@@ -111,8 +111,8 @@ impl Cue {
                     &[
                         layer(Motor, 0, 39, 242, 0.93, 0.62, 0.09),
                         layer(Drive, 1, 323, 1165, 0.9, 0.57, -0.29),
-                        layer(Clamp, 68, 142, 667, 0.88, 0.76, 0.),
-                        layer(Ping, 270, 88, 355, 1.02, 0.74, 0.),
+                        layer(Clamp, 68, 142, 667, 0.88, 0.61, 0.),
+                        layer(Ping, 345, 88, 355, 1.02, 0.88, 0.),
                     ]
                 }
             }
@@ -120,8 +120,9 @@ impl Cue {
                 const {
                     &[
                         layer(Switch, 0, 13, 85, 0.94, 0.73, -0.18),
-                        layer(Motor, 25, 276, 180, 1.28, 0.55, 0.),
-                        layer(Ping, 105, 82, 394, 1.12, 1., 0.18),
+                        layer(Clamp, 4, 146, 240, 1.53, 0.32, 0.),
+                        layer(Chime, 77, 77, 190, 1.08, 0.38, 0.08),
+                        layer(Ping, 114, 86, 405, 1.15, 1.1, 0.18),
                     ]
                 }
             }
@@ -130,7 +131,7 @@ impl Cue {
                     &[
                         layer(Switch, 0, 13, 136, 1.04, 0.68, 0.),
                         layer(Ping, 58, 85, 321, 0.82, 0.85, -0.17),
-                        layer(Drive, 28, 368, 1390, 1.19, 0.76, -0.13),
+                        layer(Drive, 28, 368, 1390, 1.19, 0.76, -0.26),
                     ]
                 }
             }
@@ -147,6 +148,7 @@ impl Cue {
                     &[
                         layer(Chime, 0, 78, 165, 1.08, 0.85, -0.1),
                         layer(Chime, 144, 78, 349, 0.73, 0.95, 0.1),
+                        layer(Clamp, 91, 174, 165, 0.72, 0.31, 0.),
                     ]
                 }
             }
@@ -168,6 +170,8 @@ impl Cue {
 pub struct Director {
     next: [f64; Cue::Alert as usize + 1],
     serial: usize,
+    last: f64,
+    activity: f32,
     pub impact_until: f64,
 }
 
@@ -182,6 +186,15 @@ impl Director {
             self.next[Cue::Select as usize] = self.next[Cue::Select as usize].max(now + 0.032);
             self.serial = self.serial.wrapping_add(1);
             layers = cue.layers();
+            // Leave headroom for overlapping impacts, even if they came
+            // from different control paths. Weight short UI ticks lightly.
+            self.activity *= ((self.last - now) / 0.22).exp() as f32;
+            self.activity += match cue {
+                Cue::Step | Cue::Select => 0.25,
+                Cue::Deploy | Cue::Launch | Cue::Dock => 1.3,
+                _ => 0.85,
+            };
+            self.last = now;
             let hold = match cue {
                 Cue::Launch => 0.82,
                 Cue::Assign | Cue::Deploy => 0.43,
@@ -197,6 +210,7 @@ impl Director {
         } else {
             1.
         };
+        let headroom = (2.25 / self.activity.max(2.25)).sqrt();
         let location = if pan.is_finite() {
             pan.clamp(-1., 1.) * 0.62
         } else {
@@ -206,7 +220,7 @@ impl Director {
             layer.speed *= speed;
             layer.duration /= layer.speed;
             layer.pan = (layer.pan + location).clamp(-0.81, 0.81);
-            layer.gain *= burst * (1. - 0.28 * layer.pan.abs());
+            layer.gain *= burst * headroom * (1. - 0.28 * layer.pan.abs());
             layer
         })
     }
@@ -215,6 +229,18 @@ impl Director {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dense_impacts_attenuate_and_recover() {
+        let mut d = Director::default();
+        let first = d.trigger(Cue::Deploy, 0., 0.).next().unwrap().gain;
+        assert!(d.trigger(Cue::Assign, 0., 0.01).count() > 0);
+        assert!(d.trigger(Cue::Dock, 0., 0.02).count() > 0);
+        let crowded = d.trigger(Cue::Deploy, 0., 0.26).next().unwrap().gain;
+        let rested = d.trigger(Cue::Deploy, 0., 2.).next().unwrap().gain;
+        assert!(crowded < first);
+        assert_eq!(first, rested);
+    }
+
     #[test]
     fn the_action_beats_the_fallback_click() {
         let mut d = Director::default();
