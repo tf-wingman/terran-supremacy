@@ -1,4 +1,5 @@
 //! The design graph is independent of Bevy, the artwork and the agent providers.
+pub mod interchange;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 pub use uuid::Uuid as Id;
