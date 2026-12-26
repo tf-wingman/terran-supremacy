@@ -1,7 +1,7 @@
 //! Keep blocking Linux portal dialogs and disk IO off the Bevy update thread.
 use super::{
     Event, Outcome,
-    files::{self, Export, MAX_IMPORT},
+    files::{self, Export, ExportKind, MAX_IMPORT},
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -59,26 +59,24 @@ impl Platform {
         self.run(move || read(&path).map(Some))
     }
     pub fn save(&self, file: Export) {
-        self.run(move || {
-            choose(Some(&file.name))?
-                .map(|p| write(p, &file))
-                .transpose()
-        })
+        self.run(move || choose(Some(&file))?.map(|p| write(p, &file)).transpose())
     }
 }
 
-fn choose(suggestion: Option<&str>) -> Result<Option<PathBuf>, String> {
+fn choose(suggestion: Option<&Export>) -> Result<Option<PathBuf>, String> {
     let mut zenity = Command::new("zenity");
     zenity.arg("--file-selection");
     let mut kde = Command::new("kdialog");
-    if let Some(name) = suggestion {
+    if let Some(file) = suggestion {
+        let title = match file.kind {
+            ExportKind::Diagram(_) => "--title=Export diagram",
+            ExportKind::Source => "--title=Save source archive",
+        };
         let initial = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_default()
-            .join(name);
-        zenity
-            .args(["--save", "--title=Export diagram", "--filename"])
-            .arg(&initial);
+            .join(&file.name);
+        zenity.args(["--save", title, "--filename"]).arg(&initial);
         kde.arg("--getsavefilename").arg(initial);
     } else {
         zenity.args([
@@ -124,7 +122,7 @@ fn read(path: &Path) -> Outcome {
 }
 
 fn write(mut path: PathBuf, file: &Export) -> Outcome {
-    let ext = file.format.extension();
+    let ext = file.kind.extension();
     if !path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(ext))

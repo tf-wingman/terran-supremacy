@@ -19,18 +19,29 @@ pub enum Format {
 pub(super) struct Export {
     pub name: String,
     pub bytes: Vec<u8>,
-    pub format: Format,
+    pub kind: ExportKind,
+}
+
+// A release is never a diagram export option. It has its own approval flow.
+#[derive(Clone, Copy)]
+pub(super) enum ExportKind {
+    Diagram(Format),
+    Source,
+}
+
+impl ExportKind {
+    pub(super) fn extension(self) -> &'static str {
+        match self {
+            Self::Diagram(Format::Drawio) => "drawio",
+            Self::Diagram(Format::Json) => "json",
+            Self::Diagram(Format::Svg) => "svg",
+            Self::Diagram(Format::Markdown) => "md",
+            Self::Source => "zip",
+        }
+    }
 }
 
 impl Format {
-    pub(super) fn extension(self) -> &'static str {
-        match self {
-            Self::Drawio => "drawio",
-            Self::Json => "json",
-            Self::Svg => "svg",
-            Self::Markdown => "md",
-        }
-    }
     pub(super) fn encode(self, project: &Project, page: &Diagram) -> Result<Export, String> {
         let text = match self {
             Self::Drawio => interchange::drawio(project),
@@ -44,6 +55,16 @@ impl Format {
         } else {
             &project.name
         };
+        Ok(Export::new(
+            ExportKind::Diagram(self),
+            label,
+            text.into_bytes(),
+        ))
+    }
+}
+
+impl Export {
+    pub(super) fn new(kind: ExportKind, label: &str, bytes: Vec<u8>) -> Self {
         // Treat a project name as a suggestion, never as a path.
         let mut stem = label
             .chars()
@@ -55,12 +76,16 @@ impl Format {
             .collect::<String>();
         stem.truncate(stem.floor_char_boundary(140));
         let stem = stem.trim_matches(|ch: char| ch == '.' || ch == '-' || ch.is_whitespace());
-        let stem = if stem.is_empty() { "Diagram" } else { stem };
-        Ok(Export {
-            name: format!("{stem}.{}", self.extension()),
-            bytes: text.into_bytes(),
-            format: self,
-        })
+        let stem = match kind {
+            ExportKind::Source if stem.is_empty() => "Source",
+            ExportKind::Diagram(_) if stem.is_empty() => "Diagram",
+            _ => stem,
+        };
+        Export {
+            name: format!("{stem}.{}", kind.extension()),
+            bytes,
+            kind,
+        }
     }
 }
 
@@ -106,7 +131,7 @@ mod tests {
         };
         for format in [Format::Drawio, Format::Json] {
             let export = format.encode(&p, &p.diagrams[1]).unwrap();
-            assert!(export.name.ends_with(export.format.extension()));
+            assert!(export.name.ends_with(export.kind.extension()));
             let Event::Imported(copy) = decode(&export.bytes).unwrap() else {
                 panic!()
             };

@@ -23,6 +23,7 @@ ehttp = "0.6"
 ewebsock = "0.8"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 lewton = "0.10"
+zip = { version = "9.10", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cpal = "0.18.2"

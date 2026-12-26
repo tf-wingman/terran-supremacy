@@ -2,7 +2,7 @@
 //! the lifetime of the editor, including file drops on the Bevy canvas.
 use super::{
     Event, Format, Outcome,
-    files::{self, Export, MAX_IMPORT},
+    files::{self, Export, ExportKind, MAX_IMPORT},
 };
 use std::sync::mpsc::Sender;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
@@ -142,11 +142,12 @@ fn download(file: &Export) -> Result<(), JsValue> {
         .dyn_into::<HtmlAnchorElement>()?;
     anchor.set_download(&file.name);
     let options = BlobPropertyBag::new();
-    options.set_type(match file.format {
-        Format::Drawio => "application/xml",
-        Format::Json => "application/json",
-        Format::Svg => "image/svg+xml",
-        Format::Markdown => "text/markdown;charset=utf-8",
+    options.set_type(match file.kind {
+        ExportKind::Diagram(Format::Drawio) => "application/xml",
+        ExportKind::Diagram(Format::Json) => "application/json",
+        ExportKind::Diagram(Format::Svg) => "image/svg+xml",
+        ExportKind::Diagram(Format::Markdown) => "text/markdown;charset=utf-8",
+        ExportKind::Source => "application/zip",
     });
     let blob = Blob::new_with_u8_array_sequence_and_options(
         &js_sys::Array::of1(&js_sys::Uint8Array::from(file.bytes.as_slice())),
