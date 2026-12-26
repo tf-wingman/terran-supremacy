@@ -327,6 +327,8 @@ impl Desk {
             hover,
             self.time as f32,
         );
+        self.view
+            .operations(&p, self.book.page(), &self.net.runs, self.time as f32);
         if self.dialog.is_some() || self.menu.is_some() {
             return;
         }
