@@ -66,6 +66,40 @@ fn stale_refresh_cannot_overwrite_an_action_and_finished_runs_release_scopes() {
 }
 
 #[test]
+fn a_refresh_keeps_pinned_releases_and_reports_only_new_phase_changes() {
+    let mut net = Net::default();
+    let mut b = Book::new(examples::library());
+    let mut job = waiting(&mut b);
+    net.runs.push(job.clone());
+    for _ in 0..128 {
+        let mut release = job.clone();
+        release.id = Id::now_v7();
+        release.brief.project_id = Id::now_v7();
+        release.phase = Phase::Complete;
+        net.runs.push(release);
+    }
+    job.phase = Phase::Review;
+    let mut rows: Vec<_> = net.runs[1..]
+        .iter()
+        .rev()
+        .cloned()
+        .map(|run| ListedRun { run, stale: false })
+        .collect();
+    rows.push(ListedRun {
+        run: job.clone(),
+        stale: true,
+    });
+    net.fleet.read = Some(Pending::ready(Ok(rows)));
+    let mut events = vec![];
+    net.poll_fleet(&mut b, false, &mut events);
+    assert_eq!(net.runs.len(), 129);
+    assert_eq!(net.runs.last(), Some(&job));
+    assert!(net.stale(job.id));
+    assert_eq!(b.protected, [job.brief]);
+    assert!(matches!(&events[..], [Event::Notice(_)]));
+}
+
+#[test]
 fn review_status_comes_from_the_host_even_without_release_history() {
     let mut net = Net::default();
     let mut b = Book::new(examples::library());

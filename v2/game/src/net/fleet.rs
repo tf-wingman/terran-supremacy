@@ -2,7 +2,7 @@
 //! authoritative status even if the client lost an HTTP acknowledgement.
 use super::{Book, Event, Id, Net, Pending, Run};
 use station::fleet::{Approval, Brief, Phase, RequestPlan};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 struct QueuedPlan {
     request: RequestPlan,
@@ -171,15 +171,20 @@ impl Net {
             fleet.read = None;
             match reply {
                 Ok(entries) => {
+                    // Only active assignments can change phase. Index those
+                    // once instead of rescanning every project's releases.
+                    let active: HashMap<_, _> = self
+                        .runs
+                        .iter()
+                        .filter(|run| run.phase.active())
+                        .map(|run| (run.id, run.phase))
+                        .collect();
                     fleet.stale.clear();
                     for ListedRun { run, stale } in &entries {
                         if *stale && run.phase == Phase::Review {
                             fleet.stale.insert(run.id);
                         }
-                        if let Some(old) = self.runs.iter().find(|r| r.id == run.id)
-                            && old.phase != run.phase
-                            && old.phase.active()
-                        {
+                        if active.get(&run.id).is_some_and(|phase| *phase != run.phase) {
                             let name = &run.brief.diagram.name;
                             events.push(match run.phase {
                                 Phase::Review => {
