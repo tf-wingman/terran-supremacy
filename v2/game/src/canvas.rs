@@ -187,13 +187,16 @@ fn inset_delta(tag: Rect, area: Rect) -> Vec2 {
     tag.min.max(area.min).min(area.max - tag.size()) - tag.min
 }
 
-/// Only nudge a call sign a few points to keep it attached to the hull.
-fn near_edge(mut tag: Rect, area: Rect) -> Rect {
+/// Keep the full name until the hull center leaves the viewport, then
+/// ease the offset back to zero as the rest of the name follows it out.
+fn near_edge(tag: Rect, area: Rect) -> Rect {
     let delta = inset_delta(tag, area);
-    if delta.abs().max_elem() <= 10. {
-        tag = tag.translate(delta);
-    }
-    tag
+    let clipped = delta.x.abs();
+    let x = clipped
+        .min((tag.width() - clipped).max(0.))
+        .copysign(delta.x);
+    let y = if delta.y.abs() <= 10. { delta.y } else { 0. };
+    tag.translate(vec2(x, y))
 }
 
 /// During a pan, slide along a long bridge instead of hopping between
@@ -1274,6 +1277,28 @@ mod tests {
         assert_eq!(near_edge(side, area).left(), area.left());
         let offscreen = side.translate(vec2(-100., 0.));
         assert_eq!(near_edge(offscreen, area), offscreen);
+    }
+
+    #[test]
+    fn call_sign_tracks_visible_hull_center_across_both_side_edges() {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(400., 510.));
+        for side in [Vec2::LEFT, Vec2::RIGHT] {
+            let mut previous = None;
+            for step in 150..=250 {
+                let center = area.center() + side * step as f32;
+                let name = Rect::from_center_size(center, vec2(80., 21.));
+                let placed = near_edge(name, area);
+                if area.contains(center) {
+                    assert!(area.contains_rect(placed) && placed.contains(center));
+                } else if !area.intersects(name) {
+                    assert_eq!(placed, name);
+                }
+                if let Some(last) = previous {
+                    assert!(placed.center().distance(last) <= 2.);
+                }
+                previous = Some(placed.center());
+            }
+        }
     }
 
     #[test]
