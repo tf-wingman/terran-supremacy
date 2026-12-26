@@ -2,9 +2,9 @@ use super::*;
 use bevy_egui::egui::{
     CentralPanel, Context, Event as Input, Frame, Modifiers, MouseWheelUnit,
     PointerButton::{Middle, Primary, Secondary},
-    RawInput, vec2,
+    RawInput, Shape, vec2,
 };
-use station::{Library, Port, Project};
+use station::{Library, Link, Port, Project};
 
 struct Canvas {
     ctx: Context,
@@ -13,6 +13,7 @@ struct Canvas {
     view: View,
     book: Book,
     modifiers: Modifiers,
+    preview: Option<Vec<Pos2>>,
 }
 
 impl Canvas {
@@ -37,6 +38,7 @@ impl Canvas {
                 projects: vec![project],
             }),
             modifiers: Modifiers::default(),
+            preview: None,
         };
         canvas.frame(vec![]); // register the widget before the first pointer event
         canvas
@@ -50,13 +52,17 @@ impl Canvas {
             ..Default::default()
         };
         let mut out = vec![];
-        let _ = self.ctx.run(raw, |ctx| {
+        let output = self.ctx.run(raw, |ctx| {
             CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
                 out.extend(
                     self.input
                         .frame(ui, &mut self.view, &mut self.book, &mut self.tool),
                 );
             });
+        });
+        self.preview = output.shapes.into_iter().find_map(|s| match s.shape {
+            Shape::Path(path) if !path.closed => Some(path.points),
+            _ => None,
         });
         out
     }
@@ -67,6 +73,13 @@ impl Canvas {
 
     fn id(&self, index: usize) -> Id {
         self.book.page().nodes[index].id
+    }
+
+    fn route(&self, index: usize) -> Vec<Pos2> {
+        geometry::path(self.book.page(), &self.book.page().links[index])
+            .into_iter()
+            .map(|p| self.view.at(p.into()))
+            .collect()
     }
 
     fn button(&mut self, pos: Pos2, button: PointerButton, pressed: bool) -> Vec<Event> {
@@ -275,6 +288,57 @@ fn connect_tool_retains_both_sides_across_zoom_and_click_or_drag() {
             assert_eq!(e.from_port, Some(source));
             assert_eq!(e.to_port, Some(Port::ALL[j]));
         }
+    }
+}
+
+#[test]
+fn hovering_a_port_previews_the_exact_parallel_route_without_editing() {
+    let mut c = Canvas::new();
+    let start = c.rect(0).center_top();
+    let end = c.rect(1).center_top();
+    c.drag(start, end);
+    let original = c.book.page().clone();
+    c.tool = Tool::Connect;
+    c.click(start);
+    c.frame(vec![Input::PointerMoved(end + vec2(2., -1.))]);
+    let preview = c.preview.clone().unwrap();
+    assert_eq!(preview.first(), Some(&start));
+    assert_eq!(preview.last(), Some(&end));
+    assert_eq!(c.book.page(), &original);
+    c.click(end);
+    assert_eq!(preview, c.route(1));
+}
+
+#[test]
+fn reconnect_preview_retains_route_and_bend_for_either_end() {
+    for source in [true, false] {
+        let mut c = Canvas::with_link();
+        let edge = &mut c.book.page_mut().links[0];
+        edge.route = station::Route::Curve;
+        edge.bend = Some([-110., -100.]);
+        edge.from_port = Some(Port::Right);
+        edge.to_port = Some(Port::Left);
+        let original = c.book.page().clone();
+        let start = if source {
+            c.rect(0).right_center()
+        } else {
+            c.rect(1).left_center()
+        };
+        let end = c.rect(2).center_bottom();
+        c.button(start, Primary, true);
+        c.frame(vec![Input::PointerMoved(end)]);
+        let preview = c.preview.clone().unwrap();
+        assert_eq!(c.book.page(), &original);
+        c.button(end, Primary, false);
+        assert_eq!(preview, c.route(0));
+        assert_eq!(
+            if source {
+                preview.first()
+            } else {
+                preview.last()
+            },
+            Some(&end)
+        );
     }
 }
 

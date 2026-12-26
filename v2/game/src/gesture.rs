@@ -1,7 +1,7 @@
 //! Canvas input shared by the mouse and controller pointer. A live transform is
 //! provisional until release, so the host should defer sync while `active()`.
 use crate::{
-    art::{BLUE, MINT, arrow, line, outline},
+    art::{BLUE, outline},
     book::{Book, Snapshot},
     canvas::View,
 };
@@ -9,12 +9,14 @@ use bevy_egui::egui::{
     CursorIcon, Event as Input, Key, Painter, PointerButton, Pos2, Rect, Sense, TouchPhase, Ui,
     Vec2, pos2,
 };
-use station::{Id, Kind, Link, Node, geometry};
+use station::{Id, Kind, Node, geometry};
 
+mod connection;
 mod guides;
 mod handles;
+use connection::Connection;
 use guides::Translation;
-use handles::{Anchor, Corner, EdgeHandles, Endpoint, Handle};
+use handles::{Anchor, Corner, EdgeHandles, Handle};
 
 #[cfg(test)]
 mod tests;
@@ -42,7 +44,7 @@ pub enum Event {
 #[derive(Default)]
 pub struct Gesture {
     drag: Option<Drag>,
-    source: Option<Anchor>,
+    pending: Option<Connection>,
     last_click: Option<Id>,
 }
 
@@ -58,8 +60,7 @@ enum Action {
     Marquee {
         additive: bool,
     },
-    Connect(Anchor),
-    Reconnect(Endpoint),
+    Connect(Connection),
     Edit {
         before: Snapshot,
         transform: Transform,
@@ -85,7 +86,7 @@ impl Gesture {
         {
             book.restore(before);
         }
-        self.source = None;
+        self.pending = None;
         self.last_click = None;
     }
 
@@ -117,10 +118,11 @@ impl Gesture {
         });
         if *tool != Tool::Connect
             || self
-                .source
-                .is_some_and(|a| book.page().node(a.node).is_none())
+                .pending
+                .as_ref()
+                .is_some_and(|c| book.page().node(c.fixed().node).is_none())
         {
-            self.source = None;
+            self.pending = None;
         }
         // A controller disconnect synthesizes a release, then PointerGone.
         // A real touch release can also end with PointerGone and should commit.
@@ -198,7 +200,7 @@ impl Gesture {
                 return events;
             }
             let end = view.area.clamp(point);
-            let cursor = drag.update(&painter, view, book, end);
+            let cursor = drag.update(&painter, view, book, end, inside);
             ui.ctx().set_cursor_icon(cursor);
             if response.drag_stopped() {
                 let drag = self.drag.take().unwrap();
@@ -268,15 +270,15 @@ impl Gesture {
                         events.push(Event::Error(e));
                     } else if let Some(node) = hit.and_then(|id| book.page().node(id)) {
                         let target = Anchor::at(view, node, point);
-                        if let Some(source) = self.source.take() {
-                            events.push(connect(book, tool, source, target));
+                        if let Some(connection) = self.pending.take() {
+                            events.push(connection.commit(book, tool, target));
                         } else {
-                            self.source = Some(target);
+                            self.pending = Some(Connection::new(target));
                             book.select(target.node, false);
                             events.push(Event::Selected);
                         }
                     } else {
-                        self.source = None;
+                        self.pending = None;
                     }
                 }
                 Tool::Select => {
@@ -295,16 +297,8 @@ impl Gesture {
                 Tool::Hand => {}
             }
         }
-        if let Some(source) = self.source {
-            preview(
-                &painter,
-                view,
-                book,
-                source.node,
-                source.position(view, book),
-                point,
-                false,
-            );
+        if let Some(connection) = &mut self.pending {
+            connection.preview(&painter, view, book, point, inside);
         }
         if !events.is_empty() {
             ui.ctx().request_repaint();
@@ -324,23 +318,23 @@ impl Gesture {
         let hit = view.hit(book.page(), start);
         if tool == Tool::Connect {
             book.writable()?;
-            let source = self.source.take().or_else(|| {
+            let connection = self.pending.take().or_else(|| {
                 hit.and_then(|id| book.page().node(id))
-                    .map(|n| Anchor::at(view, n, start))
+                    .map(|n| Connection::new(Anchor::at(view, n, start)))
             });
-            return Ok(source.map(Action::Connect));
+            return Ok(connection.map(Action::Connect));
         }
         if tool != Tool::Select {
             return Ok(None);
         }
         if let Some(handle) = Handle::at(view, book, start, hit, edge) {
             return Ok(Some(match handle {
-                Handle::Port(source) => Action::Connect(source),
+                Handle::Port(source) => Action::Connect(Connection::new(source)),
                 Handle::Corner(corner) => Action::Edit {
                     before: book.before(),
                     transform: Transform::Resize(corner),
                 },
-                Handle::Endpoint(e) => Action::Reconnect(e),
+                Handle::Endpoint(e) => Action::Connect(Connection::rewire(book, e)?),
                 Handle::Bend { edge, anchor } => Action::Edit {
                     before: book.before(),
                     transform: Transform::Bend { edge, anchor },
@@ -370,7 +364,14 @@ impl Gesture {
 }
 
 impl Drag {
-    fn update(&mut self, p: &Painter, view: &mut View, book: &mut Book, end: Pos2) -> CursorIcon {
+    fn update(
+        &mut self,
+        p: &Painter,
+        view: &mut View,
+        book: &mut Book,
+        end: Pos2,
+        inside: bool,
+    ) -> CursorIcon {
         let delta = (end - self.start) / view.scale;
         match &mut self.action {
             Action::Pan { center } => {
@@ -383,20 +384,8 @@ impl Drag {
                 outline(p, r, BLUE, 0.);
                 CursorIcon::Crosshair
             }
-            Action::Connect(source) => {
-                preview(
-                    p,
-                    view,
-                    book,
-                    source.node,
-                    source.position(view, book),
-                    end,
-                    false,
-                );
-                CursorIcon::Crosshair
-            }
-            Action::Reconnect(e) => {
-                preview(p, view, book, e.other, Some(e.port), end, e.source);
+            Action::Connect(connection) => {
+                connection.preview(p, view, book, end, inside);
                 CursorIcon::Crosshair
             }
             Action::Edit { transform, .. } => match transform {
@@ -424,15 +413,6 @@ impl Drag {
         end: Pos2,
         inside: bool,
     ) -> Option<Event> {
-        let drop_target = |book: &Book| {
-            if inside {
-                let id = view.hit(book.page(), end)?;
-                let node = book.page().node(id)?;
-                Some(Anchor::at(view, node, end))
-            } else {
-                None
-            }
-        };
         match self.action {
             Action::Pan { .. } => None,
             Action::Marquee { additive } => {
@@ -464,10 +444,10 @@ impl Drag {
                 book.selection = selected;
                 Some(Event::Selected)
             }
-            Action::Connect(source) => {
-                drop_target(book).map(|target| connect(book, tool, source, target))
+            Action::Connect(connection) => {
+                let target = Connection::target(view, book, end, inside)?;
+                Some(connection.commit(book, tool, target))
             }
-            Action::Reconnect(e) => drop_target(book).map(|target| e.reconnect(book, target)),
             // Returning to the press point should leave automatic routing intact.
             Action::Edit { before, .. } if self.start.distance(end) < 0.5 => {
                 book.restore(before);
@@ -478,57 +458,6 @@ impl Drag {
                 Err(e) => Event::Error(e),
             }),
         }
-    }
-}
-
-fn connect(book: &mut Book, tool: &mut Tool, source: Anchor, target: Anchor) -> Event {
-    if source.node == target.node {
-        return Event::Error("Choose a different destination node.".into());
-    }
-    let mut link = Link::new(source.node, target.node);
-    link.from_port = source.port;
-    link.to_port = target.port;
-    match book.connect(link) {
-        Ok(()) => {
-            *tool = Tool::Select;
-            Event::Connected
-        }
-        Err(e) => Event::Error(e),
-    }
-}
-
-fn preview(
-    p: &Painter,
-    view: &View,
-    book: &Book,
-    source: Id,
-    port: Option<Pos2>,
-    end: Pos2,
-    reverse: bool,
-) {
-    let d = book.page();
-    let Some(n) = d.node(source) else { return };
-    let target = view
-        .hit(d, end)
-        .filter(|&id| id != source)
-        .and_then(|id| d.node(id));
-    let color = if let Some(node) = target {
-        outline(p, view.rect(node).expand(4.), MINT, 4.);
-        MINT
-    } else {
-        BLUE
-    };
-    let port = port.unwrap_or_else(|| {
-        view.ports(n)
-            .into_iter()
-            .min_by(|a, b| a.distance_sq(end).total_cmp(&b.distance_sq(end)))
-            .unwrap()
-    });
-    line(p, port, end, color, 2.);
-    if reverse {
-        arrow(p, port, port - end, 10., color);
-    } else {
-        arrow(p, end, end - port, 10., color);
     }
 }
 

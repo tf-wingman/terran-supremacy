@@ -93,8 +93,6 @@ impl Handle {
 
 pub(super) struct EdgeHandles {
     id: Id,
-    from: Id,
-    to: Id,
     start: Pos2,
     end: Pos2,
     bend: Pos2,
@@ -110,8 +108,6 @@ impl EdgeHandles {
         let path = geometry::path(page, edge);
         Some(Self {
             id: edge.id,
-            from: edge.from,
-            to: edge.to,
             start: view.at((*path.first()?).into()),
             end: view.at((*path.last()?).into()),
             bend: view.link_handle(page, edge)?,
@@ -141,7 +137,6 @@ impl EdgeHandles {
         Some(Handle::Endpoint(Endpoint {
             edge: self.id,
             source,
-            other: if source { self.to } else { self.from },
             port: if source { self.end } else { self.start },
         }))
     }
@@ -151,7 +146,6 @@ impl EdgeHandles {
 pub(super) struct Endpoint {
     pub edge: Id,
     pub source: bool,
-    pub other: Id,
     pub port: Pos2,
 }
 
@@ -167,9 +161,6 @@ impl Endpoint {
     }
 
     pub(super) fn reconnect(self, book: &mut Book, target: Anchor) -> Event {
-        if self.other == target.node {
-            return Event::Error("Choose a different destination node.".into());
-        }
         if book.page().locked(self.edge) {
             return Event::Error("Unlock this connector before reconnecting it.".into());
         }
