@@ -23,6 +23,7 @@ pub(super) struct Comms {
     pub voice: Voice,
     pub log: VecDeque<(Speaker, String)>,
     pub entry: String,
+    pub focus_entry: bool,
     tools: HashMap<String, (String, &'static str)>,
     targets: dictation::Destinations,
     turn: Option<Turn>,

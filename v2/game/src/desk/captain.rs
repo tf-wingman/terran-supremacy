@@ -56,6 +56,8 @@ impl Desk {
                 pos2(a.left() - w - off, a.center().y - h * 0.52),
                 pos2(a.center().x - w * 0.5, a.top() - h - 51. * s),
                 pos2(a.center().x - w * 0.5, a.bottom() + 38. * s),
+                pos2(a.right() + off, a.bottom() + 15. * s),
+                pos2(a.left() - w - off, a.bottom() + 15. * s),
             ]);
         }
         candidates.extend([
@@ -82,6 +84,10 @@ impl Desk {
             if let Some(f) = focus {
                 score += overlap(r, f.expand(15. * s)) * 80.;
             }
+            if score >= best.0 {
+                continue;
+            }
+            score += self.view.labels_in(body.expand(5. * s)) * 13.;
             for n in &self.book.page().nodes {
                 let hull = self.view.rect(n).expand2(vec2(10., 26.) * s);
                 score += overlap(body, hull) * 5.;
@@ -94,6 +100,27 @@ impl Desk {
             }
         }
         best.1
+    }
+
+    fn captain_site(&self, bounds: Rect, size: Vec2, s: f32) -> Pos2 {
+        // A manually positioned projection stays pinned across navigation.
+        // Temporarily yield to an open dossier or search until it closes.
+        if let Some(origin) = self.companion.pinned {
+            let pinned = clamp_origin(bounds, size, origin);
+            let r = Rect::from_min_size(pinned, size);
+            if !self
+                .panels
+                .hits
+                .iter()
+                .any(|hit| hit.height() > 86. * s && hit.intersects(r))
+            {
+                return pinned;
+            }
+        }
+        if let Some(p) = self.companion.current.filter(|_| self.gesture.active()) {
+            return clamp_origin(bounds, size, p);
+        }
+        self.berth(bounds, size, s)
     }
 
     pub(super) fn captain(&mut self, ui: &mut Ui, screen: Rect, scale: f32) {
@@ -115,13 +142,7 @@ impl Desk {
         if small && self.panels.visible(Side::Inspector) || bounds.height() < size.y + 35. {
             return;
         }
-        let origin = if let Some(p) = self.companion.pinned {
-            clamp_origin(bounds, size, p)
-        } else if let Some(p) = self.companion.current.filter(|_| self.gesture.active()) {
-            p
-        } else {
-            self.berth(bounds, size, s)
-        };
+        let origin = self.captain_site(bounds, size, s);
         self.companion.current = Some(origin);
         let p = ui.painter().clone();
         let foot = Rect::from_min_size(origin + vec2(0., size.y - base * s), vec2(width, base * s));
@@ -374,6 +395,22 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pinned_captain_yields_to_a_dossier_and_returns() {
+        let mut d = Desk::default();
+        let full = rect(0., 0., 1280., 720.);
+        d.frame_page(full);
+        let origin = pos2(1010., 210.);
+        let size = vec2(215., 215.);
+        d.companion.pinned = Some(origin);
+        let chat = rect(910., 62., 355., 610.);
+        d.panels.claim(chat);
+        let temporary = d.captain_site(full, size, 1.);
+        assert!(!chat.intersects(Rect::from_min_size(temporary, size)));
+        d.panels.begin();
+        assert_eq!(d.captain_site(full, size, 1.), origin);
+    }
+
     #[test]
     fn captain_keeps_the_selected_ship_clear_and_both_mics_in_reach() {
         let mut d = Desk::default();

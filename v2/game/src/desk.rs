@@ -152,6 +152,7 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 impl Desk {
     fn inspect(&mut self, panel: Panel) {
         self.panel = panel;
+        self.comms.focus_entry = panel == Panel::Emma;
         self.panels.show(Side::Inspector);
     }
     fn toggle_dossier(&mut self, panel: Panel) {
@@ -235,6 +236,9 @@ impl Desk {
         }
         if ui.input(|i| i.key_pressed(Key::F4)) {
             self.toggle_voice(crate::voice::Mode::Emma, ui.ctx())
+        }
+        if self.comms.focus_entry && self.panels.visible(Side::Inspector) && self.dialog.is_none() {
+            ui.memory_mut(|m| m.request_focus(Id::new("message")));
         }
         self.keys(ui.ctx());
         let full = ui.max_rect();

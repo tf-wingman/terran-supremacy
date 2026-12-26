@@ -47,7 +47,7 @@ impl Desk {
                 .id_salt("draft")
                 .max_height(field.height())
                 .show(ui, |ui| {
-                    ui.add(
+                    let entry = ui.add(
                         TextEdit::multiline(&mut self.comms.entry)
                             .id(message)
                             .hint_text("Message Emma…")
@@ -55,6 +55,9 @@ impl Desk {
                             .desired_rows(2)
                             .desired_width(f32::INFINITY),
                     );
+                    if std::mem::take(&mut self.comms.focus_entry) {
+                        entry.request_focus();
+                    }
                 });
         });
         if icon_button(
