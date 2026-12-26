@@ -244,6 +244,8 @@ fn pan_zoom_scroll_and_hand_back_to_mouse() {
 fn plugin_injects_before_egui_and_restores_the_window_cursor() {
     let mut app = App::new();
     app.init_resource::<Time<Real>>()
+        .add_message::<bevy::input::keyboard::KeyboardInput>()
+        .add_message::<bevy::input::keyboard::KeyboardFocusLost>()
         .add_plugins(ControllerPlugin)
         .add_systems(
             PreUpdate,

@@ -9,6 +9,7 @@ use bevy_egui::{
     EguiContext, EguiInput, EguiPreUpdateSet, EguiPrimaryContextPass, PrimaryEguiContext,
     egui::{self, Color32, Event, Key, PointerButton, Pos2, RawInput, Rect, Stroke, vec2},
 };
+mod chords;
 mod dial;
 mod keyboard;
 
@@ -19,7 +20,9 @@ impl Plugin for ControllerPlugin {
         app.init_resource::<Pad>()
             .add_systems(
                 PreUpdate,
-                read.after(EguiPreUpdateSet::ProcessInput)
+                (chords::preserve, read)
+                    .chain()
+                    .after(EguiPreUpdateSet::ProcessInput)
                     .before(EguiPreUpdateSet::BeginPass),
             )
             .add_systems(EguiPrimaryContextPass, overlay);
