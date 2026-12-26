@@ -12,6 +12,7 @@ mod menus;
 mod mission;
 mod palette;
 mod panels;
+mod preferences;
 use panels::{Panels, Side};
 mod radar;
 mod radio;
@@ -65,6 +66,7 @@ pub struct Desk {
     need_focus: bool,
     last_field: Option<(Id, u64)>,
     form_error: String,
+    preferences: Option<preferences::Settings>,
     soundtrack: usize,
     music: f32,
     effects: f32,
@@ -106,6 +108,7 @@ impl Default for Desk {
             need_focus: false,
             last_field: None,
             form_error: String::new(),
+            preferences: None,
             soundtrack: 0,
             music: crate::audio::DEFAULT_VOLUME[0],
             effects: crate::audio::DEFAULT_VOLUME[1],
@@ -129,6 +132,7 @@ pub fn frame(
     let ctx = contexts.ctx_mut()?;
     if desk.art.is_none() {
         desk.art = Some(Art::init(ctx));
+        desk.load_settings();
         // Start the native score on arrival. Browsers resume their audio
         // context on the first gesture. Neither path opens a microphone.
         #[cfg(not(target_arch = "wasm32"))]
@@ -148,6 +152,9 @@ pub fn frame(
     egui::CentralPanel::default()
         .frame(Frame::NONE.fill(DEEP))
         .show(ctx, |ui| desk.show(ui, &mut pad));
+    if !ctx.input(|i| i.pointer.any_down()) {
+        desk.save_settings();
+    }
     Ok(())
 }
 fn quantity(count: usize, noun: &str) -> String {

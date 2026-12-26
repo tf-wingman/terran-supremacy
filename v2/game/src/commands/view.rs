@@ -1,7 +1,7 @@
 //! Only local settings exposed by the editor. No device or voice controls.
 use super::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 pub enum Track {
     #[serde(rename = "Orbital Dawn")]
     OrbitalDawn,

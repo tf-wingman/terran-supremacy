@@ -438,7 +438,7 @@ fn idle_pointer(ctx: &Context) -> Option<Pos2> {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Sky {
     #[default]
     Orbit,
