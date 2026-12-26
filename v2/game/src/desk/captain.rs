@@ -117,7 +117,11 @@ impl Desk {
                 return pinned;
             }
         }
-        if let Some(p) = self.companion.current.filter(|_| self.gesture.active()) {
+        if let Some(p) = self
+            .companion
+            .current
+            .filter(|_| self.gesture.active() || self.flying())
+        {
             return clamp_origin(bounds, size, p);
         }
         self.berth(bounds, size, s)
@@ -395,6 +399,26 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_focus_flight_holds_the_current_position_until_arrival() {
+        let mut d = Desk::default();
+        let full = rect(0., 0., 1280., 720.);
+        d.frame_page(full);
+        d.time = 1.;
+        let origin = pos2(286., 139.);
+        let size = vec2(212., 218.);
+        d.companion.current = Some(origin);
+        d.focus_flight();
+        assert!(d.flying());
+        d.time += 0.16;
+        d.frame_page(full);
+        assert_eq!(d.captain_site(full, size, 1.), origin);
+        d.time += 0.7;
+        d.frame_page(full);
+        assert!(!d.flying());
+        assert_eq!(d.captain_site(full, size, 1.), d.berth(full, size, 1.));
+    }
+
     #[test]
     fn pinned_captain_yields_to_a_dossier_and_returns() {
         let mut d = Desk::default();
