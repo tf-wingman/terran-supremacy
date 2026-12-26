@@ -157,10 +157,7 @@ impl Voice {
                 audio.interrupt();
                 // A single retry recovers a broken or expired live socket.
                 // Never retry rejected credentials or a failed first handshake.
-                if link.ready
-                    && !link.failed
-                    && !link.retry
-                    && link.mode != Mode::Text
+                if link.can_retry()
                     && let Ok(mut replacement) = Link::connect(link.mode)
                 {
                     let _ = audio.drain();

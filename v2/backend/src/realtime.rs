@@ -30,6 +30,7 @@ type Upstream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Result<T> = std::result::Result<T, &'static str>;
 const TIMEOUT: Duration = Duration::from_secs(12);
 const DISCONNECTED: &str = "Realtime disconnected. Reconnect to continue.";
+const EXPIRED: &str = "Voice session expired. Reconnect to continue.";
 const EDITOR_CLOSED: &str = "Editor disconnected";
 
 #[derive(Deserialize)]
@@ -55,15 +56,14 @@ enum Command {
 
 pub async fn serve(mut socket: WebSocket, dictation: bool) {
     if let Err(text) = session(&mut socket, dictation).await {
-        let _ = timeout(
-            TIMEOUT,
-            socket.send(Message::Text(
-                json!({"type":"error","text":text}).to_string().into(),
-            )),
-        )
-        .await;
+        let frame = Message::Text(terminal_error(text).to_string().into());
+        let _ = timeout(TIMEOUT, socket.send(frame)).await;
     }
     let _ = timeout(TIMEOUT, socket.send(Message::Close(None))).await;
+}
+
+fn terminal_error(text: &'static str) -> Value {
+    json!({"type":"error", "text":text, "retryable":matches!(text, DISCONNECTED | EXPIRED)})
 }
 
 async fn connect(dictation: bool) -> Result<Upstream> {
@@ -112,7 +112,7 @@ fn failure(event: &Value) -> &'static str {
         "rate_limit_exceeded" | "insufficient_quota" => {
             "Check OpenAI usage and quota before reconnecting."
         }
-        "session_expired" => "Voice session expired. Reconnect to continue.",
+        "session_expired" => EXPIRED,
         _ => "OpenAI rejected the Realtime request. Reconnect and retry.",
     }
 }
@@ -339,6 +339,16 @@ mod tests {
             json!({"type":"error","error":{"code":"invalid_api_key","message":"example-secret"}});
         let error = bridge.provider(event, &mut out).unwrap_err();
         assert!(!error.contains("example-secret"));
+        assert_eq!(terminal_error(error)["retryable"], false);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn allow_recovery_only_for_interrupted_or_expired_connections() {
+        let expired = failure(&json!({"error":{"code":"session_expired"}}));
+        assert_eq!(terminal_error(expired)["retryable"], true);
+        assert_eq!(terminal_error(DISCONNECTED)["retryable"], true);
+        let quota = failure(&json!({"error":{"code":"insufficient_quota"}}));
+        assert_eq!(terminal_error(quota)["retryable"], false);
     }
 }

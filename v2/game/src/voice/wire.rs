@@ -32,6 +32,8 @@ enum Notice {
     Interrupt,
     Error {
         text: String,
+        #[serde(default)]
+        retryable: bool,
     },
 }
 
@@ -183,13 +185,28 @@ impl Link {
         }
     }
 
+    pub fn can_retry(&self) -> bool {
+        self.ready
+            && !self.failed
+            && self.draining.is_none()
+            && self.mode != Mode::Text
+            && (!self.retry || self.opened.elapsed() >= Duration::from_secs(60))
+    }
+
     fn notice(&mut self, n: Notice, audio: &mut crate::audio::Audio, events: &mut Vec<Event>) {
         match n {
             Notice::Ready => {
                 self.ready = true;
                 self.status = "Ready".into();
             }
-            Notice::Error { text } => {
+            Notice::Error {
+                retryable: true, ..
+            } if self.can_retry() => {
+                // The gateway closes after this event. The next connection
+                // starts with a fresh context, never a replay of a command.
+                self.status = "Reconnecting".into();
+            }
+            Notice::Error { text, .. } => {
                 self.failed = true;
                 self.status = "Error".into();
                 events.push(Event::Error(text));
@@ -208,7 +225,10 @@ impl Link {
                 events.retain(|event| !matches!(event, Event::Call { .. }));
                 self.status = "Ready".into();
             }
-            Notice::Status { text } if !self.interrupted => self.status = text,
+            Notice::Status { text } if !self.interrupted => {
+                self.failed = false;
+                self.status = text;
+            }
             Notice::Emma { text } if !self.interrupted && self.mode != Mode::Dictate => {
                 events.push(Event::Emma(text))
             }
