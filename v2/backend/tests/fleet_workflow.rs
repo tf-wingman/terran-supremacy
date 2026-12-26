@@ -15,7 +15,7 @@ use reqwest::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
 use station::{
-    Id, Library, Provider,
+    Diagram, Id, Kind, Library, Node, Provider,
     fleet::{Approval, Documents, Phase, RequestPlan, Run},
 };
 use std::time::Duration;
@@ -85,11 +85,87 @@ async fn cancel_in_flight(editor: &Editor, request: &RequestPlan, turns: &mut Tu
     Ok(())
 }
 
+// A second scope may plan concurrently against the old release. Approval
+// must wait for the active build and then reject the obsolete baseline.
+async fn concurrent_plan(
+    editor: &Editor,
+    library: &mut Library,
+    turns: &mut Turns,
+) -> Result<Approval> {
+    let mut detail = Diagram::new("Unrelated detail");
+    detail.nodes.push(Node::new(Kind::App, 0., 0.));
+    detail.locked = true;
+    let diagram = detail.id;
+    library.projects[0].diagrams.push(detail);
+    library.revision = editor.post("library", library).await?;
+    let request = RequestPlan {
+        revision: library.revision,
+        diagram,
+        selection: vec![],
+        instruction: "Describe the second page".into(),
+        provider: Provider::OpenCode,
+    };
+    let job: Run = editor.post("plan", &request).await?;
+    assert_eq!(job.baseline, None);
+    let planning = turn(turns, job.id, Phase::Planning).await?;
+    assert_eq!(planning.run.provider, Provider::OpenCode);
+    planning.reply.send(json!(documents())).unwrap();
+    editor.wait(job.id, Phase::Review, LIMIT).await?;
+    let approval = Approval {
+        id: job.id,
+        documents: documents(),
+    };
+    editor.conflict("approve", &approval).await?;
+    Ok(approval)
+}
+
+async fn revise(
+    editor: &Editor,
+    request: &RequestPlan,
+    turns: &mut Turns,
+    first: &Run,
+) -> Result<()> {
+    let old = editor.verify_page(first).await?;
+    let job: Run = editor.post("plan", request).await?;
+    assert_eq!(job.baseline, Some(first.id));
+    let planning = turn(turns, job.id, Phase::Planning).await?;
+    // The worker gets the exact prior sources without archived directives.
+    assert_eq!(
+        planning.code,
+        vec![
+            ("index.html".into(), old.clone()),
+            ("style.css".into(), "p{color:navy}".into())
+        ]
+    );
+    planning.reply.send(json!(documents())).unwrap();
+    editor.wait(job.id, Phase::Review, LIMIT).await?;
+    let approval = Approval {
+        id: job.id,
+        documents: documents(),
+    };
+    editor.post::<Run>("approve", &approval).await?;
+    let build = turn(turns, job.id, Phase::Building).await?;
+    assert_eq!(build.code, planning.code);
+    let new = "<p>Orbit 2</p>";
+    build
+        .reply
+        .send(
+            json!({"summary":"Changed the counter", "files":[{"path":"index.html","content":new}]}),
+        )
+        .unwrap();
+    let released = editor.wait(job.id, Phase::Complete, LIMIT).await?;
+    assert_eq!(released.files, ["index.html"]);
+    assert_eq!(editor.file(job.id, "style.css").await?, "p{color:navy}");
+    assert_eq!(editor.verify_page(&released).await?, new);
+    assert_eq!(editor.verify_page(first).await?, old);
+    Ok(())
+}
+
 #[sqlx::test]
 #[ignore = "requires PostgreSQL 18 DATABASE_URL with CREATEDB, no models"]
 async fn workflow(pool: PgPool) -> Result<()> {
     let mut turns = assignment::subscribe();
-    let (editor, mut library, request) = Editor::start(pool, Provider::Codex).await?;
+    let (editor, mut library, mut request) = Editor::start(pool, Provider::Codex).await?;
     let mut invalid = request.clone();
     invalid.revision -= 1;
     editor.conflict("plan", &invalid).await?;
@@ -144,14 +220,14 @@ async fn workflow(pool: PgPool) -> Result<()> {
     let mut unlocked = library.clone();
     unlocked.projects[0].diagrams[0].nodes[0].locked = false;
     editor.conflict("library", &unlocked).await?;
-    library.projects[0]
-        .diagrams
-        .push(station::Diagram::new("Unrelated detail"));
-    library.revision = editor.post("library", &library).await?;
+    let obsolete = concurrent_plan(&editor, &mut library, &mut turns).await?;
     let html = "<p>Orbit 1</p>";
     build
         .reply
-        .send(json!({"summary":"Added a counter","files":[{"path":"index.html","content":html}]}))
+        .send(json!({"summary":"Added a counter","files":[
+            {"path":"index.html","content":html},
+            {"path":"style.css","content":"p{color:navy}"}
+        ]}))
         .unwrap();
     let complete = editor.wait(run.id, Phase::Complete, LIMIT).await?;
     assert_eq!(complete.approved_at, build.run.approved_at);
@@ -165,6 +241,11 @@ async fn workflow(pool: PgPool) -> Result<()> {
         );
     }
     assert_eq!(editor.get::<Library>("library").await?, library);
+    editor.conflict("approve", &obsolete).await?;
+    let cancelled: Run = editor.post(&format!("cancel/{}", obsolete.id), &()).await?;
+    assert_eq!(cancelled.approved_at, None);
+    request.revision = library.revision;
+    revise(&editor, &request, &mut turns, &complete).await?;
     assert!(turns.try_recv().is_err());
     Ok(())
 }
