@@ -1,4 +1,5 @@
 use super::*;
+use crate::net::Net;
 use station::{Project, examples};
 
 fn load(remote: Library) -> (Sync, Book) {
@@ -122,6 +123,7 @@ fn an_edit_before_first_connection_cannot_overwrite_a_real_project() {
     state.poll(&mut b, 1., false, false, &mut vec![]);
     assert_eq!(b.page().name, "After reload");
     assert_eq!(state.status(), "Conflict");
+    assert!(state.copy_candidates(&b).is_none());
 }
 
 #[test]
@@ -216,6 +218,7 @@ fn delete_against_edit_conflicts_in_both_directions() {
             host.projects.remove(0);
         }
         assert_conflict(&mut state, &mut b, host);
+        assert!(state.copy_candidates(&b).is_none());
     }
 }
 
@@ -255,6 +258,7 @@ fn stale_revisions_and_active_scope_changes_are_never_rebased() {
         }
         b.add_project(Project::new("Local")).unwrap();
         assert_conflict(&mut state, &mut b, host);
+        assert!(state.copy_candidates(&b).is_none());
     }
 }
 
@@ -310,4 +314,77 @@ fn deletion_cannot_orphan_a_new_detail_reference() {
     b.edit(|b| b.page_mut().nodes[0].detail = Some(removed.id))
         .unwrap();
     assert_conflict(&mut state, &mut b, host);
+}
+
+#[test]
+fn explicit_recovery_keeps_originals_and_rekeys_only_changed_projects() {
+    let mut host = examples::library();
+    host.projects[0].diagrams[2].locked = true;
+    let assigned = host.projects[0].diagrams[2].id;
+    let (sync, mut b) = load(host.clone());
+    b.protected
+        .push(station::fleet::Brief::capture(&host, assigned, &[]).unwrap());
+    let mut net = Net {
+        sync,
+        ..Default::default()
+    };
+    rename(&mut b, "Local");
+    assert!(!net.can_save_conflict_copies(&b));
+    host.revision += 1;
+    host.projects[0].diagrams[0].name = "Host".into();
+    assert_conflict(&mut net.sync, &mut b, host.clone());
+    assert!(net.can_save_conflict_copies(&b));
+
+    // Include work done since the conflict, and keep the open detail page.
+    b.add_project(Project::new("é".repeat(128))).unwrap();
+    b.open(host.projects[0].diagrams[1].id);
+    rename(&mut b, "Local detail");
+    assert_eq!(net.save_conflict_copies(&mut b), Ok(2));
+    assert_eq!(net.events, [Event::Loaded]);
+    assert_eq!(net.status(), "Unsaved");
+    assert!(net.sync.refresh && !net.synced(&b));
+    assert_eq!(b.data.projects.len(), 4);
+    assert_eq!(&b.data.projects[..2], &host.projects);
+    assert_eq!(b.project().name, "Atlas Commerce (local copy)");
+    assert_eq!(b.page().name, "Local detail");
+    let master = &b.project().diagrams[0];
+    assert_eq!(master.name, "Local");
+    assert_eq!(master.nodes[2].detail, Some(b.page().id));
+    assert!(b.protected[0].protected(&b.data));
+    assert_ne!(assigned, b.project().diagrams[2].id);
+    b.data.validate().unwrap(); // Unique graph IDs and valid link endpoints.
+    assert!(!b.can_undo() && !b.can_redo());
+    assert!(net.save_conflict_copies(&mut b).is_err());
+
+    // A newer host edit while the operator decided must also survive.
+    host.revision += 1;
+    host.projects[0].diagrams[0].name = "Newer host".into();
+    net.sync.reconcile(&mut b, host.clone(), &mut vec![]);
+    assert_eq!(&b.data.projects[..2], &host.projects);
+    assert_eq!(b.page().name, "Local detail");
+}
+
+#[test]
+fn recovery_rechecks_changes_before_replacing_any_state() {
+    let (sync, mut b) = load(examples::library());
+    let mut net = Net {
+        sync,
+        ..Default::default()
+    };
+    let mut host = b.data.clone();
+    host.revision += 1;
+    host.projects[0].diagrams[0].name = "Host".into();
+    rename(&mut b, "Local");
+    assert_conflict(&mut net.sync, &mut b, host);
+    assert!(net.can_save_conflict_copies(&b));
+    b.remove_page(true).unwrap();
+    let before = b.data.clone();
+    assert!(net.save_conflict_copies(&mut b).is_err());
+    assert_eq!(b.data, before);
+    assert_eq!(net.status(), "Conflict");
+    b.undo(false).unwrap();
+    assert_eq!(b.page().name, "Local");
+    assert!(net.can_save_conflict_copies(&b));
+    net.reload();
+    assert!(net.save_conflict_copies(&mut b).is_err());
 }

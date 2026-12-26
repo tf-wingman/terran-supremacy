@@ -2,6 +2,7 @@
 //! Have at most one library request in flight and retain the exact body of
 //! an unacknowledged write until it can be compared to a fresh snapshot.
 mod merge;
+mod recovery;
 
 use super::{
     Event, Run,
@@ -24,7 +25,7 @@ pub struct Sync {
     download: Option<Pending<Library>>,
     offline: bool,
     rejected: bool,
-    conflict: bool,
+    conflict: Option<Library>,
     editing: bool,
 }
 
@@ -34,7 +35,7 @@ impl Sync {
             "Offline"
         } else if self.reload.is_some() {
             "Loading"
-        } else if self.conflict {
+        } else if self.conflict.is_some() {
             "Conflict"
         } else if self.rejected {
             "Save failed"
@@ -50,7 +51,7 @@ impl Sync {
     }
 
     pub fn blocked(&self) -> bool {
-        self.offline || self.conflict || self.rejected
+        self.offline || self.conflict.is_some() || self.rejected
     }
 
     pub fn set_active(&mut self, book: &mut Book, runs: &[Run]) {
@@ -145,7 +146,10 @@ impl Sync {
                 Err(error) => self.disconnect(now, error, events),
             }
         }
-        if self.download.is_some() || now < self.retry || (self.conflict && self.reload.is_none()) {
+        if self.download.is_some()
+            || now < self.retry
+            || (self.conflict.is_some() && self.reload.is_none())
+        {
             return;
         }
         if self.refresh || self.confirmed.is_none() {
@@ -202,7 +206,7 @@ impl Sync {
                 && remote.revision > base.revision
                 && book.rebase(|local| merge::projects(base, local, &remote))
             {
-                self.conflict = false;
+                self.conflict = None;
                 self.rejected = false;
                 if book.data.projects == remote.projects {
                     self.saved = book.serial;
@@ -217,14 +221,17 @@ impl Sync {
                     .as_ref()
                     .is_some_and(|l| remote.revision <= l.revision)
             {
-                self.conflict = true;
-                events.push(Event::Error(
-                    "Host changed. Local edits kept. Use Export project JSON for each changed project before Reload from host.".into(),
-                ));
+                self.conflict = Some(remote);
+                let message = if self.copy_candidates(book).is_some() {
+                    "Host changed. Use Keep local copies to preserve both versions, or Export project JSON before Reload from host."
+                } else {
+                    "Host changed. Local edits kept. Use Export project JSON for each changed project before Reload from host."
+                };
+                events.push(Event::Error(message.into()));
                 return;
             }
         }
-        self.conflict = false;
+        self.conflict = None;
         self.rejected = false;
         self.saved = book.serial;
         self.confirmed = Some(remote.clone());
