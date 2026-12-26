@@ -53,13 +53,17 @@ impl Net {
     }
 
     pub(super) fn poll_fleet(&mut self, book: &mut Book, invalid: bool, events: &mut Vec<Event>) {
-        if self.sync.blocked() && !self.fleet.plans.is_empty() {
-            self.fleet.plans.clear();
-            events.push(Event::Error(
-                "Plan not sent. Save the diagram and request the plan again.".into(),
-            ));
-        } else if self.synced(book) && !self.fleet.plans.is_empty() {
-            self.fleet.dispatch(book, self.now);
+        if !self.fleet.plans.is_empty() {
+            // Our own save acknowledgement advances the revision in place.
+            // Loaded means another snapshot replaced what the user saw.
+            if events.contains(&Event::Loaded) || self.sync.blocked() {
+                self.fleet.plans.clear();
+                events.push(Event::Error(
+                    "Plan not sent. Review the saved diagram and request the plan again.".into(),
+                ));
+            } else if self.synced(book) {
+                self.fleet.dispatch(book, self.now);
+            }
         }
         let fleet = &mut self.fleet;
         fleet.refresh |= invalid;

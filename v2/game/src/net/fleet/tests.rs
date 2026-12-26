@@ -45,21 +45,28 @@ fn stale_refresh_cannot_overwrite_an_action_and_finished_runs_release_scopes() {
 }
 
 #[test]
-fn queue_waits_for_a_confirmed_revision_and_explicit_reload_drops_it() {
+fn queue_waits_for_a_saved_revision_and_drops_on_reload_or_remote_replacement() {
     let mut net = Net::default();
     let mut b = Book::new(examples::library());
-    net.plan(RequestPlan {
+    let request = RequestPlan {
         revision: 0,
         diagram: b.page().id,
         selection: vec![],
         instruction: "Draft plan".into(),
         provider: Provider::OpenCode,
-    });
+    };
+    net.plan(request.clone());
     net.poll_fleet(&mut b, false, &mut vec![]);
     assert_eq!(net.fleet.plans.len(), 1);
     assert!(net.fleet.writes.is_empty());
     net.reload();
     assert!(net.fleet.plans.is_empty());
+
+    net.plan(request);
+    let mut events = vec![Event::Loaded];
+    net.poll_fleet(&mut b, false, &mut events);
+    assert!(matches!(events.last(), Some(Event::Error(_))));
+    assert!(net.fleet.plans.is_empty() && net.fleet.writes.is_empty());
 }
 
 #[test]
