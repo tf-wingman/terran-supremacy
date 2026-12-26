@@ -328,6 +328,43 @@ mod tests {
     }
 
     #[test]
+    fn only_dictation_reports_turn_timing_to_the_editor() {
+        for dictation in [true, false] {
+            let mut bridge = Bridge {
+                dialogue: (!dictation).then(|| Dialogue::new(&[])),
+                ..Bridge::default()
+            };
+            let mut out = vec![];
+            for event in [
+                json!({"type":"input_audio_buffer.speech_started","item_id":"a","audio_start_ms":717}),
+                json!({"type":"input_audio_buffer.committed","item_id":"a"}),
+                json!({"type":"conversation.item.input_audio_transcription.completed",
+                    "item_id":"a","transcript":"Use Postgres."}),
+            ] {
+                bridge.provider(event, &mut out).unwrap();
+            }
+            let transcript = out
+                .iter()
+                .find_map(|e| match e {
+                    Editor(v) if v["type"] == "user" => Some(v),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(transcript["text"], "Use Postgres.");
+            if dictation {
+                assert_eq!(transcript["item_id"], "a");
+                assert_eq!(transcript["audio_start_ms"], 717);
+                assert_eq!(
+                    transcript["prefix_padding_ms"],
+                    settings::DICTATION_PREFIX_MS
+                );
+            } else {
+                assert_eq!(transcript, &json!({"type":"user","text":"Use Postgres."}));
+            }
+        }
+    }
+
+    #[test]
     fn rejects_partial_pcm_and_malformed_commands() {
         let mut bridge = Bridge::default();
         let mut out = vec![];
