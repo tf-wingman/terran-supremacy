@@ -104,6 +104,19 @@ impl Gesture {
         book: &mut Book,
         tool: &mut Tool,
     ) -> Vec<Event> {
+        self.frame_masked(ui, view, book, tool, false)
+    }
+
+    /// Pass `blocked` when a HUD element shares the canvas's egui layer
+    /// and covers the pointer, including while the canvas owns a drag.
+    pub fn frame_masked(
+        &mut self,
+        ui: &mut Ui,
+        view: &mut View,
+        book: &mut Book,
+        tool: &mut Tool,
+        blocked: bool,
+    ) -> Vec<Event> {
         let mut events = Vec::new();
         // Early returns (lost focus, overlays and drags) interrupt camera motion.
         let wheel = self.wheel.take();
@@ -164,6 +177,20 @@ impl Gesture {
             self.cancel(book);
             if escape {
                 *tool = Tool::Select;
+            }
+            return events;
+        }
+        // Keep capture when crossing an instrument. Freeze the transform,
+        // and roll it back if the pointer is released over the instrument.
+        let covered = !response.contains_pointer()
+            && ui
+                .ctx()
+                .pointer_latest_pos()
+                .is_some_and(|p| view.area.contains(p));
+        if blocked || covered {
+            if self.active() && !response.dragged() {
+                self.cancel(book);
+                ui.ctx().request_repaint();
             }
             return events;
         }

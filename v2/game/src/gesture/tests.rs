@@ -14,6 +14,7 @@ struct Canvas {
     book: Book,
     modifiers: Modifiers,
     preview: Option<Vec<Pos2>>,
+    blocked: bool,
 }
 
 impl Canvas {
@@ -39,6 +40,7 @@ impl Canvas {
             }),
             modifiers: Modifiers::default(),
             preview: None,
+            blocked: false,
         };
         canvas.frame(vec![]); // register the widget before the first pointer event
         canvas
@@ -54,10 +56,13 @@ impl Canvas {
         let mut out = vec![];
         let output = self.ctx.run(raw, |ctx| {
             CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
-                out.extend(
-                    self.input
-                        .frame(ui, &mut self.view, &mut self.book, &mut self.tool),
-                );
+                out.extend(self.input.frame_masked(
+                    ui,
+                    &mut self.view,
+                    &mut self.book,
+                    &mut self.tool,
+                    self.blocked,
+                ));
             });
         });
         self.preview = output.shapes.into_iter().find_map(|s| match s.shape {
@@ -334,6 +339,41 @@ fn wheel_momentum_cannot_cross_a_dialog_or_an_edit() {
     assert_eq!(c.button(end, Primary, false), [Event::Connected]);
     c.frame(vec![]);
     assert_eq!(c.view.scale, scale);
+}
+
+#[test]
+fn hud_blocks_clicks_wheel_and_drops_but_allows_crossing() {
+    let mut c = Canvas::new();
+    let source = c.rect(0).center();
+    let panel = c.rect(1).center();
+    let original = c.book.page().clone();
+    c.blocked = true;
+    assert!(c.click(panel).is_empty());
+    c.frame(vec![wheel(120.)]);
+    c.blocked = false;
+    c.frame(vec![Input::PointerMoved(source)]);
+    assert_eq!(c.view.scale, 1.);
+    for drop_on_panel in [true, false] {
+        c.blocked = false;
+        let offset = source + vec2(30., 0.);
+        c.button(source, Primary, true);
+        c.frame(vec![Input::PointerMoved(offset)]);
+        c.blocked = true;
+        c.frame(vec![Input::PointerMoved(panel)]);
+        assert!(c.input.active());
+        assert_eq!(c.rect(0).center(), offset);
+        c.blocked = drop_on_panel;
+        if drop_on_panel {
+            assert!(c.button(panel, Primary, false).is_empty());
+            assert_eq!(c.book.page(), &original);
+            assert_eq!(c.book.serial, 0);
+        } else {
+            let end = panel + vec2(140., 60.);
+            assert_eq!(c.button(end, Primary, false), [Event::Moved]);
+            assert_eq!(c.rect(0).center(), end);
+        }
+        assert!(!c.input.active());
+    }
 }
 
 #[test]
