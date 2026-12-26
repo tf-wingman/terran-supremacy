@@ -4,28 +4,42 @@ use super::*;
 
 fn shortcut(i: &InputState) -> Option<Act> {
     use Act::*;
-    use editor::gesture::Tool as T;
-    let key = |k| i.key_pressed(k);
+    // A key and both modifiers can arrive and be released in one slow frame.
+    // Read the chord attached to each press, even if all keys are now up.
     for ev in &i.events {
         match ev {
             Event::Key {
-                key: Key::Z,
+                key,
                 pressed: true,
-                repeat: false,
+                repeat,
                 modifiers,
                 ..
-            } if !modifiers.any() && !i.modifiers.any() => return Some(Focus),
+            } => {
+                if let Some(action) = binding(*key, *modifiers, *repeat) {
+                    return Some(action);
+                }
+            }
             Event::Copy => return Some(Copy),
             Event::Cut => return Some(Cut),
             Event::Paste(_) => return Some(Paste),
             _ => {}
         }
     }
-    if i.modifiers.alt {
+    None
+}
+
+fn binding(pressed: Key, modifiers: Modifiers, repeat: bool) -> Option<Act> {
+    use Act::*;
+    use editor::gesture::Tool as T;
+    let key = |k| pressed == k;
+    if !repeat && !modifiers.any() && key(Key::Z) {
+        return Some(Focus);
+    }
+    if modifiers.alt {
         return None;
     }
-    if i.modifiers.command {
-        let shift = i.modifiers.shift;
+    if modifiers.command {
+        let shift = modifiers.shift;
         for (k, act) in [
             (Key::Z, if shift { Redo } else { Undo }),
             (Key::Y, Redo),
@@ -75,6 +89,17 @@ fn shortcut(i: &InputState) -> Option<Act> {
     }
 }
 
+fn tapped(ctx: &Context, k: Key) -> bool {
+    ctx.input(|i| {
+        i.events.iter().any(|event| {
+            matches!(
+                event, Event::Key { key, pressed: true, repeat: false, modifiers, .. }
+                if *key == k && !modifiers.any()
+            )
+        })
+    })
+}
+
 impl Desk {
     pub(super) fn keys(&mut self, ctx: &Context) {
         if self.dialog.is_some()
@@ -85,7 +110,7 @@ impl Desk {
         {
             return;
         }
-        if ctx.input(|i| !i.modifiers.any() && i.key_pressed(Key::Q)) {
+        if tapped(ctx, Key::Q) {
             self.launch_wheel(
                 true,
                 ctx.pointer_hover_pos()
@@ -94,11 +119,11 @@ impl Desk {
             );
             return;
         }
-        if ctx.input(|i| !i.modifiers.any() && i.key_pressed(Key::E)) {
+        if tapped(ctx, Key::E) {
             self.toggle_dossier(Panel::Properties);
             return;
         }
-        if ctx.input(|i| !i.modifiers.any() && i.key_pressed(Key::M)) {
+        if tapped(ctx, Key::M) {
             self.act(if self.view.flat {
                 Act::Orbit
             } else {
@@ -106,7 +131,7 @@ impl Desk {
             });
             return;
         }
-        if ctx.input(|i| i.key_pressed(Key::F10)) {
+        if tapped(ctx, Key::F10) {
             self.panels.close();
             self.panels.quiet ^= true;
             self.audio.cue(Cue::Servo);
@@ -174,6 +199,32 @@ mod tests {
             |ctx| out = ctx.input(shortcut),
         );
         out
+    }
+    #[test]
+    fn fast_project_shortcut_never_arms_a_note_when_control_is_released() {
+        let mut desk = Desk::default();
+        let keys = [true, false].map(|pressed| Event::Key {
+            key: Key::N,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: if pressed {
+                Modifiers::COMMAND | Modifiers::SHIFT
+            } else {
+                Modifiers::NONE
+            },
+        });
+        let _ = Context::default().run(
+            RawInput {
+                modifiers: Modifiers::NONE,
+                events: keys.to_vec(),
+                ..Default::default()
+            },
+            |ctx| desk.keys(ctx),
+        );
+        assert!(desk.dialog == Some(Dialog::Name(Name::NewProject)));
+        assert!(desk.tool == Tool::Select);
+        assert!(binding(Key::Z, Modifiers::NONE, true).is_none());
     }
     #[test]
     fn command_chords_are_distinct_from_tools() {
