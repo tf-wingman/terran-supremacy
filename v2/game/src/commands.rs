@@ -271,6 +271,27 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             if instruction.len() > 8192 || instruction.contains('\0') {
                 return Err("Use an instruction of at most 8192 bytes.".into());
             }
+            // Reject overlaps before the desk locks a wider scope. A pair of
+            // selected endpoints also assigns the connector between them.
+            let ids = if all {
+                vec![]
+            } else {
+                book.page().scope(&book.selection)
+            };
+            if runs.iter().any(|r| {
+                r.phase.active()
+                    && r.brief.diagram.id == book.page().id
+                    && (all
+                        || r.brief.selection.is_empty()
+                        || r.brief
+                            .selection
+                            .iter()
+                            .any(|id| ids.binary_search(id).is_ok()))
+            }) {
+                return Err(
+                    "Part of this scope already has an active assignment. Check Fleet.".into(),
+                );
+            }
             return Ok(Effect::Plan {
                 provider,
                 all,
@@ -809,6 +830,27 @@ mod tests {
             directory: Some("internal".into()),
             preview: Some("internal".into()),
         }
+    }
+
+    #[test]
+    fn assigned_connector_blocks_overlapping_plans_but_keeps_other_items_available() {
+        let mut b = pair();
+        b.lock(false, true).unwrap();
+        let mut run = release(&b, &b.selection);
+        run.phase = Phase::Planning;
+        let runs = [run];
+        let mut plan = json!({"scope":"diagram","provider":"Codex","instruction":"Draft a spec"});
+        assert!(apply(&mut b, &runs, "plan", plan.clone()).is_err());
+        plan["scope"] = json!("selection");
+        call(&mut b, "select", json!({"items":["API","DB"]}));
+        assert!(apply(&mut b, &runs, "plan", plan.clone()).is_err());
+        call(&mut b, "select", json!({"items":["DB"]}));
+        assert!(matches!(
+            apply(&mut b, &runs, "plan", plan),
+            Ok(Effect::Plan { all: false, .. })
+        ));
+        assert!(!b.page().locked);
+        assert!(!b.page().nodes[0].locked);
     }
 
     #[test]
