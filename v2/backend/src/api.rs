@@ -103,6 +103,7 @@ pub fn router(fleet: Fleet, port: u16) -> Router {
         .route("/api/library",get(library).post(save))
         .route("/api/runs",get(runs))
         .route("/api/plan",post(plan))
+        .route("/api/replan/{id}",post(replan))
         .route("/api/approve",post(approve))
         .route("/api/cancel/{id}",post(cancel))
         .route("/api/export/{diagram}/{format}",get(export))
@@ -135,6 +136,13 @@ async fn runs(State(f): State<Fleet>) -> Reply<Vec<run_store::ListedRun>> {
 }
 async fn plan(State(f): State<Fleet>, Json(request): Json<RequestPlan>) -> Reply<Run> {
     Ok(Json(f.request(request).await?))
+}
+async fn replan(
+    State(f): State<Fleet>,
+    Path(id): Path<Id>,
+    Json(request): Json<RequestPlan>,
+) -> Reply<Run> {
+    Ok(Json(f.replan(id, request).await?))
 }
 async fn approve(State(f): State<Fleet>, Json(request): Json<Approval>) -> Reply<Run> {
     Ok(Json(f.approve(request).await?))

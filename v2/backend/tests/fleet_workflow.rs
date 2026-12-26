@@ -34,6 +34,14 @@ async fn turn(turns: &mut Turns, id: Id, phase: Phase) -> Result<assignment::Tur
 }
 
 impl Editor {
+    async fn stale(&self, id: Id) -> Result<bool> {
+        let runs: Vec<serde_json::Value> = self.get("runs").await?;
+        runs.iter()
+            .find(|run| run["id"] == json!(id))
+            .and_then(|run| run["stale"].as_bool())
+            .context("Missing baseline status")
+    }
+
     async fn conflict(&self, route: &str, data: &impl serde::Serialize) -> Result<()> {
         assert_eq!(
             self.send(route, data).await?.status(),
@@ -111,12 +119,102 @@ async fn concurrent_plan(
     assert_eq!(planning.run.provider, Provider::OpenCode);
     planning.reply.send(json!(documents())).unwrap();
     editor.wait(job.id, Phase::Review, LIMIT).await?;
+    assert!(!editor.stale(job.id).await?);
     let approval = Approval {
         id: job.id,
         documents: documents(),
     };
     editor.conflict("approve", &approval).await?;
     Ok(approval)
+}
+
+async fn replan(
+    editor: &Editor,
+    turns: &mut Turns,
+    revision: i64,
+    obsolete: Approval,
+    release: &Run,
+) -> Result<()> {
+    let old = editor.wait(obsolete.id, Phase::Review, LIMIT).await?;
+    assert!(editor.stale(old.id).await?);
+    editor.conflict("approve", &obsolete).await?;
+    let route = format!("replan/{}", old.id);
+    let request = RequestPlan {
+        revision,
+        diagram: old.brief.diagram.id,
+        selection: old.brief.selection.clone(),
+        instruction: "Revisit the counter using the published code".into(),
+        provider: Provider::Codex,
+    };
+    // Each invalid request must leave the original proposal available.
+    let mut invalid = request.clone();
+    invalid.revision -= 1;
+    editor.conflict(&route, &invalid).await?;
+    invalid = request.clone();
+    invalid.selection = vec![old.brief.diagram.nodes[0].id];
+    editor.conflict(&route, &invalid).await?;
+    invalid.diagram = release.brief.diagram.id;
+    invalid.selection = release.brief.selection.clone();
+    editor.conflict(&route, &invalid).await?;
+    assert_eq!(editor.wait(old.id, Phase::Review, LIMIT).await?, old);
+    assert!(turns.try_recv().is_err());
+
+    let next: Run = editor.post(&route, &request).await?;
+    assert_eq!(next.phase, Phase::Planning);
+    assert_eq!(next.provider, request.provider);
+    assert_eq!(next.instruction, request.instruction);
+    assert_eq!(next.baseline, Some(release.id));
+    assert!(next.approved_at.is_none() && next.documents.is_none());
+    let archived = editor.wait(old.id, Phase::Cancelled, LIMIT).await?;
+    assert_eq!(archived.documents, old.documents);
+    assert!(archived.approved_at.is_none() && archived.progress.contains(&next.id.to_string()));
+    assert!(!editor.stale(old.id).await?);
+    editor.conflict(&route, &request).await?;
+    editor.conflict("approve", &obsolete).await?;
+    let route = format!("replan/{}", next.id);
+    editor.conflict(&route, &request).await?;
+    let planning = turn(turns, next.id, Phase::Planning).await?;
+    assert!(
+        planning
+            .code
+            .iter()
+            .any(|(path, text)| path == "index.html" && text.contains("Orbit 1"))
+    );
+    let mut revised = documents();
+    revised.plan = "Use the latest published counter".into();
+    planning.reply.send(json!(revised)).unwrap();
+    let review = editor.wait(next.id, Phase::Review, LIMIT).await?;
+    assert!(!editor.stale(next.id).await?);
+    assert_eq!(review.approved_at, None);
+    let mut approval = Approval {
+        id: next.id,
+        documents: documents(),
+    };
+    editor.conflict("approve", &approval).await?;
+    assert!(turns.try_recv().is_err());
+
+    // Only one competing client may leave this review. The winning command
+    // determines whether a new planning turn or an approved build may run.
+    approval.documents = revised;
+    let (approve, replace) = tokio::try_join!(
+        editor.send("approve", &approval),
+        editor.send(&route, &request)
+    )?;
+    let (winner, expected) = match (approve.status(), replace.status()) {
+        (StatusCode::OK, StatusCode::CONFLICT) => (approve, Phase::Building),
+        (StatusCode::CONFLICT, StatusCode::OK) => (replace, Phase::Planning),
+        statuses => anyhow::bail!("Unexpected approval and replan results {statuses:?}"),
+    };
+    let run = winner.json::<Run>().await?;
+    assert_eq!(run.approved_at.is_some(), expected == Phase::Building);
+    assert_eq!(run.id == next.id, expected == Phase::Building);
+    let mut work = turn(turns, run.id, expected).await?;
+    editor
+        .post::<Run>(&format!("cancel/{}", run.id), &())
+        .await?;
+    timeout(LIMIT, work.reply.closed()).await?;
+    assert!(turns.try_recv().is_err());
+    Ok(())
 }
 
 async fn revise(
@@ -241,10 +339,8 @@ async fn workflow(pool: PgPool) -> Result<()> {
         );
     }
     assert_eq!(editor.get::<Library>("library").await?, library);
-    editor.conflict("approve", &obsolete).await?;
-    let cancelled: Run = editor.post(&format!("cancel/{}", obsolete.id), &()).await?;
-    assert_eq!(cancelled.approved_at, None);
     request.revision = library.revision;
+    replan(&editor, &mut turns, library.revision, obsolete, &complete).await?;
     revise(&editor, &request, &mut turns, &complete).await?;
     assert!(turns.try_recv().is_err());
     Ok(())

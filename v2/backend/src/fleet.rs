@@ -53,6 +53,14 @@ impl Fleet {
         Ok(version)
     }
     pub async fn request(&self, request: RequestPlan) -> Result<Run> {
+        self.schedule(request, None).await
+    }
+
+    pub async fn replan(&self, id: Id, request: RequestPlan) -> Result<Run> {
+        self.schedule(request, Some(id)).await
+    }
+
+    async fn schedule(&self, request: RequestPlan, replace: Option<Id>) -> Result<Run> {
         ensure!(
             request.instruction.len() <= 8192 && !request.instruction.contains('\0'),
             "Direction is too long or invalid"
@@ -65,7 +73,25 @@ impl Fleet {
         );
         let brief = Brief::capture(&library, request.diagram, &request.selection)
             .map_err(anyhow::Error::msg)?;
-        let active = db::active(&mut tx).await?;
+        let mut active = db::active(&mut tx).await?;
+        let previous = if let Some(id) = replace {
+            let index = active
+                .iter()
+                .position(|run| {
+                    run.id == id && run.phase == Phase::Review && run.approved_at.is_none()
+                })
+                .context("Only a pending review can be replanned.")?;
+            let old = active.swap_remove(index);
+            ensure!(
+                old.brief.diagram.id == brief.diagram.id
+                    && old.brief.selection == brief.selection
+                    && old.brief.protected(&library),
+                "Replan the same locked diagram or selection."
+            );
+            Some(old)
+        } else {
+            None
+        };
         ensure!(
             !active.iter().any(|r| r.brief.overlaps(&brief)),
             "This scope already has a pending assignment. Open Fleet to review it."
@@ -83,6 +109,13 @@ impl Fleet {
             baseline,
         )
         .await?;
+        // Approval takes the same library lock. Keep the review intact unless
+        // its replacement and cancellation can commit together.
+        if let Some(mut old) = previous {
+            old.phase = Phase::Cancelled;
+            old.progress = format!("Replaced by assignment {}", run.id);
+            db::update(&mut tx, &old, Phase::Review).await?;
+        }
         tx.commit().await?;
         self.launch(run.clone());
         Ok(run)
@@ -95,7 +128,7 @@ impl Fleet {
         let project = run.brief.project_id;
         ensure!(
             db::latest(&mut tx, project).await? == run.baseline,
-            "A newer release is available. Cancel and replan against the latest code."
+            "A newer release is available. Replan against the latest code."
         );
         let active = db::active(&mut tx).await?;
         ensure!(
@@ -190,6 +223,10 @@ impl Fleet {
             run.progress = "Plan ready for your review".into();
             return self.transition(&run, Phase::Planning).await;
         }
+        ensure!(
+            run.phase == Phase::Building && run.approved_at.is_some() && run.documents.is_some(),
+            "Implementation requires an approved proposal."
+        );
         let output = assignment::implement(&run, &code, progress).await?;
         let mut tx = self.locked().await?;
         ensure!(
