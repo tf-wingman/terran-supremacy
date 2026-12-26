@@ -19,6 +19,7 @@ use station::{
     fleet::{Approval, Phase, RequestPlan, Run},
     interchange,
 };
+use std::collections::BTreeMap;
 use tokio::sync::broadcast::error::RecvError;
 use tower_http::services::ServeDir;
 
@@ -108,6 +109,8 @@ pub fn router(fleet: Fleet, port: u16) -> Router {
         .route("/api/cancel/{id}",post(cancel))
         .route("/api/export/{diagram}/{format}",get(export))
         .route("/api/file",post(file))
+        .route("/api/manifest",post(manifest))
+        .route("/api/snapshot",post(snapshot))
         .route("/api/browser",post(browser))
         .route("/api/search",post(search))
         .route("/api/events",get(events))
@@ -152,6 +155,11 @@ async fn cancel(State(f): State<Fleet>, Path(id): Path<Id>) -> Reply<Run> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Release {
+    run: Id,
+}
+#[derive(Deserialize)]
 struct Read {
     run: Id,
     path: String,
@@ -183,6 +191,29 @@ async fn file(State(f): State<Fleet>, Json(read): Json<Read>) -> Reply<String> {
         .await??,
     ))
 }
+
+// Run.files is the change list. Read the complete, bounded source tree using
+// the same credential and document exclusions as the next agent assignment.
+async fn release_source(f: Fleet, id: Id) -> Result<BTreeMap<String, String>> {
+    let run = completed(&f, id).await?;
+    tokio::task::spawn_blocking(move || {
+        let source = release::source(&f.root, run.brief.project_id, run.id)?;
+        Ok(source.into_iter().collect())
+    })
+    .await?
+}
+
+// The editor transport decodes each tool result as a string.
+async fn manifest(State(f): State<Fleet>, Json(request): Json<Release>) -> Reply<String> {
+    let paths: Vec<_> = release_source(f, request.run).await?.into_keys().collect();
+    Ok(Json(serde_json::to_string(&paths)?))
+}
+
+async fn snapshot(State(f): State<Fleet>, Json(request): Json<Release>) -> Reply<String> {
+    let source = release_source(f, request.run).await?;
+    Ok(Json(serde_json::to_string(&source)?))
+}
+
 async fn browser(State(f): State<Fleet>, Json(r): Json<Browse>) -> Reply<String> {
     let run = completed(&f, r.run).await?;
     run.preview.context("This build has no web preview.")?;

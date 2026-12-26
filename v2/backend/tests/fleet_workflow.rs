@@ -253,6 +253,17 @@ async fn revise(
         .unwrap();
     let released = editor.wait(job.id, Phase::Complete, LIMIT).await?;
     assert_eq!(released.files, ["index.html"]);
+    let request = json!({"run": released.id});
+    let manifest: String = editor.post("manifest", &request).await?;
+    assert_eq!(
+        serde_json::from_str::<Vec<String>>(&manifest)?,
+        ["index.html", "style.css"]
+    );
+    let snapshot: String = editor.post("snapshot", &request).await?;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&snapshot)?,
+        json!({"index.html": new, "style.css": "p{color:navy}"})
+    );
     assert_eq!(editor.file(job.id, "style.css").await?, "p{color:navy}");
     assert_eq!(editor.verify_page(&released).await?, new);
     assert_eq!(editor.verify_page(first).await?, old);
@@ -301,6 +312,11 @@ async fn workflow(pool: PgPool) -> Result<()> {
     editor
         .conflict("file", &json!({"run":run.id,"path":"index.html"}))
         .await?;
+    for route in ["manifest", "snapshot"] {
+        let response = editor.send(route, &json!({"run": run.id})).await?;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert_eq!(response.text().await?, "Wait for a completed release.");
+    }
     assert!(turns.try_recv().is_err());
 
     // Two competing clients can start exactly one implementation.
