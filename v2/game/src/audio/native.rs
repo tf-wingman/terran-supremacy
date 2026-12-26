@@ -1,7 +1,7 @@
 //! CPAL streams are owned by the editor. Dropping an input also discards its
 //! private queue, so an old turn cannot leak into a new voice session.
 use super::{
-    Cue, EFFECTS, MUSIC,
+    Cue, EFFECTS, SCORES,
     mix::{Clip, Mixer},
     signal::{Capture, Speech},
 };
@@ -12,7 +12,7 @@ use cpal::{
 };
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -161,10 +161,26 @@ pub struct Audio {
     input: Option<DeviceStream<Capture>>,
     output: Option<DeviceStream<Mixer>>,
     mixer: Shared<Mixer>,
+    requested: [bool; SCORES.len()],
     last_attempt: Option<Instant>,
     speech: Speech,
     error: Option<&'static str>,
     reported: bool,
+}
+
+fn decode_score(decoder: Weak<Mutex<Mixer>>, index: usize) {
+    let done = Clip::decode(SCORES[index], 24_000, |chunk| {
+        let Some(shared) = decoder.upgrade() else {
+            return false;
+        };
+        shared.lock().unwrap().scores[index].chunks.push(chunk);
+        true
+    });
+    if done.is_some()
+        && let Some(shared) = decoder.upgrade()
+    {
+        shared.lock().unwrap().scores[index].complete = true;
+    }
 }
 
 impl Default for Audio {
@@ -183,23 +199,13 @@ impl Default for Audio {
                     true
                 });
             }
-            let done = Clip::decode(MUSIC, 24_000, |chunk| {
-                let Some(shared) = decoder.upgrade() else {
-                    return false;
-                };
-                shared.lock().unwrap().music.push(chunk);
-                true
-            });
-            if done.is_some()
-                && let Some(shared) = decoder.upgrade()
-            {
-                shared.lock().unwrap().complete = true;
-            }
+            decode_score(decoder, 0);
         });
         Self {
             input: None,
             output: None,
             mixer: shared,
+            requested: [true, false],
             last_attempt: None,
             speech: Speech::default(),
             error: None,
@@ -288,6 +294,18 @@ impl Audio {
 
     pub fn volume(&mut self, music: f32, effects: f32) {
         self.mixer.lock().unwrap().volume = [music.clamp(0., 1.), effects.clamp(0., 1.)];
+    }
+
+    pub fn soundtrack(&mut self, index: usize) {
+        let Some(requested) = self.requested.get_mut(index) else {
+            return;
+        };
+        self.mixer.lock().unwrap().selected = index;
+        if !*requested {
+            *requested = true;
+            let decoder = Arc::downgrade(&self.mixer);
+            std::thread::spawn(move || decode_score(decoder, index));
+        }
     }
 
     pub fn level(&self) -> f32 {

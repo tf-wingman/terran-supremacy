@@ -1,7 +1,7 @@
 //! Desktop mixer. Clip decoding runs off the device and editor threads.
 use super::{
     Cue,
-    cues::{Director, Layer},
+    cues::{Crossfade, Director, Layer},
     signal::{RATE, brightness, level},
 };
 use lewton::inside_ogg::OggStreamReader;
@@ -29,13 +29,16 @@ impl Clip {
                     .chunks_exact(channels)
                     .map(|s| [s[0], s[channels - 1]]),
             );
-            if frames.len() >= chunk
-                && !send(Self {
+            if frames.len() >= chunk {
+                // Hundreds of chunks live for the duration of a session.
+                // Release spare decoder capacity before retaining each one.
+                frames.shrink_to_fit();
+                if !send(Self {
                     frames: std::mem::take(&mut frames),
                     rate,
-                })
-            {
-                return None;
+                }) {
+                    return None;
+                }
             }
         }
         if !frames.is_empty() && !send(Self { frames, rate }) {
@@ -51,6 +54,37 @@ impl Clip {
         let b = self.frames.get(i + 1).unwrap_or(&a);
         *position += dt * self.rate as f64;
         std::array::from_fn(|c| (a[c] as f32 * (1. - blend) + b[c] as f32 * blend) / 32768.)
+    }
+}
+
+#[derive(Default)]
+pub struct Score {
+    pub chunks: Vec<Clip>,
+    pub complete: bool,
+    position: f64,
+    chunk: usize,
+}
+
+impl Score {
+    fn add(&mut self, out: &mut [f32; 2], gain: f32, dt: f64) {
+        loop {
+            if self.complete && self.chunk == self.chunks.len() {
+                self.chunk = 0;
+            }
+            let Some(clip) = self.chunks.get(self.chunk) else {
+                return;
+            };
+            // A slow output clock can step past an entire short tail chunk.
+            if self.position >= clip.frames.len() as f64 {
+                self.position -= clip.frames.len() as f64;
+                self.chunk += 1;
+                continue;
+            }
+            let frame = clip.sample(&mut self.position, dt);
+            out[0] += frame[0] * gain;
+            out[1] += frame[1] * gain;
+            return;
+        }
     }
 }
 
@@ -104,16 +138,15 @@ impl Playing {
 
 #[derive(Default)]
 pub struct Mixer {
-    pub music: Vec<Clip>,
-    pub complete: bool,
+    pub scores: [Score; 2],
+    pub selected: usize,
+    crossfade: Crossfade,
     pub effects: [Option<Clip>; 6],
     pub volume: [f32; 2],
     pub listening: bool,
     voices: Vec<Playing>,
     clock: f64,
     director: Director,
-    score: f64,
-    chunk: usize,
     gains: [f32; 2],
     speech: VecDeque<f32>,
     phase: u32,
@@ -180,9 +213,12 @@ impl Mixer {
             !self.speech.is_empty(),
             self.clock,
         );
-        // The score is an uninterrupted loop. Begin its fade at the first
-        // decoded sample, even if device startup finished much earlier.
-        if self.music.is_empty() {
+        // Keep the old score playing while the decoder prepares the new one.
+        if !self.scores[self.selected].chunks.is_empty() {
+            self.crossfade.select(self.selected, self.clock);
+        }
+        let weights = self.crossfade.gains(self.clock);
+        if weights == [0., 0.] {
             targets[0] = 0.;
         }
         if self.clock == 0. {
@@ -203,23 +239,11 @@ impl Mixer {
         self.previous = voice;
         self.output_rate = rate;
         let mut out = [voice; 2];
-        loop {
-            if self.complete && self.chunk == self.music.len() {
-                self.chunk = 0;
+        for (score, weight) in self.scores.iter_mut().zip(weights) {
+            // Pause an inactive playhead, including before its first use.
+            if weight > 0. {
+                score.add(&mut out, self.gains[0] * weight, dt);
             }
-            let Some(music) = self.music.get(self.chunk) else {
-                break;
-            };
-            // A slow output clock can step past an entire short tail chunk.
-            if self.score >= music.frames.len() as f64 {
-                self.score -= music.frames.len() as f64;
-                self.chunk += 1;
-                continue;
-            }
-            let frame = music.sample(&mut self.score, dt);
-            out[0] += frame[0] * self.gains[0];
-            out[1] += frame[1] * self.gains[0];
-            break;
         }
         self.voices.retain_mut(|voice| {
             let Some(clip) = &self.effects[voice.layer.sample as usize] else {
@@ -235,6 +259,51 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn looped(frame: [i16; 2]) -> Score {
+        Score {
+            chunks: vec![Clip {
+                frames: vec![frame; 1024],
+                rate: 48_000,
+            }],
+            complete: true,
+            ..Score::default()
+        }
+    }
+
+    #[test]
+    fn changing_score_waits_for_decode_then_fades_and_pauses_the_old_playhead() {
+        let mut mixer = Mixer {
+            scores: [looped([16384, 0]), Score::default()],
+            volume: [1., 0.],
+            gains: [1., 0.],
+            ..Mixer::default()
+        };
+        assert_eq!(mixer.frame(48_000), [0.5, 0.]);
+        mixer.selected = 1;
+        for _ in 0..48_000 {
+            assert_eq!(mixer.frame(48_000), [0.5, 0.]);
+        }
+        mixer.scores[1] = looped([0, 16384]);
+        for _ in 0..36_000 {
+            mixer.frame(48_000);
+        }
+        let [old, new] = mixer.frame(48_000);
+        assert!((old - new).abs() < 0.0001 && old > 0.35);
+        for _ in 0..36_000 {
+            mixer.frame(48_000);
+        }
+        assert_eq!(mixer.frame(48_000), [0., 0.5]);
+        let paused = mixer.scores[0].position;
+        for _ in 0..100 {
+            mixer.frame(48_000);
+        }
+        assert_eq!(mixer.scores[0].position, paused);
+        mixer.selected = 0;
+        assert_eq!(mixer.frame(48_000), [0., 0.5]);
+        assert!(mixer.frame(48_000)[0] > 0.);
+        assert_ne!(mixer.scores[0].position, paused);
+    }
 
     #[test]
     fn speech_uses_device_clock_and_interrupt_empties_the_queue() {
@@ -254,11 +323,7 @@ mod tests {
     #[test]
     fn score_loops_and_ducks_while_effects_play_once() {
         let mut mixer = Mixer {
-            music: vec![Clip {
-                frames: vec![[0, 16384]; 3],
-                rate: 48_000,
-            }],
-            complete: true,
+            scores: [looped([0, 16384]), Score::default()],
             volume: [1., 1.],
             ..Mixer::default()
         };
@@ -294,11 +359,7 @@ mod tests {
     #[test]
     fn impact_ducks_the_score_and_mute_fades_without_a_step() {
         let mut mixer = Mixer {
-            music: vec![Clip {
-                frames: vec![[0; 2]; 1024],
-                rate: 48_000,
-            }],
-            complete: true,
+            scores: [looped([0; 2]), Score::default()],
             volume: [1., 1.],
             gains: [1., 1.],
             ..Mixer::default()
@@ -331,11 +392,7 @@ mod tests {
         for _ in 0..48_000 {
             mixer.frame(48_000);
         }
-        mixer.music.push(Clip {
-            frames: vec![[16384; 2]; 1024],
-            rate: 48_000,
-        });
-        mixer.complete = true;
+        mixer.scores[0] = looped([16384; 2]);
         assert!(mixer.frame(48_000)[0] < 0.001);
         for _ in 0..48_000 {
             mixer.frame(48_000);
@@ -394,15 +451,15 @@ mod tests {
             rate: 48_000,
         };
         let mut mixer = Mixer {
-            music: vec![clip(8192)],
             volume: [1., 0.],
             gains: [1., 0.],
             ..Mixer::default()
         };
+        mixer.scores[0].chunks.push(clip(8192));
         assert_eq!(mixer.frame(48_000), [0.25, 0.]);
         assert_eq!(mixer.frame(48_000), [0., 0.]);
-        mixer.music.push(clip(16384));
-        mixer.complete = true;
+        mixer.scores[0].chunks.push(clip(16384));
+        mixer.scores[0].complete = true;
         assert_eq!(mixer.frame(48_000), [0.5, 0.]);
         assert_eq!(mixer.frame(48_000), [0.25, 0.]);
         assert_eq!(mixer.frame(8_000), [0.5, 0.]);
