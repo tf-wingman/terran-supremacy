@@ -27,6 +27,12 @@ pub enum Event {
     Error(String),
 }
 
+/// A tool and the close/interrupt event can arrive in the same frame.
+/// Keep completed transcripts, but never dispatch a newly orphaned action.
+fn discard_calls(events: &mut Vec<Event>) {
+    events.retain(|event| !matches!(event, Event::Call { .. }));
+}
+
 #[derive(Default)]
 pub struct Voice {
     active: Option<Link>,
@@ -160,6 +166,7 @@ impl Voice {
                 self.active = Some(link);
             } else {
                 audio.interrupt();
+                discard_calls(&mut events);
                 // A single retry recovers a broken or expired live socket.
                 // Never retry rejected credentials or a failed first handshake.
                 if link.can_retry()
@@ -169,7 +176,9 @@ impl Voice {
                     replacement.retry = true;
                     replacement.status = "Reconnecting".into();
                     self.active = Some(replacement);
-                    events.push(Event::Error("Voice interrupted. Reconnecting with a new session. Repeat the last request.".into()));
+                    events.push(Event::Error(
+                        "Reconnecting voice. Check the last change before retrying.".into(),
+                    ));
                 } else {
                     audio.listen(false);
                     self.waiting_for_mic = false;
@@ -182,5 +191,31 @@ impl Voice {
             }
         }
         events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disconnect_cancels_only_undispatched_actions() {
+        let mut events = vec![
+            Event::Dictation("A note".into()),
+            Event::Call {
+                id: "c".into(),
+                name: "plan".into(),
+                args: Value::Null,
+            },
+            Event::User("Plan the diagram".into()),
+        ];
+        discard_calls(&mut events);
+        assert_eq!(
+            events,
+            [
+                Event::Dictation("A note".into()),
+                Event::User("Plan the diagram".into()),
+            ]
+        );
     }
 }

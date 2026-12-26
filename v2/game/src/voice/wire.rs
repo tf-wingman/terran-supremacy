@@ -250,9 +250,7 @@ impl Link {
                 audio.interrupt();
                 self.interrupted = false;
                 self.calls.clear();
-                // A burst of server messages can contain a completed tool call
-                // immediately followed by a user barge-in, in the same frame.
-                events.retain(|event| !matches!(event, Event::Call { .. }));
+                super::discard_calls(events);
                 self.status = "Ready".into();
             }
             Notice::Status { text } if !self.interrupted => {
