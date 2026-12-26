@@ -107,6 +107,23 @@ fn long_foreign_annotations_keep_the_original_text_and_the_note() {
 }
 
 #[test]
+fn self_link_is_a_closed_route_via_a_moveable_waypoint() {
+    let input = r#"<mxGraphModel><root>
+       <mxCell id="x" vertex="1"/>
+       <mxCell id="loop" edge="1" source="x" target="x" value="retry"/>
+    </root></mxGraphModel>"#;
+    let p = from_drawio(input).unwrap();
+    let d = &p.diagrams[0];
+    assert_eq!((d.nodes.len(), d.links.len()), (2, 2));
+    assert_eq!(d.links[0].from, d.links[1].to);
+    assert_eq!(d.links[0].to, d.links[1].from);
+    assert_eq!(d.links[0].label, "retry");
+    assert_ne!(d.links[0].bend, d.links[1].bend);
+    assert_eq!(d.links[1].arrows, Arrows::Forward);
+    assert_eq!(p, from_drawio(&drawio(&p)).unwrap());
+}
+
+#[test]
 fn rejects_external_entities_broken_graphs_and_cycles() {
     for input in [
         r#"<!DOCTYPE mxGraphModel [<!ENTITY x SYSTEM "bad">]><mxGraphModel><root>&x;</root></mxGraphModel>"#,

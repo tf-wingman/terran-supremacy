@@ -315,6 +315,39 @@ fn split_label(label: &mut String, note: &mut String) -> Result<(), String> {
     Ok(())
 }
 
+fn anchor(x: f32, y: f32) -> Node {
+    let mut n = Node::new(Kind::Text, x, y);
+    n.w = 32.;
+    n.h = 24.;
+    n.label.clear();
+    n
+}
+
+// The editor requires distinct endpoints. Keep self-references editable as
+// a two-leg return path through an empty text waypoint.
+fn add_loop(page: &mut Diagram, mut edge: Link) -> Result<(), String> {
+    let node = page.node(edge.from).ok_or("Loop has no shape")?;
+    let x = node.x + node.w * 0.5 + 110.;
+    let y = node.y;
+    let mut via = anchor(x, y);
+    via.locked = edge.locked;
+    let mut back = Link::new(via.id, node.id);
+    back.locked = edge.locked;
+    back.color = edge.color;
+    back.route = Route::Curve;
+    back.bend = Some([x - 20., y + node.h * 0.5 + 45.]);
+    back.arrows = edge.arrows;
+    edge.to = via.id;
+    edge.route = Route::Curve;
+    edge.bend = Some([x - 20., y - node.h * 0.5 - 45.]);
+    if edge.arrows == Arrows::Forward {
+        edge.arrows = Arrows::None
+    }
+    page.nodes.push(via);
+    page.links.extend([edge, back]);
+    Ok(())
+}
+
 // Vertex positions belong to their parent. Flatten nested groups into the
 // shared world plane. A depth limit also rejects cyclic parent references.
 fn origin<'a>(mut c: Cell<'a>, cells: &HashMap<&str, Cell<'a>>) -> Result<[f64; 2], String> {
@@ -366,8 +399,9 @@ fn read_page(
     }
     let layers: Vec<_> = ordered.iter().filter(|c| c.attr("parent") == "0").collect();
     page.locked = !layers.is_empty() && layers.iter().all(|l| l.locked());
+    let page_locked = page.locked;
     let is_locked = |c: Cell| {
-        c.locked() || (!page.locked && cells.get(c.attr("parent")).is_some_and(|p| p.locked()))
+        c.locked() || (!page_locked && cells.get(c.attr("parent")).is_some_and(|p| p.locked()))
     };
     let mut ids = HashMap::new();
     let mut labels: HashMap<&str, Vec<String>> = HashMap::new();
@@ -424,10 +458,7 @@ fn read_page(
                 .and_then(|g| g.children().find(|n| n.attribute("as") == Some(point_type)))
             {
                 let [x, y] = point(Some(p))?;
-                let mut anchor = Node::new(Kind::Text, (x + dx) as f32, (y + dy) as f32);
-                anchor.w = 32.;
-                anchor.h = 24.;
-                anchor.label.clear();
+                let anchor = anchor((x + dx) as f32, (y + dy) as f32);
                 let id = anchor.id;
                 page.nodes.push(anchor);
                 return Ok(id);
@@ -452,9 +483,6 @@ fn read_page(
         split_label(&mut e.label, &mut e.note)?;
         e.color = c.color();
         e.locked = is_locked(*c);
-        if e.from == e.to {
-            return Err("Loop connectors need two distinct endpoints".into());
-        }
         e.route = if c.style("curved") == Some("1") {
             Route::Curve
         } else if matches!(
@@ -484,7 +512,11 @@ fn read_page(
             let [x, y] = point(Some(p))?;
             e.bend = Some([(x + dx) as f32, (y + dy) as f32]);
         }
-        page.links.push(e);
+        if e.from == e.to {
+            add_loop(page, e)?
+        } else {
+            page.links.push(e)
+        }
     }
     Ok(())
 }
