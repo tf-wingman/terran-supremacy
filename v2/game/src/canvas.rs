@@ -252,6 +252,21 @@ fn reticle(p: &Painter, rect: Rect, tint: Color32) {
     }
 }
 
+fn idle_pointer(ctx: &Context) -> Option<Pos2> {
+    if ctx.wants_keyboard_input() {
+        return None;
+    }
+    ctx.input(|i| {
+        let pointer = &i.pointer;
+        pointer.hover_pos().filter(|_| {
+            !pointer.any_down()
+                && pointer.time_since_last_movement() >= 0.55
+                && pointer.time_since_last_click() >= 0.55
+                && i.smooth_scroll_delta == Vec2::ZERO
+        })
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Sky {
     #[default]
@@ -421,6 +436,47 @@ impl View {
         };
         tag.rect.set_center(center);
         Some(tag)
+    }
+    fn preview(&self, p: &Painter, d: &Diagram, id: Key, pt: Pos2) {
+        let (label, stack, note, limit) = if let Some(n) = d.node(id) {
+            (&n.label, n.stack.trim(), n.note.trim(), 26)
+        } else if let Some(e) = d.link(id) {
+            (&e.label, "", e.note.trim(), 22)
+        } else {
+            return;
+        };
+        if stack.is_empty() && note.is_empty() && self.labels && label.chars().count() <= limit {
+            return;
+        }
+        let width = (self.area.width() - 60.).clamp(80., 245.);
+        let mut job = text::LayoutJob::simple(shorten(label, 64), font(15.), FG, width);
+        job.wrap.max_rows = 6;
+        for (body, color) in [(stack, BLUE), (note, FG)] {
+            if !body.is_empty() {
+                let prefix = if job.text.is_empty() { "" } else { "\n" };
+                let excerpt = body.chars().take(350).collect::<String>();
+                job.append(
+                    &format!("{prefix}{excerpt}"),
+                    0.,
+                    TextFormat::simple(FontId::proportional(13.), color),
+                );
+            }
+        }
+        if job.text.is_empty() {
+            return;
+        }
+        let g = p.layout_job(job);
+        let size = g.size() + vec2(42., 17.);
+        let mut pos = pt + vec2(17., 21.);
+        if pos.y + size.y > self.area.bottom() - 6. {
+            pos.y = pt.y - size.y - 13.;
+        }
+        let area = self.area.shrink(6.);
+        let tip = Rect::from_min_size(pos.min(area.max - size).max(area.min), size);
+        p.rect_filled(tip, 5., PANEL);
+        outline(p, tip, LINE, 5.);
+        glyph(p, Icon::Note, tip.min + vec2(16., 17.), 15., BLUE);
+        p.galley(tip.min + vec2(30., 8.), g, FG);
     }
     fn background(&self, p: &Painter, art: &Art, t: f32) {
         let r = self.area;
@@ -679,6 +735,15 @@ impl View {
                 }
             }
         }
+        if let Some(id) = hover
+            && let Some(pt) = idle_pointer(p.ctx())
+            && self.area.contains(pt)
+            && p.ctx()
+                .layer_id_at(pt)
+                .is_none_or(|layer| layer.order <= p.layer_id().order)
+        {
+            self.preview(p, d, id, pt);
+        }
     }
 }
 fn path_length(path: &[Pos2]) -> f32 {
@@ -788,5 +853,31 @@ mod tests {
         let (reverse, dir) = arrow_site(&inverted, true, Some(tag), 1.).unwrap();
         assert!(tip.distance(reverse) < 0.001);
         assert_eq!(dir, Vec2::UP);
+    }
+
+    #[test]
+    fn note_previews_wait_for_a_pause_and_hide_as_soon_as_a_drag_starts() {
+        let ctx = Context::default();
+        let pt = pos2(25., 70.);
+        let frame = |time, events| {
+            let mut idle = None;
+            let input = RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| idle = idle_pointer(ctx));
+            idle
+        };
+        assert_eq!(frame(1., vec![Event::PointerMoved(pt)]), None);
+        assert_eq!(frame(1.7, vec![]), Some(pt));
+        let down = Event::PointerButton {
+            pos: pt,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        };
+        assert_eq!(frame(1.8, vec![down]), None);
+        assert_eq!(frame(2.6, vec![]), None);
     }
 }
