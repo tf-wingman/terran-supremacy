@@ -536,6 +536,7 @@ impl View {
                 .collect();
             view.tags.clear();
             view.placements.clear();
+            view.preview = None;
             view.stamp = Some(stamp);
         }
         view
@@ -552,19 +553,27 @@ impl View {
     pub fn link_handle(&self, d: &Diagram, edge: &Link) -> Option<Pos2> {
         self.handle(edge, &self.route(d, edge))
     }
+    /// Read the last projected paths in link order, visible caption bounds
+    /// and open note preview. Call after draw. Do not reproject via hit or
+    /// draw from the callback while these screen coordinates are borrowed.
+    pub fn drawn_geometry<R>(
+        &self,
+        f: impl FnOnce(&[Vec<Pos2>], &[(Key, Rect)], Option<Rect>) -> R,
+    ) -> R {
+        let cache = self.cache.0.borrow();
+        f(&cache.paths, &cache.tags, cache.preview)
+    }
     /// Visible area of node and link captions covered by a proposed overlay,
     /// in square screen points. Call after drawing the diagram.
     pub fn labels_in(&self, zone: Rect) -> f32 {
         let zone = self.area.intersect(zone);
-        self.cache
-            .0
-            .borrow()
-            .tags
-            .iter()
-            .map(|(_, tag)| tag.intersect(zone))
-            .filter(|r| r.is_positive())
-            .map(|r| r.area())
-            .sum()
+        self.drawn_geometry(|_, tags, _| {
+            tags.iter()
+                .map(|(_, tag)| tag.intersect(zone))
+                .filter(|r| r.is_positive())
+                .map(|r| r.area())
+                .sum()
+        })
     }
 
     pub fn hit(&self, d: &Diagram, pt: Pos2) -> Option<Key> {
@@ -1089,6 +1098,30 @@ mod tests {
         ]);
         assert_eq!(view.labels_in(zone), 30. * 20. + 25. * 10.);
         assert_eq!(view.labels_in(Rect::NOTHING), 0.);
+    }
+
+    #[test]
+    fn changing_projection_invalidates_both_caption_and_preview_bounds() {
+        let mut view = View {
+            area: Rect::from_min_size(Pos2::ZERO, vec2(900., 600.)),
+            ..Default::default()
+        };
+        let d = station::examples::atlas().diagrams.remove(0);
+        let tag = (d.nodes[0].id, view.rect(&d.nodes[0]));
+        let preview = tag.1.translate(vec2(60., 30.));
+        view.projection(&d).tags.push(tag);
+        view.projection(&d).preview = Some(preview);
+        view.drawn_geometry(|paths, tags, tip| {
+            assert_eq!(paths[0], view.route(&d, &d.links[0]));
+            assert_eq!(tags, [tag]);
+            assert_eq!(tip, Some(preview));
+        });
+        view.center.x += 8.;
+        drop(view.projection(&d));
+        view.drawn_geometry(|_, tags, tip| {
+            assert!(tags.is_empty());
+            assert!(tip.is_none());
+        });
     }
 
     #[test]
