@@ -22,19 +22,6 @@ pub struct Transcript {
     pub text: String,
 }
 
-impl std::ops::Deref for Transcript {
-    type Target = str;
-    fn deref(&self) -> &str {
-        &self.text
-    }
-}
-
-impl From<&Transcript> for String {
-    fn from(value: &Transcript) -> Self {
-        value.text.clone()
-    }
-}
-
 #[derive(Debug, PartialEq)]
 pub enum Event {
     User(String),
