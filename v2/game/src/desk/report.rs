@@ -17,6 +17,7 @@ enum Tab {
 #[derive(Default)]
 pub(super) struct Report {
     tab: Tab,
+    raw_markdown: bool,
     source: Option<Source>,
 }
 struct Source {
@@ -44,6 +45,43 @@ fn approve(run: &Run, book: &Book) -> Result<Approval, String> {
 }
 // A constrained, selectable Markdown display. Never evaluate worker output
 // as HTML, scripts, paths or links.
+fn inline(mut s: &str) -> egui::text::LayoutJob {
+    let mut out = egui::text::LayoutJob::default();
+    let plain = TextFormat::simple(FontId::proportional(15.), FG);
+    while !s.is_empty() {
+        let Some(i) = s.find(['`', '*']) else {
+            out.append(s, 0., plain.clone());
+            break;
+        };
+        let (prefix, tail) = s.split_at(i);
+        out.append(prefix, 0., plain.clone());
+        if let Some(code) = tail.strip_prefix('`')
+            && let Some((body, rest)) = code.split_once('`')
+        {
+            out.append(body, 0., TextFormat::simple(FontId::monospace(13.), BLUE));
+            s = rest;
+        } else if let Some(strong) = tail.strip_prefix("**")
+            && (prefix.is_empty() || prefix.ends_with(char::is_whitespace))
+            && let Some((body, rest)) = strong.split_once("**")
+            && !body.is_empty()
+            && !body.starts_with(char::is_whitespace)
+            && !body.ends_with(char::is_whitespace)
+            && !body.contains(['`', '/', '\\'])
+        {
+            out.append(
+                body,
+                0.,
+                TextFormat::simple(FontId::proportional(15.), AMBER),
+            );
+            s = rest;
+        } else {
+            out.append(&tail[..1], 0., plain.clone());
+            s = &tail[1..];
+        }
+    }
+    out
+}
+
 fn prose(ui: &mut Ui, body: &str) {
     let mut listing = false;
     for raw in body.lines() {
@@ -65,35 +103,7 @@ fn prose(ui: &mut Ui, body: &str) {
         {
             ui.label(RichText::new(heading).strong().size(16.));
         } else {
-            let mut out = egui::text::LayoutJob::default();
-            let mut code = false;
-            for part in s.split('`') {
-                let mut strong = false;
-                for fragment in part.split("**") {
-                    let color = if code {
-                        BLUE
-                    } else if strong {
-                        AMBER
-                    } else {
-                        FG
-                    };
-                    out.append(
-                        fragment,
-                        0.,
-                        TextFormat::simple(
-                            if code {
-                                FontId::monospace(13.)
-                            } else {
-                                FontId::proportional(15.)
-                            },
-                            color,
-                        ),
-                    );
-                    strong = !strong;
-                }
-                code = !code;
-            }
-            ui.add(Label::new(out).wrap().selectable(true));
+            ui.add(Label::new(inline(s)).wrap().selectable(true));
         }
     }
 }
@@ -245,11 +255,20 @@ impl Desk {
             );
         }
         if let Some(docs) = &run.documents {
+            ui.checkbox(&mut self.report.raw_markdown, "Raw Markdown");
             for (i, (title, body)) in docs.sections().into_iter().enumerate() {
                 if self.report.tab == Tab::All || self.report.tab == Tab::Section(i) {
                     ui.add_space(6.);
                     ui.label(RichText::new(title).font(font(21.)).color(AMBER));
-                    prose(ui, body);
+                    if self.report.raw_markdown {
+                        ui.add(
+                            Label::new(RichText::new(body).monospace())
+                                .wrap()
+                                .selectable(true),
+                        );
+                    } else {
+                        prose(ui, body);
+                    }
                     ui.add_space(8.);
                 }
             }
@@ -349,6 +368,17 @@ mod tests {
         Provider,
         fleet::{Brief, Documents},
     };
+    #[test]
+    fn inline_code_globs_exponents_and_unmatched_punctuation_survive_review() {
+        let raw = "**Build** `src/**/*.rs` and `x ** 2`, then test/** and **";
+        assert_eq!(
+            inline(raw).text,
+            "Build src/**/*.rs and x ** 2, then test/** and **"
+        );
+        assert_eq!(inline("One ` unfinished").text, "One ` unfinished");
+        assert_eq!(inline("x ** 2 plus y ** 3").text, "x ** 2 plus y ** 3");
+    }
+
     #[test]
     fn only_the_locked_review_can_produce_an_exact_approval() {
         let mut book = Book::new(station::examples::library());
