@@ -1,6 +1,6 @@
 //! Import native draw.io XML, including raw-DEFLATE pages. No embedded HTML,
 //! remote resources, links to scripts or other actions are executed.
-use crate::{Arrows, Diagram, Id, Kind, Library, Link, Node, Project, Route};
+use crate::{Arrows, Diagram, Id, Kind, Library, Link, Node, Port, Project, Route};
 use base64::{Engine, engine::general_purpose as b64};
 use roxmltree::{Document, ParsingOptions};
 use std::collections::{HashMap, HashSet};
@@ -248,10 +248,22 @@ impl<'a> Cell<'a> {
         matches!(self.cell.attribute(key), Some("1" | "true"))
     }
     fn style(self, key: &str) -> Option<&'a str> {
+        self.style_value(key, "1")
+    }
+    fn style_value(self, key: &str, bare: &'a str) -> Option<&'a str> {
         self.cell.attribute("style")?.rsplit(';').find_map(|pair| {
-            let (name, value) = pair.trim().split_once('=').unwrap_or((pair.trim(), "1"));
-            (name == key).then_some(value)
+            let (name, value) = pair.split_once('=').unwrap_or((pair, bare));
+            (name.trim() == key).then_some(value.trim())
         })
+    }
+    fn port(self, x: &str, y: &str) -> Option<Port> {
+        // Both coordinates must have explicit values. Leave corners and
+        // other custom constraints free to follow the route.
+        let coord = |key| self.style_value(key, "")?.parse::<f64>().ok();
+        let point = (coord(x)?, coord(y)?);
+        Port::ALL
+            .into_iter()
+            .find(|&p| super::port_point(p) == point)
     }
     fn label(self) -> String {
         let value = self
@@ -398,6 +410,7 @@ fn add_loop(page: &mut Diagram, mut edge: Link) -> Result<(), String> {
     back.route = Route::Curve;
     back.bend = Some([x - 20., y + node.h * 0.5 + 45.]);
     back.arrows = edge.arrows;
+    back.to_port = edge.to_port.take();
     edge.to = via.id;
     edge.route = Route::Curve;
     edge.bend = Some([x - 20., y - node.h * 0.5 - 45.]);
@@ -531,6 +544,12 @@ fn read_page(
             endpoint("source", "sourcePoint")?,
             endpoint("target", "targetPoint")?,
         );
+        if ids.contains_key(c.attr("source")) {
+            e.from_port = c.port("exitX", "exitY");
+        }
+        if ids.contains_key(c.attr("target")) {
+            e.to_port = c.port("entryX", "entryY");
+        }
         e.id = id(c.key, used);
         e.label = c.label();
         if let Some(parts) = labels.remove(c.key) {
@@ -562,6 +581,7 @@ fn read_page(
             (false, false) => Arrows::None,
             (true, false) => {
                 std::mem::swap(&mut e.from, &mut e.to);
+                std::mem::swap(&mut e.from_port, &mut e.to_port);
                 Arrows::Forward
             }
             _ => Arrows::Forward,

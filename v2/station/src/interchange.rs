@@ -10,7 +10,7 @@ mod read_tests;
 pub use docs::markdown;
 pub use read::{fresh_ids, from_drawio};
 
-use crate::{Arrows, Kind, Project, Route};
+use crate::{Arrows, Kind, Port, Project, Route};
 use std::fmt::Write;
 
 // Dark ink and related light fills keep printouts legible on white paper.
@@ -68,6 +68,22 @@ fn lock(locked: bool) -> &'static str {
     if locked { "locked=1;" } else { "" }
 }
 
+fn port_point(port: Port) -> (f64, f64) {
+    match port {
+        Port::Left => (0., 0.5),
+        Port::Top => (0.5, 0.),
+        Port::Right => (1., 0.5),
+        Port::Bottom => (0.5, 1.),
+    }
+}
+
+fn port_style(prefix: &str, port: Option<Port>) -> String {
+    let Some((x, y)) = port.map(port_point) else {
+        return String::new();
+    };
+    format!("{prefix}X={x};{prefix}Y={y};")
+}
+
 /// Uncompressed, editable, multipage .drawio XML. Metadata belongs on a
 /// UserObject so that a normal edit in draw.io retains software-specific data.
 pub fn drawio(project: &Project) -> String {
@@ -122,6 +138,8 @@ pub fn drawio(project: &Project) -> String {
                 Arrows::Forward => "endArrow=classic;",
                 Arrows::None => "endArrow=none;",
             };
+            let exit = port_style("exit", e.from_port);
+            let entry = port_style("entry", e.to_port);
             let bend = e
                 .bend
                 .map(|[x, y]| format!(r#"<Array as="points"><mxPoint x="{x}" y="{y}"/></Array>"#))
@@ -129,7 +147,7 @@ pub fn drawio(project: &Project) -> String {
             writeln!(
                 out,
                 r#"        <UserObject id="{}" label="{}" tsColor="{}" note="{}">
-          <mxCell edge="1" parent="1" source="{}" target="{}" style="{route}{arrows}{}html=0;strokeColor={};">
+          <mxCell edge="1" parent="1" source="{}" target="{}" style="{route}{arrows}{exit}{entry}{}html=0;strokeColor={};">
             <mxGeometry relative="1" as="geometry">{bend}</mxGeometry>
           </mxCell>
         </UserObject>"#,

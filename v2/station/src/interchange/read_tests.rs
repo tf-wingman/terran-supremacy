@@ -1,6 +1,6 @@
 use super::drawio;
 use super::read::*;
-use crate::{Arrows, Diagram, Kind, Library, Link, Node, Project, Route};
+use crate::{Arrows, Diagram, Kind, Library, Link, Node, Port, Project, Route};
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 #[test]
@@ -20,6 +20,8 @@ fn all_kinds_notes_and_cross_page_links_survive_editable_round_trip() {
         n.locked = i % 2 == 0;
         if let Some(from) = page.nodes.last() {
             let mut edge = Link::new(from.id, n.id);
+            edge.from_port = Port::ALL.get(i % 5).copied();
+            edge.to_port = Port::ALL.get((i + 1) % 5).copied();
             edge.label = "SELECT <all>".into();
             edge.note = "Items\nOnly".into();
             edge.arrows = [Arrows::Forward, Arrows::Both, Arrows::None][i % 3];
@@ -44,11 +46,34 @@ fn all_kinds_notes_and_cross_page_links_survive_editable_round_trip() {
 }
 
 #[test]
+fn only_side_midpoints_pin_connections() {
+    let model = r#"<mxGraphModel><root>
+        <mxCell id="a" vertex="1"/><mxCell id="b" vertex="1"/>
+        <mxCell id="e" edge="1" source="a" target="b" style="exitX=0.0;exitY=.50;entryX=0.5;entryY=1;"/>
+        <mxCell id="f" edge="1" source="a" target="b" style="exitX=1;exitY=0;entryX=0;entryY=.25;"/>
+        <mxCell id="g" edge="1" source="a" target="b" style="exitY=0.5;entryX;entryY=0.5;"/>
+        <mxCell id="h" edge="1" source="a" target="b" style="exitX=NaN;exitY=0.5;entryX=.5;entryY=invalid;"/>
+    </root></mxGraphModel>"#;
+    let p = from_drawio(model).unwrap();
+    let edges = &p.diagrams[0].links;
+    assert_eq!(edges[0].from_port, Some(Port::Left));
+    assert_eq!(edges[0].to_port, Some(Port::Bottom));
+    for edge in &edges[1..] {
+        assert_eq!((edge.from_port, edge.to_port), (None, None));
+    }
+    let xml = drawio(&p);
+    assert!(xml.contains("exitX=0;exitY=0.5;entryX=0.5;entryY=1;"));
+    for key in ["exitX=", "exitY=", "entryX=", "entryY="] {
+        assert_eq!(xml.matches(key).count(), 1);
+    }
+}
+
+#[test]
 fn reads_compressed_rich_text_groups_child_labels_and_points() {
     let model = r#"<mxGraphModel><root>
       <mxCell id="0"/><mxCell id="1" parent="0"/>
       <mxCell id="edge" edge="1" source="a" target="b" parent="group"
-              style="startArrow=classic;endArrow=none;edgeStyle=elbowEdgeStyle;">
+              style="startArrow=classic;endArrow=none;edgeStyle=elbowEdgeStyle;exitX=1;exitY=.5;entryX=.5;entryY=0;">
         <mxGeometry relative="1"><Array as="points"><mxPoint x="35" y="19"/></Array></mxGeometry>
       </mxCell>
       <mxCell id="label" parent="edge" vertex="1" value="read"/>
@@ -79,16 +104,19 @@ fn reads_compressed_rich_text_groups_child_labels_and_points() {
     assert_eq!(edge.bend, Some([105., 49.]));
     assert_eq!(edge.to, a.id);
     assert_eq!(d.node(edge.from).unwrap().kind, Kind::Database);
+    assert_eq!(edge.from_port, Some(Port::Top));
+    assert_eq!(edge.to_port, Some(Port::Right));
 }
 
 #[test]
 fn bare_models_can_preserve_both_free_endpoints() {
-    let doc = r#"<mxGraphModel><root><mxCell id="line" edge="1">
+    let doc = r#"<mxGraphModel><root><mxCell id="line" edge="1" style="exitX=0;exitY=0.5;entryX=1;entryY=0.5;">
       <mxGeometry relative="1"><mxPoint x="1" y="2" as="sourcePoint"/><mxPoint x="6" y="8" as="targetPoint"/></mxGeometry>
     </mxCell></root></mxGraphModel>"#;
     let d = from_drawio(doc).unwrap().diagrams.remove(0);
     assert_eq!((d.nodes.len(), d.links.len()), (2, 1));
     assert_eq!((d.nodes[0].x, d.nodes[1].y), (1., 8.));
+    assert_eq!((d.links[0].from_port, d.links[0].to_port), (None, None));
 }
 
 #[test]
@@ -140,13 +168,16 @@ fn copied_pages_reuse_local_ids_but_never_cross_wire_edges() {
 fn self_link_is_a_closed_route_via_a_moveable_waypoint() {
     let input = r#"<mxGraphModel><root>
        <mxCell id="x" vertex="1"/>
-       <mxCell id="loop" edge="1" source="x" target="x" value="retry"/>
+       <mxCell id="loop" edge="1" source="x" target="x" value="retry" style="exitX=.5;exitY=0;entryX=.5;entryY=1;"/>
     </root></mxGraphModel>"#;
     let p = from_drawio(input).unwrap();
     let d = &p.diagrams[0];
     assert_eq!((d.nodes.len(), d.links.len()), (2, 2));
     assert_eq!(d.links[0].from, d.links[1].to);
     assert_eq!(d.links[0].to, d.links[1].from);
+    assert_eq!(d.links[0].from_port, Some(Port::Top));
+    assert_eq!(d.links[1].to_port, Some(Port::Bottom));
+    assert_eq!((d.links[0].to_port, d.links[1].from_port), (None, None));
     assert_eq!(d.links[0].label, "retry");
     assert_ne!(d.links[0].bend, d.links[1].bend);
     assert_eq!(d.links[1].arrows, Arrows::Forward);
