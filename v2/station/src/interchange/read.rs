@@ -3,7 +3,7 @@
 use crate::{Arrows, Diagram, Id, Kind, Library, Link, Node, Project, Route};
 use base64::{Engine, engine::general_purpose as b64};
 use roxmltree::{Document, ParsingOptions};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 type Xml<'a> = roxmltree::Node<'a, 'a>;
 const MAX_FILE: usize = 8 * 1024 * 1024;
@@ -44,11 +44,15 @@ fn child<'a>(node: Xml<'a>, name: &str) -> Option<Xml<'a>> {
     node.children().find(|el| el.has_tag_name(name))
 }
 
-fn id(value: &str) -> Id {
-    Id::parse_str(value)
+// draw.io IDs are unique within a page. A copied page may reuse all of
+// the original UUIDs, while the station requires project-wide identities.
+fn id(value: &str, used: &mut HashSet<Id>) -> Id {
+    let id = Id::parse_str(value)
         .ok()
-        .filter(|id| !id.is_nil())
-        .unwrap_or_else(Id::now_v7)
+        .filter(|id| !id.is_nil() && !used.contains(id))
+        .unwrap_or_else(Id::now_v7);
+    used.insert(id);
+    id
 }
 
 /// Preserve identities on round trips. Call fresh_ids before inserting a copy
@@ -84,6 +88,7 @@ pub fn from_drawio(s: &str) -> Result<Project, String> {
     }
     // Resolve forward references even when the destination page is compressed.
     let mut page_ids = HashMap::new();
+    let mut used = HashSet::new();
     let mut project = Project {
         id: Id::now_v7(),
         name: "Imported project".into(),
@@ -97,7 +102,7 @@ pub fn from_drawio(s: &str) -> Result<Project, String> {
             .unwrap_or_else(|| format!("Page {}", i + 1));
         let mut page = Diagram::new(name);
         if let Some(key) = source.attribute("id") {
-            page.id = id(key);
+            page.id = id(key, &mut used);
             if page_ids.insert(key, page.id).is_some() {
                 return Err("Duplicate draw.io page ID".into());
             }
@@ -131,14 +136,20 @@ pub fn from_drawio(s: &str) -> Result<Project, String> {
             && let Some(data) = root.children().find(|n| n.attribute("id") == Some("0"))
         {
             if let Some(raw) = data.attribute("tsProjectId") {
-                project.id = id(raw)
+                project.id = id(raw, &mut used)
             }
             if let Some(name) = data.attribute("tsProject") {
                 project.name = name.into()
             }
         }
-        read_page(root, &mut project.diagrams[index], &page_ids, &mut cells)
-            .map_err(|cause| format!("Page {} · {cause}", index + 1))?;
+        read_page(
+            root,
+            &mut project.diagrams[index],
+            &page_ids,
+            &mut cells,
+            &mut used,
+        )
+        .map_err(|cause| format!("Page {} · {cause}", index + 1))?;
     }
     let mut library = Library {
         revision: 0,
@@ -397,6 +408,7 @@ fn read_page(
     page: &mut Diagram,
     pages: &HashMap<&str, Id>,
     remaining: &mut usize,
+    used: &mut HashSet<Id>,
 ) -> Result<(), String> {
     let ordered: Vec<_> = root
         .children()
@@ -427,7 +439,7 @@ fn read_page(
         }
         let [x, y] = origin(*c, &cells)?;
         let mut n = Node::new(c.kind(), 0., 0.);
-        n.id = id(c.key);
+        n.id = id(c.key, used);
         ids.insert(c.key, n.id);
         let w = number(c.geo, "width", n.w.into())?;
         let h = number(c.geo, "height", n.h.into())?;
@@ -484,7 +496,7 @@ fn read_page(
             endpoint("source", "sourcePoint")?,
             endpoint("target", "targetPoint")?,
         );
-        e.id = id(c.key);
+        e.id = id(c.key, used);
         e.label = c.label();
         if let Some(parts) = labels.remove(c.key) {
             for part in parts {

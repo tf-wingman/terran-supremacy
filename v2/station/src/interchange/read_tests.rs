@@ -107,6 +107,21 @@ fn long_foreign_annotations_keep_the_original_text_and_the_note() {
 }
 
 #[test]
+fn copied_pages_reuse_local_ids_but_never_cross_wire_edges() {
+    let mut project = crate::examples::checklist();
+    let mut copy = project.diagrams[0].clone();
+    copy.id = crate::Id::now_v7();
+    project.diagrams.push(copy);
+    let imported = from_drawio(&drawio(&project)).unwrap();
+    assert_eq!(imported.diagrams[0], project.diagrams[0]);
+    let second = &imported.diagrams[1];
+    assert_ne!(second.nodes[0].id, project.diagrams[0].nodes[0].id);
+    assert_ne!(second.links[0].id, project.diagrams[0].links[0].id);
+    assert_eq!(second.links[0].from, second.nodes[0].id);
+    assert_eq!(second.links[0].to, second.nodes[1].id);
+}
+
+#[test]
 fn self_link_is_a_closed_route_via_a_moveable_waypoint() {
     let input = r#"<mxGraphModel><root>
        <mxCell id="x" vertex="1"/>
