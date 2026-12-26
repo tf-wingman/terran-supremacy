@@ -140,9 +140,9 @@ impl Desk {
                 r("Zoom in", Zoom(1.2), "+"),
                 r("Zoom out", Zoom(1. / 1.2), "-"),
                 r("Shape library", Left, "")
-                    .checked(self.library_open)
+                    .checked(self.panels.visible(Side::Shapes))
                     .group(),
-                r("Inspector", Right, "").checked(self.inspector_open),
+                r("Inspector", Right, "").checked(self.panels.visible(Side::Inspector)),
                 r("Grid", Grid, "Ctrl+G").checked(self.view.grid),
                 r("Snap to grid", Snap, "").checked(self.view.snap),
                 r("Labels", Labels, "").checked(self.view.labels),

@@ -6,6 +6,8 @@ mod inspector;
 mod keys;
 mod menus;
 mod palette;
+mod panels;
+use panels::{Panels, Side};
 mod radio;
 mod report;
 mod review;
@@ -55,8 +57,7 @@ pub struct Desk {
     form_error: String,
     music: f32,
     effects: f32,
-    library_open: bool,
-    inspector_open: bool,
+    panels: Panels,
     cameras: cameras::Cameras,
     search: String,
     folded: [bool; 3],
@@ -91,8 +92,7 @@ impl Default for Desk {
             form_error: String::new(),
             music: 0.24,
             effects: 0.55,
-            library_open: true,
-            inspector_open: true,
+            panels: Default::default(),
             cameras: Default::default(),
             search: String::new(),
             folded: [false; 3],
@@ -162,7 +162,7 @@ fn button(ui: &mut Ui, r: Rect, label: &str, on: bool) -> bool {
 impl Desk {
     fn inspect(&mut self, panel: Panel) {
         self.panel = panel;
-        self.inspector_open = true;
+        self.panels.show(Side::Inspector);
     }
     fn done(&mut self, result: Result<(), String>) {
         if let Err(e) = result {
@@ -180,6 +180,7 @@ impl Desk {
         self.audio.cue(Cue::Servo);
     }
     fn show(&mut self, ui: &mut Ui, pad: &mut Pad) {
+        self.panels.width = ui.max_rect().width();
         let editing = self.gesture.active()
             || self.menu.is_some()
             || matches!(self.dialog, Some(Dialog::Name(_) | Dialog::Delete(_)))
@@ -231,35 +232,24 @@ impl Desk {
         let full = ui.max_rect();
         let w = full.width();
         let h = full.height();
-        let left = if !self.library_open || w < 580. {
-            0.
-        } else if w >= 1000. {
-            210.
-        } else {
-            185.
-        };
-        let right = if self.inspector_open && w >= 910. {
-            if self.panel == Panel::Emma {
-                (w * 0.25).clamp(330., 426.)
-            } else if w > 1300. {
-                310.
-            } else {
-                292.
-            }
-        } else {
-            0.
-        };
+        let (left, right) = self.panels.sizes(self.panel);
+        let drawing = right < w;
         let area = Rect::from_min_max(pos2(left, 104.), pos2(w - right, h - 40.));
-        pad.canvas = Some(area);
-        self.frame_page(area);
-        if self.dialog.is_some() || self.menu.is_some() {
-            pad.canvas = Some(Rect::NOTHING)
+        if drawing {
+            self.frame_page(area);
+        } else {
+            self.gesture.cancel(&mut self.book);
         }
+        pad.canvas = Some(if drawing && self.dialog.is_none() && self.menu.is_none() {
+            area
+        } else {
+            Rect::NOTHING
+        });
         for action in pad.actions.drain(..) {
             match action {
                 PadAction::Emma => self.toggle_voice(crate::voice::Mode::Emma, ui.ctx()),
                 PadAction::Dictate => self.toggle_voice(crate::voice::Mode::Dictate, ui.ctx()),
-                _ if self.dialog.is_some() => continue,
+                _ if self.dialog.is_some() || !drawing => continue,
                 PadAction::Fit => self.cameras.explicit = true,
                 PadAction::Zoom(k) => self.view.zoom(k, area.center()),
                 PadAction::Pan(x, y) => self.view.center += vec2(x, y) / self.view.scale,
@@ -286,24 +276,30 @@ impl Desk {
         if right > 0. {
             self.inspector(ui, rect(w - right, 104., right, h - 104.));
         }
-        self.frame_page(area);
-        self.canvas(ui, area);
-        self.tabs(ui, area);
+        if drawing {
+            self.frame_page(area);
+            self.canvas(ui, area);
+            self.tabs(ui, area);
+        }
+        let area = if area.width() < 350. { full } else { area };
         if self.until > self.time {
+            let width = (area.width() - 20.).clamp(180., 520.);
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                self.notice.clone(),
+                FontId::proportional(13.),
+                AMBER,
+            );
+            job.wrap.max_width = width - 24.;
+            job.wrap.max_rows = 3;
+            job.wrap.break_anywhere = true;
+            let g = p.layout_job(job);
             let toast = Rect::from_center_size(
-                area.center_bottom() - vec2(0., 32.),
-                vec2(area.width().min(520.), 34.),
+                area.center_bottom() - vec2(0., g.size().y / 2. + 25.),
+                vec2(width, g.size().y + 18.),
             );
             p.rect_filled(toast, 6., PANEL);
             outline(&p, toast, AMBER, 6.);
-            text(
-                &p,
-                toast.center(),
-                A::CENTER_CENTER,
-                &self.notice,
-                13.,
-                AMBER,
-            );
+            p.galley(toast.center() - g.size() * 0.5, g, AMBER);
         }
         self.popup(ui.ctx());
         self.dialogs(ui.ctx());

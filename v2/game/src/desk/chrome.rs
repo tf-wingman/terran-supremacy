@@ -210,7 +210,7 @@ impl Desk {
                 Icon::Library,
                 "Show shapes",
                 Act::Left,
-                self.library_open,
+                self.panels.visible(Side::Shapes),
                 true,
                 true,
             ),
@@ -420,7 +420,7 @@ impl Desk {
             rect(w - 42., 66., 32., 32.),
             Icon::Inspector,
             "Show inspector",
-            self.inspector_open,
+            self.panels.visible(Side::Inspector),
             true,
         )
         .clicked()
