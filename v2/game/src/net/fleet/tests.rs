@@ -252,6 +252,7 @@ fn model_requests_cannot_dispatch_approval_or_mutate_library() {
     let mut net = Net::default();
     for path in [
         "/api/approve",
+        "/api/snapshot",
         "/api/replan/00000000-0000-0000-0000-000000000000",
         "/api/library",
         "/api/search/../approve",
@@ -262,4 +263,13 @@ fn model_requests_cannot_dispatch_approval_or_mutate_library() {
     }
     assert!(net.tools.is_empty());
     assert!(net.fleet.writes.is_empty());
+}
+
+#[test]
+fn only_a_completed_run_can_start_a_source_export() {
+    let mut net = Net::default();
+    let mut b = Book::new(examples::library());
+    let run = waiting(&mut b);
+    net.export_source(&run);
+    assert!(!net.exporting());
 }

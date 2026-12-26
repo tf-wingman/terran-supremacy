@@ -5,6 +5,7 @@ mod wire;
 
 use crate::book::Book;
 use station::{Id, fleet::Run};
+use std::collections::BTreeMap;
 use wire::{Pending, Stream};
 
 pub fn base() -> String {
@@ -31,6 +32,7 @@ pub enum Event {
     Notice(String),
     Error(String),
     Run(Id),
+    Archive(String, BTreeMap<String, String>),
     Tool(String, Result<String, String>),
 }
 
@@ -42,6 +44,7 @@ pub struct Net {
     fleet: fleet::Fleet,
     now: f64,
     tools: Vec<(String, Pending<String>)>,
+    archive: Option<(String, Pending<String>)>,
     events: Vec<Event>,
 }
 
@@ -64,6 +67,18 @@ impl Net {
         self.sync
             .poll(book, now, editing, updates.library, &mut events);
         self.poll_fleet(book, updates.fleet, &mut events);
+        if let Some((name, pending)) = &self.archive
+            && let Some(reply) = pending.poll(self.now)
+        {
+            events.push(match reply {
+                Ok(body) => match serde_json::from_str(&body) {
+                    Ok(files) => Event::Archive(name.clone(), files),
+                    Err(_) => Event::Error("Invalid project source archive.".into()),
+                },
+                Err(error) => Event::Error(error.message()),
+            });
+            self.archive = None;
+        }
         self.tools.retain(|(call, request)| {
             if let Some(reply) = request.poll(now) {
                 events.push(Event::Tool(
@@ -76,6 +91,29 @@ impl Net {
             }
         });
         events
+    }
+
+    pub fn exporting(&self) -> bool {
+        self.archive.is_some()
+    }
+
+    /// Only the operator's release view can initiate an export. Keep the
+    /// original name across project switches while the download is in flight.
+    pub fn export_source(&mut self, run: &Run) {
+        if self.exporting() || run.phase != station::fleet::Phase::Complete {
+            return;
+        }
+        let name = format!(
+            "{}-{}",
+            run.brief.project,
+            &run.id.simple().to_string()[24..]
+        );
+        let request = Pending::post(
+            "/api/snapshot",
+            &serde_json::json!({"run": run.id}),
+            self.now,
+        );
+        self.archive = Some((name, request));
     }
 
     /// These are the only model-facing POST routes. Approval stays on the

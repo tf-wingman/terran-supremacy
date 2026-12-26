@@ -187,6 +187,7 @@ impl Desk {
         for event in self.net.poll(&mut self.book, self.time, editing) {
             match event {
                 editor::net::Event::Loaded => self.comms.reloaded(),
+                editor::net::Event::Archive(name, source) => self.transfer.release(&name, source),
                 editor::net::Event::Notice(s) => {
                     self.audio.cue(Cue::Confirm);
                     self.show_notice(s)

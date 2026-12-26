@@ -462,6 +462,17 @@ impl Desk {
                     }
                 }
             }
+            if run.phase == Phase::Complete {
+                if self.net.exporting() {
+                    ui.spinner();
+                } else if ui
+                    .button("Export source ZIP")
+                    .on_hover_text("A writable copy of all source files, including inherited files")
+                    .clicked()
+                {
+                    self.net.export_source(run);
+                }
+            }
             if let Some(url) = &run.preview {
                 if ui.button("Open preview").clicked() {
                     ui.ctx().open_url(OpenUrl::new_tab(url));
