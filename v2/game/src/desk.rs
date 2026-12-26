@@ -1,4 +1,5 @@
 mod actions;
+mod keys;
 use crate::transfer::{Format, Transfer};
 use crate::{
     audio::{Audio, Cue},
@@ -161,6 +162,7 @@ impl Desk {
                 Err(e) => self.show_notice(e),
             }
         }
+        self.keys(ui.ctx());
         let full = ui.max_rect();
         let w = full.width();
         let h = full.height();
