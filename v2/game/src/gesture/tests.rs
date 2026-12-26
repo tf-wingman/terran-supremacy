@@ -228,3 +228,51 @@ fn locked_node_and_diagram_remain_selectable_but_unchanged() {
     ));
     assert_eq!(c.book.serial, 0);
 }
+
+#[test]
+fn side_port_starts_connection_with_select_tool() {
+    let mut c = Canvas::new();
+    let original = c.rect(0);
+    assert_eq!(
+        c.drag(original.right_center(), c.rect(1).left_center()),
+        [Event::Connected]
+    );
+    assert_eq!(c.rect(0), original);
+    assert_eq!(c.book.page().links[0].from, c.id(0));
+    assert_eq!(c.book.page().links[0].to, c.id(1));
+    c.click(c.rect(1).center_top());
+    assert_eq!(c.tool, Tool::Connect);
+    assert_eq!(c.click(c.rect(2).center()), [Event::Connected]);
+}
+
+#[test]
+fn corner_resize_keeps_opposite_corner_and_limits_crossing() {
+    for (x, y) in [(1., 1.), (-1., 1.), (1., -1.), (-1., -1.)] {
+        let mut c = Canvas::new();
+        c.view.scale = 1.5;
+        c.book.select(c.id(1), false);
+        let original = c.rect(1);
+        let offset = original.size() * vec2(x, y) * 0.5;
+        let corner = original.center() + offset;
+        let fixed = original.center() - offset;
+        let to = corner + vec2(20. * x, 30. * y);
+        assert_eq!(c.drag(corner, to), [Event::Moved]);
+        assert_eq!(c.rect(1), Rect::from_two_pos(to, fixed));
+        c.drag(to, fixed - offset);
+        assert_eq!(c.rect(1).size(), vec2(32., 24.) * c.view.scale);
+        c.book.undo(false).unwrap();
+        c.book.undo(false).unwrap();
+        assert_eq!(c.rect(1), original);
+    }
+}
+
+#[test]
+fn shrinking_nodes_at_overview_zoom_keeps_the_center_draggable() {
+    let mut c = Canvas::new();
+    c.view.scale = 0.08;
+    c.book.select(c.id(1), false);
+    let a = c.rect(1).center();
+    c.drag(a, a + vec2(20., 0.));
+    assert_eq!(c.rect(1).center(), a + vec2(20., 0.));
+    assert!(c.book.page().links.is_empty());
+}

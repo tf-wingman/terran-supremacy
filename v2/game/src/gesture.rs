@@ -8,6 +8,9 @@ use crate::{
 use bevy_egui::egui::{CursorIcon, Key, Painter, PointerButton, Pos2, Rect, Sense, Ui, Vec2, pos2};
 use station::{Id, Kind, Link, Node, geometry};
 
+mod handles;
+use handles::{Corner, Handle};
+
 #[cfg(test)]
 mod tests;
 
@@ -52,12 +55,17 @@ enum Action {
     },
     Connect {
         source: Id,
+        port: Option<Pos2>,
     },
-    Move {
+    Edit {
         before: Snapshot,
-        anchor: Pos2,
-        applied: Vec2,
+        transform: Transform,
     },
+}
+
+enum Transform {
+    Move { anchor: Pos2, applied: Vec2 },
+    Resize(Corner),
 }
 
 impl Gesture {
@@ -67,7 +75,7 @@ impl Gesture {
 
     pub fn cancel(&mut self, book: &mut Book) {
         if let Some(Drag {
-            action: Action::Move { before, .. },
+            action: Action::Edit { before, .. },
             ..
         }) = self.drag.take()
         {
@@ -176,10 +184,13 @@ impl Gesture {
             ui.ctx().request_repaint();
         }
         let hit = view.hit(book.page(), point);
+        let handle = Handle::at(view, book, point, hit);
         let cursor = if hand {
             CursorIcon::Grab
         } else if *tool != Tool::Select {
             CursorIcon::Crosshair
+        } else if let Some(handle) = handle {
+            handle.cursor()
         } else if hit.is_some_and(|id| !book.page().locked(id)) {
             CursorIcon::Move
         } else {
@@ -196,6 +207,9 @@ impl Gesture {
             }
             events.push(Event::Context(point));
         } else if response.clicked() && !hand {
+            if !additive && *tool == Tool::Select && matches!(handle, Some(Handle::Port { .. })) {
+                *tool = Tool::Connect;
+            }
             let rename = response.double_clicked() && self.last_click == hit && !additive;
             self.last_click = hit;
             match *tool {
@@ -241,7 +255,7 @@ impl Gesture {
             }
         }
         if let Some(source) = self.source {
-            preview(&painter, view, book, source, point);
+            preview(&painter, view, book, source, None, point);
         }
         if !events.is_empty() {
             ui.ctx().request_repaint();
@@ -264,10 +278,22 @@ impl Gesture {
                 .source
                 .take()
                 .or_else(|| hit.filter(|&i| book.page().node(i).is_some()));
-            return Ok(source.map(|source| Action::Connect { source }));
+            return Ok(source.map(|source| Action::Connect { source, port: None }));
         }
         if tool != Tool::Select {
             return Ok(None);
+        }
+        if let Some(handle) = Handle::at(view, book, start, hit) {
+            return Ok(Some(match handle {
+                Handle::Port { source, port } => Action::Connect {
+                    source,
+                    port: Some(port),
+                },
+                Handle::Corner(corner) => Action::Edit {
+                    before: book.before(),
+                    transform: Transform::Resize(corner),
+                },
+            }));
         }
         let Some(id) = hit else {
             return Ok(Some(Action::Marquee { additive }));
@@ -283,10 +309,12 @@ impl Gesture {
         if !book.selection.contains(&id) {
             book.select(id, additive);
         }
-        Ok(Some(Action::Move {
+        Ok(Some(Action::Edit {
             before,
-            anchor,
-            applied: Vec2::ZERO,
+            transform: Transform::Move {
+                anchor,
+                applied: Vec2::ZERO,
+            },
         }))
     }
 }
@@ -305,21 +333,22 @@ impl Drag {
                 outline(p, r, BLUE, 0.);
                 CursorIcon::Crosshair
             }
-            Action::Connect { source } => {
-                preview(p, view, book, *source, end);
+            Action::Connect { source, port } => {
+                preview(p, view, book, *source, *port, end);
                 CursorIcon::Crosshair
             }
-            Action::Move {
-                anchor, applied, ..
-            } => {
-                let target = snap(view, *anchor + delta) - *anchor;
-                let step = target - *applied;
-                if step != Vec2::ZERO {
-                    book.move_selection(step.x, step.y);
-                    *applied = target;
+            Action::Edit { transform, .. } => match transform {
+                Transform::Move { anchor, applied } => {
+                    let target = snap_drag(view, *anchor, delta) - *anchor;
+                    let step = target - *applied;
+                    if step != Vec2::ZERO {
+                        book.move_selection(step.x, step.y);
+                        *applied = target;
+                    }
+                    CursorIcon::Grabbing
                 }
-                CursorIcon::Grabbing
-            }
+                Transform::Resize(corner) => corner.resize(view, book, delta),
+            },
         }
     }
 
@@ -362,7 +391,7 @@ impl Drag {
                 book.selection = selected;
                 Some(Event::Selected)
             }
-            Action::Connect { source } => {
+            Action::Connect { source, .. } => {
                 if !inside {
                     return None;
                 }
@@ -371,7 +400,7 @@ impl Drag {
                     .filter(|&i| book.page().node(i).is_some())?;
                 Some(connect(book, tool, source, target))
             }
-            Action::Move { before, .. } => Some(match book.commit(before) {
+            Action::Edit { before, .. } => Some(match book.commit(before) {
                 Ok(()) => Event::Moved,
                 Err(e) => Event::Error(e),
             }),
@@ -392,7 +421,7 @@ fn connect(book: &mut Book, tool: &mut Tool, source: Id, target: Id) -> Event {
     }
 }
 
-fn preview(p: &Painter, view: &View, book: &Book, source: Id, end: Pos2) {
+fn preview(p: &Painter, view: &View, book: &Book, source: Id, port: Option<Pos2>, end: Pos2) {
     let d = book.page();
     let Some(n) = d.node(source) else { return };
     let target = view
@@ -405,13 +434,23 @@ fn preview(p: &Painter, view: &View, book: &Book, source: Id, end: Pos2) {
     } else {
         BLUE
     };
-    let port = view
-        .ports(n)
-        .into_iter()
-        .min_by(|a, b| a.distance_sq(end).total_cmp(&b.distance_sq(end)))
-        .unwrap();
+    let port = port.unwrap_or_else(|| {
+        view.ports(n)
+            .into_iter()
+            .min_by(|a, b| a.distance_sq(end).total_cmp(&b.distance_sq(end)))
+            .unwrap()
+    });
     line(p, port, end, color, 2.);
     arrow(p, end, end - port, 10., color);
+}
+
+// Preserve off-grid coordinates on an untouched axis, including imported diagrams.
+fn snap_drag(view: &View, anchor: Pos2, delta: Vec2) -> Pos2 {
+    let q = snap(view, anchor + delta);
+    pos2(
+        if delta.x == 0. { anchor.x } else { q.x },
+        if delta.y == 0. { anchor.y } else { q.y },
+    )
 }
 
 fn snap(view: &View, p: Pos2) -> Pos2 {
