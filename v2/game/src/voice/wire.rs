@@ -5,7 +5,10 @@ use bevy::platform::time::Instant;
 use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    time::Duration,
+};
 
 const CONTEXT_INTERVAL: Duration = Duration::from_millis(300);
 const FRAME_BYTES: usize = 2_400; // 50 ms of mono PCM16 at 24 kHz.
@@ -219,6 +222,28 @@ impl Outbox {
     }
 }
 
+/// An answer or interruption releases the binding, but a repeated call ID
+/// must not acquire a different binding and execute again on the next poll.
+#[derive(Default)]
+struct Calls {
+    pending: HashMap<String, Option<String>>,
+    recent: VecDeque<String>,
+}
+
+impl Calls {
+    fn accept(&mut self, id: &str, stamp: Option<String>) -> bool {
+        if self.pending.contains_key(id) || self.recent.iter().any(|seen| seen == id) {
+            return false;
+        }
+        if self.recent.len() == 256 {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(id.to_owned());
+        self.pending.insert(id.to_owned(), stamp);
+        true
+    }
+}
+
 pub struct Link {
     pub mode: Mode,
     pub status: String,
@@ -229,7 +254,7 @@ pub struct Link {
     draining: Option<Instant>,
     finish_sent: bool,
     interrupted: bool,
-    calls: HashMap<String, Option<String>>,
+    calls: Calls,
     outbox: Outbox,
     tx: WsSender,
     rx: WsReceiver,
@@ -267,7 +292,7 @@ impl Link {
             draining: None,
             finish_sent: false,
             interrupted: false,
-            calls: HashMap::new(),
+            calls: Calls::default(),
             outbox: Outbox::default(),
             tx,
             rx,
@@ -292,11 +317,11 @@ impl Link {
     }
 
     pub fn turn_stamp(&self, id: &str) -> Option<&str> {
-        self.calls.get(id)?.as_deref()
+        self.calls.pending.get(id)?.as_deref()
     }
 
     pub fn answer(&mut self, id: String, result: Value) {
-        if self.calls.remove(&id).is_some() {
+        if self.calls.pending.remove(&id).is_some() {
             self.outbox.results.push((id, result.to_string()));
         }
     }
@@ -316,7 +341,7 @@ impl Link {
         self.outbox.pcm.clear();
         self.outbox.targets.discard_pending();
         self.outbox.speech.discard_pending();
-        self.calls.clear();
+        self.calls.pending.clear();
         if self.ready && self.mode != Mode::Dictate && !self.interrupted {
             self.interrupted = true;
             self.tx.send(text(json!({"type":"interrupt"})));
@@ -368,7 +393,7 @@ impl Link {
             Notice::Interrupt if self.mode != Mode::Dictate => {
                 audio.interrupt();
                 self.interrupted = false;
-                self.calls.clear();
+                self.calls.pending.clear();
                 super::discard_calls(events);
                 self.status = "Ready".into();
             }
@@ -385,12 +410,11 @@ impl Link {
                 arguments,
                 turn_stamp,
                 speech_start_ms,
-            } if !self.interrupted
-                && self.mode != Mode::Dictate
-                && !self.calls.contains_key(&call_id) =>
-            {
+            } if !self.interrupted && self.mode != Mode::Dictate => {
                 let stamp = self.outbox.binding(turn_stamp, speech_start_ms);
-                self.calls.insert(call_id.clone(), stamp);
+                if !self.calls.accept(&call_id, stamp) {
+                    return;
+                }
                 self.status = "Working".into();
                 events.push(Event::Call {
                     id: call_id,
@@ -529,6 +553,19 @@ mod tests {
         assert_eq!(bind("B", 1300).as_deref(), Some("B"));
         assert_eq!(bind("B", 3000), None);
         assert_eq!(q.binding(None, None), None);
+    }
+
+    #[test]
+    fn a_repeated_call_cannot_replace_a_pending_or_released_binding() {
+        let mut calls = Calls::default();
+        assert!(calls.accept("one", Some("A".into())));
+        assert!(!calls.accept("one", Some("B".into())));
+        assert_eq!(calls.pending.remove("one"), Some(Some("A".into())));
+        assert!(!calls.accept("one", Some("B".into())));
+        assert!(calls.accept("two", Some("B".into())));
+        calls.pending.clear();
+        assert!(!calls.accept("two", Some("C".into())));
+        assert!(calls.pending.is_empty());
     }
 
     #[test]
