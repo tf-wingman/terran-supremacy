@@ -1,4 +1,7 @@
 //! Diagram-space operations shared by the orbital and conventional renderers.
+mod routing;
+pub use routing::path;
+
 use crate::{Diagram, Id, Node};
 use std::collections::HashSet;
 
