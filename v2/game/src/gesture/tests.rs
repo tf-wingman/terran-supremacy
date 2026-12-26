@@ -377,6 +377,24 @@ fn hud_blocks_clicks_wheel_and_drops_but_allows_crossing() {
 }
 
 #[test]
+fn drags_from_the_hud_neither_pan_nor_grab_nodes_behind_it() {
+    let mut c = Canvas::new();
+    let start = c.rect(1).center();
+    let end = start + vec2(0., 60.);
+    for button in [Primary, Secondary, Middle] {
+        c.blocked = true;
+        c.button(start, button, true);
+        c.blocked = false;
+        c.frame(vec![Input::PointerMoved(end)]);
+        assert!(!c.input.active());
+        assert!(c.button(end, button, false).is_empty());
+    }
+    assert_eq!(c.view.center, Pos2::ZERO);
+    assert_eq!(c.book.serial, 0);
+    assert_eq!(c.click(start), [Event::Selected]);
+}
+
+#[test]
 fn right_drag_pans_over_ports_without_losing_a_pending_connection() {
     let mut c = Canvas::new();
     c.tool = Tool::Connect;

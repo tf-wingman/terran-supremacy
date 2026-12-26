@@ -49,6 +49,7 @@ pub struct Gesture {
     last_click: Option<Id>,
     wheel: Option<camera::Wheel>,
     pinching: bool,
+    hud_press: bool,
 }
 
 struct Drag {
@@ -93,6 +94,7 @@ impl Gesture {
         self.last_click = None;
         self.wheel = None;
         self.pinching = false;
+        self.hud_press = false;
     }
 
     /// Run after the scene is drawn. Let egui arbitrate pointer capture, in
@@ -187,7 +189,13 @@ impl Gesture {
                 .ctx()
                 .pointer_latest_pos()
                 .is_some_and(|p| view.area.contains(p));
-        if blocked || covered {
+        // A press on empty panel chrome can otherwise become a canvas drag
+        // when the pointer crosses onto the map before the drag threshold.
+        if !self.active() && ui.input(|i| i.pointer.any_pressed()) {
+            self.hud_press = blocked || covered;
+        }
+        if blocked || covered || self.hud_press {
+            self.hud_press &= ui.input(|i| i.pointer.any_down());
             if self.active() && !response.dragged() {
                 self.cancel(book);
                 ui.ctx().request_repaint();
