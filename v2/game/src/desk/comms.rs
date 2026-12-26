@@ -25,9 +25,51 @@ pub(super) struct Comms {
     pub entry: String,
     tools: HashMap<String, (String, &'static str)>,
     targets: dictation::Destinations,
+    turn: Option<Turn>,
+}
+
+// A turn is allowed to follow its own edits, including creating and then
+// populating a project. Any independent edit or navigation breaks the chain.
+struct Turn {
+    stamp: String,
+    page: KeyId,
+    serial: u64,
+    selection: Vec<KeyId>,
+}
+
+impl Turn {
+    fn new(book: &Book) -> Self {
+        Self {
+            stamp: KeyId::now_v7().to_string(),
+            page: book.page().id,
+            serial: book.serial,
+            selection: book.selection.clone(),
+        }
+    }
+    fn current(&self, book: &Book) -> bool {
+        self.page == book.page().id
+            && self.serial == book.serial
+            && self.selection == book.selection
+    }
+    fn advance(&mut self, book: &Book) {
+        self.page = book.page().id;
+        self.serial = book.serial;
+        self.selection.clone_from(&book.selection);
+    }
 }
 
 impl Comms {
+    pub(super) fn reloaded(&mut self) {
+        self.turn = None;
+    }
+
+    fn stamp(&mut self, book: &Book) -> &str {
+        if self.turn.as_ref().is_none_or(|turn| !turn.current(book)) {
+            self.turn = Some(Turn::new(book));
+        }
+        &self.turn.as_ref().unwrap().stamp
+    }
+
     fn push(&mut self, speaker: Speaker, text: impl Into<String>) {
         let text = text.into();
         // A browser session can generate dozens of calls in a single turn.
@@ -74,14 +116,15 @@ impl Desk {
         }
         self.comms.targets.draft += 1;
         self.comms.push(Speaker::You, message);
-        self.comms.voice.say(message.to_owned(), &mut self.audio);
+        let context = self.editor_context();
+        self.comms
+            .voice
+            .say_in_context(message.to_owned(), &mut self.audio, &context);
         self.audio.cue(Cue::Servo)
     }
 
-    fn editor_context(&self) -> String {
-        if !matches!(self.comms.voice.mode(), Some(Mode::Emma | Mode::Text)) {
-            return String::new();
-        }
+    fn editor_context(&mut self) -> String {
+        let stamp = self.comms.stamp(&self.book);
         let page = self.book.page();
         let selection = self
             .book
@@ -97,6 +140,7 @@ impl Desk {
             })
             .collect::<Vec<_>>();
         json!({
+            "turn_stamp":stamp,
             "project":self.book.project().name,"diagram":page.name,
             "diagram_id":page.id,"locked":page.locked,"revision":self.book.data.revision,
             "selection":selection,"selected_count":self.book.selection.len(),
@@ -111,7 +155,11 @@ impl Desk {
         if self.comms.voice.mode() == Some(Mode::Dictate) {
             self.set_voice_target(ctx);
         }
-        let context = self.editor_context();
+        let context = if matches!(self.comms.voice.mode(), Some(Mode::Emma | Mode::Text)) {
+            self.editor_context()
+        } else {
+            String::new()
+        };
         for event in self.comms.voice.poll(&mut self.audio, &context) {
             match event {
                 voice::Event::User(s) => self.comms.push(Speaker::You, s),
@@ -123,7 +171,8 @@ impl Desk {
                     }
                 }
                 voice::Event::Call { id, name, args } => {
-                    let result = self.command(&id, &name, args);
+                    let stamp = self.comms.voice.turn_stamp(&id).map(str::to_owned);
+                    let result = self.bound_command(stamp.as_deref(), &id, &name, args);
                     match result {
                         Ok(None) => (),
                         Ok(Some(value)) => self.comms.voice.answer(id, value),
@@ -139,6 +188,23 @@ impl Desk {
                 }
             }
         }
+    }
+
+    fn bound_command(
+        &mut self,
+        stamp: Option<&str>,
+        id: &str,
+        name: &str,
+        args: Value,
+    ) -> Result<Option<Value>, String> {
+        if Some(self.comms.stamp(&self.book)) != stamp {
+            return Err("The diagram or selection changed. Stop this turn and ask the operator to confirm the target.".into());
+        }
+        let value = self.command(id, name, args)?;
+        if let Some(turn) = &mut self.comms.turn {
+            turn.advance(&self.book);
+        }
+        Ok(value)
     }
 
     fn command(&mut self, id: &str, name: &str, args: Value) -> Result<Option<Value>, String> {
@@ -257,6 +323,61 @@ mod tests {
         c.push(Speaker::Activity, "Testing the local preview");
         c.push(Speaker::Activity, "Reading release code");
         assert_eq!(c.log.len(), 5);
+    }
+
+    #[test]
+    fn a_delayed_live_request_cannot_edit_or_lock_a_new_selection() {
+        let mut desk = Desk::default();
+        let stamp = desk.comms.stamp(&desk.book).to_owned();
+        let before = desk.book.page().nodes.len();
+        let next = desk.book.page().nodes[0].id;
+        desk.book.select(next, false);
+        for (name, args) in [
+            ("edit", json!({"action":"delete"})),
+            (
+                "plan",
+                json!({"provider":"Codex","scope":"selection","instruction":"Build"}),
+            ),
+        ] {
+            let err = desk
+                .bound_command(Some(&stamp), "a", name, args)
+                .unwrap_err();
+            assert!(err.contains("selection changed"));
+        }
+        assert_eq!(desk.book.page().nodes.len(), before);
+        assert!(!desk.book.page().locked(next));
+        assert!(
+            desk.bound_command(None, "x", "edit", json!({"action":"delete"}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn an_emma_turn_can_follow_its_own_edits_but_stops_on_reload_or_navigation() {
+        let mut desk = Desk::default();
+        let stamp = desk.comms.stamp(&desk.book).to_owned();
+        desk.bound_command(
+            Some(&stamp),
+            "a",
+            "create",
+            json!({"kind":"project","name":"New"}),
+        )
+        .unwrap();
+        let node = json!({"kind":"Server","label":"API"});
+        desk.bound_command(Some(&stamp), "b", "add_node", node.clone())
+            .unwrap();
+        assert_eq!(desk.book.page().nodes.len(), 1);
+        desk.comms.reloaded();
+        assert!(
+            desk.bound_command(Some(&stamp), "c", "add_node", node.clone())
+                .is_err()
+        );
+        let stamp = desk.comms.stamp(&desk.book).to_owned();
+        desk.book.open(desk.book.data.projects[0].diagrams[0].id);
+        assert!(
+            desk.bound_command(Some(&stamp), "d", "add_node", node)
+                .is_err()
+        );
     }
 
     #[test]

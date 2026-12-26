@@ -191,7 +191,7 @@ impl Desk {
                 ),
         ) {
             match event {
-                editor::net::Event::Loaded => {}
+                editor::net::Event::Loaded => self.comms.reloaded(),
                 editor::net::Event::Notice(s) => {
                     self.audio.cue(Cue::Confirm);
                     self.show_notice(s)
