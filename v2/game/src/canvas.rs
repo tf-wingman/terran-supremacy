@@ -93,6 +93,8 @@ struct Projection {
     placements: HashMap<Key, Option<Rect>>,
     pixels_per_point: f32,
     preview: Option<Rect>,
+    inspected: Option<Key>,
+    overlays: Vec<Rect>,
     draft: Option<draft::Underlay>,
     feedback: targeting::Feedback,
     resizing: Option<(Key, usize)>,
@@ -300,7 +302,13 @@ fn link_caption(
     best
 }
 
-fn preview_rect(pt: Pos2, size: Vec2, area: Rect, occupied: &[Rect], routes: &[Vec<Pos2>]) -> Rect {
+struct PreviewSpace<'a> {
+    occupied: &'a [Rect],
+    routes: &'a [Vec<Pos2>],
+    overlays: &'a [Rect],
+}
+
+fn preview_rect(pt: Pos2, size: Vec2, area: Rect, space: PreviewSpace<'_>) -> Rect {
     let mut best = Rect::NOTHING;
     let mut score = f32::MAX;
     for align in [
@@ -308,13 +316,18 @@ fn preview_rect(pt: Pos2, size: Vec2, area: Rect, occupied: &[Rect], routes: &[V
         Align2::LEFT_TOP,
         Align2::RIGHT_BOTTOM,
         Align2::RIGHT_TOP,
+        Align2::CENTER_BOTTOM,
+        Align2::CENTER_TOP,
+        Align2::LEFT_CENTER,
+        Align2::RIGHT_CENTER,
     ] {
         let outer = align.anchor_size(pt, size + Vec2::splat(36.));
         let pos = (outer.min + Vec2::splat(18.))
             .min(area.max - size)
             .max(area.min);
         let candidate = Rect::from_min_size(pos, size);
-        let mut cost = obstruction(candidate, occupied, routes, 6.);
+        let mut cost = obstruction(candidate, space.occupied, space.routes, 6.)
+            + 10. * obstruction(candidate.expand(5.), space.overlays, &[], 0.);
         if candidate.expand(10.).contains(pt) {
             cost += candidate.area() * 3.;
         }
@@ -557,6 +570,14 @@ impl View {
     pub fn link_handle(&self, d: &Diagram, edge: &Link) -> Option<Pos2> {
         self.handle(edge, &self.route(d, edge))
     }
+    /// Supply the previous frame's HUD bounds before draw. Suppress only
+    /// the inspected item's note, leaving its ports and handles interactive.
+    pub fn note_context(&self, inspected: Option<Key>, overlays: &[Rect]) {
+        let mut cache = self.cache.0.borrow_mut();
+        cache.inspected = inspected;
+        cache.overlays.clear();
+        cache.overlays.extend_from_slice(overlays);
+    }
     /// Read the last projected paths in link order, visible caption bounds
     /// and open note preview. Call after draw. Do not reproject via hit or
     /// draw from the callback while these screen coordinates are borrowed.
@@ -568,7 +589,8 @@ impl View {
         f(&cache.paths, &cache.tags, cache.preview)
     }
     /// Visible area of node and link captions covered by a proposed overlay,
-    /// in square screen points. Call after drawing the diagram.
+    /// in square screen points. Exclude transient notes so a hovering
+    /// pointer can't push the HUD away and then back again.
     pub fn labels_in(&self, zone: Rect) -> f32 {
         let zone = self.area.intersect(zone);
         self.drawn_geometry(|_, tags, _| {
@@ -639,8 +661,7 @@ impl View {
         d: &Diagram,
         id: Key,
         pt: Pos2,
-        occupied: &[Rect],
-        routes: &[Vec<Pos2>],
+        space: PreviewSpace<'_>,
     ) -> Option<Rect> {
         let (label, stack, note, limit) = if let Some(n) = d.node(id) {
             (&n.label, n.stack.trim(), n.note.trim(), 26)
@@ -670,7 +691,7 @@ impl View {
         }
         let g = p.layout_job(job);
         let size = g.size() + vec2(42., 17.);
-        let tip = preview_rect(pt, size, self.area.shrink(6.), occupied, routes);
+        let tip = preview_rect(pt, size, self.area.shrink(6.), space);
         p.rect_filled(tip, 5., PANEL);
         outline(p, tip, LINE, 5.);
         glyph(p, Icon::Note, tip.min + vec2(16., 17.), 15., BLUE);
@@ -761,6 +782,9 @@ impl View {
             placements,
             feedback,
             draft,
+            inspected,
+            overlays,
+            preview,
             ..
         } = &mut *projection;
         feedback.update(d, selected, (self.motion && !self.flat).then_some(t));
@@ -987,14 +1011,26 @@ impl View {
                 }
             }
         }
-        projection.preview = if let Some(id) = hover
+        *preview = if let Some(id) = hover.filter(|id| Some(*id) != *inspected)
             && let Some(pt) = idle_pointer(p.ctx())
             && self.area.contains(pt)
             && p.ctx()
                 .layer_id_at(pt)
                 .is_none_or(|layer| layer.order <= p.layer_id().order)
         {
-            let show = || self.preview(p, d, id, pt, &occupied, paths);
+            let show = || {
+                self.preview(
+                    p,
+                    d,
+                    id,
+                    pt,
+                    PreviewSpace {
+                        occupied: &occupied,
+                        routes: paths,
+                        overlays,
+                    },
+                )
+            };
             match draft {
                 Some(layer) => layer.tooltip(p, show),
                 None => show(),
@@ -1002,6 +1038,8 @@ impl View {
         } else {
             None
         };
+        *inspected = None;
+        overlays.clear();
     }
 }
 fn path_length(path: &[Pos2]) -> f32 {
@@ -1275,10 +1313,51 @@ mod tests {
         let area = Rect::from_min_size(Pos2::ZERO, vec2(792., 576.));
         let pt = pos2(710., 166.);
         let routes = [vec![pos2(512., 186.), pos2(760., 186.)]];
-        let tip = preview_rect(pt, vec2(238., 52.), area, &[], &routes);
+        let tip = preview_rect(
+            pt,
+            vec2(238., 52.),
+            area,
+            PreviewSpace {
+                occupied: &[],
+                routes: &routes,
+                overlays: &[],
+            },
+        );
         assert!(area.contains_rect(tip));
         assert!(!tip.expand(10.).contains(pt));
         assert!(tip.bottom() < pt.y);
+    }
+
+    #[test]
+    fn notes_clear_the_captain_without_affecting_her_next_berth() {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.));
+        let view = View {
+            area,
+            ..Default::default()
+        };
+        let foot = Rect::from_min_max(pos2(596., 235.), pos2(828., 322.));
+        let overlays = [
+            foot,
+            Rect::from_min_max(pos2(1092., 78.), pos2(1428., 666.)),
+        ];
+        let selected = Key::now_v7();
+        view.note_context(Some(selected), &overlays);
+        let tip = preview_rect(
+            pos2(578., 427.),
+            vec2(273., 112.),
+            area,
+            PreviewSpace {
+                occupied: &[],
+                routes: &[],
+                overlays: &view.cache.0.borrow().overlays,
+            },
+        );
+        assert!(overlays.iter().all(|r| !tip.intersects(*r)));
+        assert_eq!(view.cache.0.borrow().inspected, Some(selected));
+        view.cache.0.borrow_mut().preview = Some(tip);
+        assert_eq!(view.labels_in(tip), 0.);
+        view.note_context(None, &[]);
+        assert!(view.cache.0.borrow().overlays.is_empty());
     }
 }
 
