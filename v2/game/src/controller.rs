@@ -9,6 +9,7 @@ use bevy_egui::{
     EguiContext, EguiInput, EguiPreUpdateSet, EguiPrimaryContextPass, PrimaryEguiContext,
     egui::{self, Color32, Event, Key, PointerButton, Pos2, RawInput, Rect, Stroke, vec2},
 };
+mod dial;
 mod keyboard;
 
 pub struct ControllerPlugin;
@@ -64,6 +65,8 @@ pub struct Pad {
     pub canvas: Option<Rect>,
     cursor: Option<Pos2>,
     warp: Option<Pos2>,
+    selector: Option<dial::Selector>,
+    wait_for_neutral: bool,
     capture: Option<Entity>,
     held: Option<(Button, PointerButton)>,
     nudge: Repeat,
@@ -226,6 +229,8 @@ impl Pad {
         self.keyboard = None;
         self.active = false;
         self.warp = None;
+        self.selector = None;
+        self.wait_for_neutral = false;
         self.nudge = Repeat::default();
     }
 
@@ -241,6 +246,9 @@ impl Pad {
             ctx.options_mut(|o| o.input_options.max_click_duration = timeout);
         }
         let Some((id, p)) = device.filter(|_| input.focused) else {
+            if self.wheel && self.selector.is_some() {
+                self.dial.push(DialInput::DismissWheel);
+            }
             self.relinquish(input);
             return;
         };
@@ -276,16 +284,20 @@ impl Pad {
             return;
         }
         self.active = true;
-        if self.held.is_none() && self.type_with_controller(ctx, id, p, input, dt) {
+        if self.held.is_none() && !self.wheel && self.type_with_controller(ctx, id, p, input, dt) {
+            self.voice(p);
             return;
         }
         let bounds = input.screen_rect.unwrap_or_else(|| ctx.content_rect());
         let start = self
-            .warp
-            .take()
-            .or(self.cursor)
+            .reticle()
             .or_else(|| ctx.pointer_hover_pos())
             .unwrap_or_else(|| bounds.center());
+        if self.held.is_none() && self.wheel_input(id, p, bounds.clamp(start)) {
+            self.voice(p);
+            return;
+        }
+        self.warp = None;
         let hop = !self.precise
             && self.held.is_none()
             && !p.just_pressed(South)
@@ -328,6 +340,16 @@ impl Pad {
         }
         self.pointer(id, p, input, pos);
         self.shortcuts(p, input, pos, dt);
+        self.voice(p);
+    }
+
+    fn voice(&mut self, p: &Gamepad) {
+        if p.just_pressed(Button::RightThumb) {
+            self.actions.push(PadAction::Dictate);
+        }
+        if p.just_pressed(Button::Select) {
+            self.actions.push(PadAction::Emma);
+        }
     }
 
     fn type_with_controller(
@@ -342,12 +364,6 @@ impl Pad {
             if !keyboard.update(ctx, p, input, dt) {
                 self.keyboard = None;
                 self.capture = None;
-            }
-            if p.just_pressed(Button::RightThumb) {
-                self.actions.push(PadAction::Dictate);
-            }
-            if p.just_pressed(Button::Select) {
-                self.actions.push(PadAction::Emma);
             }
             return true;
         }
@@ -401,22 +417,22 @@ impl Pad {
         if p.just_pressed(East) {
             tap(input, Key::Escape);
         }
-        for (button, action) in [
-            (North, PadAction::Quick),
-            (LeftTrigger, PadAction::Previous),
-            (RightTrigger, PadAction::Next),
-            (LeftThumb, PadAction::Fit),
-            (RightThumb, PadAction::Dictate),
-            (Start, PadAction::Help),
-            (Select, PadAction::Emma),
-        ] {
-            if p.just_pressed(button) {
-                self.actions.push(action);
+        if self.canvas != Some(Rect::NOTHING) {
+            for (button, action) in [
+                (North, PadAction::Quick),
+                (LeftTrigger, PadAction::Previous),
+                (RightTrigger, PadAction::Next),
+                (LeftThumb, PadAction::Fit),
+                (Start, PadAction::Help),
+            ] {
+                if p.just_pressed(button) {
+                    self.actions.push(action);
+                }
             }
-        }
-        let zoom = zoom(p);
-        if zoom != 0. {
-            self.actions.push(PadAction::Zoom((zoom * dt * 1.8).exp()));
+            let zoom = zoom(p);
+            if zoom != 0. {
+                self.actions.push(PadAction::Zoom((zoom * dt * 1.8).exp()));
+            }
         }
         let pan = stick(p.right_stick()) * (dt * 800.);
         if pan != egui::Vec2::ZERO {

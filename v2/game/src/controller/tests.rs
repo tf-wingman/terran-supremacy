@@ -3,6 +3,8 @@ use Button::*;
 use GamepadAxis::*;
 use egui::pos2;
 
+mod dial;
+
 fn input() -> RawInput {
     RawInput {
         screen_rect: Some(Rect::from_min_max(Pos2::ZERO, pos2(1000., 800.))),
@@ -122,7 +124,7 @@ fn short_taps_and_discrete_actions() {
     use PadAction::*;
     assert_eq!(
         pad.actions,
-        [Quick, Previous, Next, Fit, Dictate, Help, Emma]
+        [Quick, Previous, Next, Fit, Help, Dictate, Emma]
     );
 }
 
@@ -219,6 +221,7 @@ fn typing_keeps_text_focus_and_cannot_escape_into_canvas_shortcuts() {
     let field = egui::Id::new("notes");
     let mut pad = Pad::default();
     let mut value = String::new();
+    pad.canvas = input().screen_rect;
     let show = |pad: &Pad, value: &mut String, raw: RawInput, focus: bool| {
         let _ = ctx.run(raw, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -262,6 +265,7 @@ fn typing_keeps_text_focus_and_cannot_escape_into_canvas_shortcuts() {
     assert_eq!(value, "Q]w");
     assert!(!pad.keyboard_open());
     assert!(pad.actions.is_empty());
+    assert!(pad.dial.is_empty());
     assert!(ctx.memory(|m| m.has_focus(field)));
 }
 
