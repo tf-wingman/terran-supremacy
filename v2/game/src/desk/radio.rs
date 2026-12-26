@@ -5,7 +5,100 @@ use comms::Speaker;
 use editor::icons::{Icon, action_button, glyph, icon_button};
 
 impl Desk {
+    pub(super) fn voice_icons(&mut self, ui: &mut Ui, start: Pos2) {
+        for (i, (mode, icon, tip)) in [
+            (Mode::Dictate, Icon::Mic, "Dictate  ·  F3"),
+            (Mode::Emma, Icon::Headset, "Talk to Emma  ·  F4"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = rect(start.x + 35. * i as f32, start.y, 31., 29.);
+            let active = self.comms.voice.mode() == Some(mode);
+            if active {
+                let tint = if mode == Mode::Dictate { AMBER } else { MINT };
+                outline(ui.painter(), r, tint, 5.);
+            }
+            if icon_button(
+                ui,
+                r,
+                if active { Icon::Stop } else { icon },
+                if active { "Stop microphone" } else { tip },
+                active,
+                true,
+            )
+            .clicked()
+            {
+                self.toggle_voice(mode, ui.ctx());
+            }
+        }
+    }
+
+    fn small_captain(&mut self, ui: &mut Ui, r: Rect) {
+        let p = ui.painter().clone();
+        p.rect_filled(r.shrink(1.), 0., C::from_rgb(15, 25, 38));
+        line(&p, r.left_top(), r.right_top(), LINE, 1.);
+        let x = r.left() + 12.;
+        let y = r.top() + 10.;
+        let picture = rect(x, y, 62., 62.);
+        self.avatar.set_brightness(self.audio.brightness());
+        self.avatar.paint(
+            &p,
+            picture,
+            self.time as f32,
+            self.audio.level(),
+            self.audio.listening(),
+        );
+        let open = ui
+            .interact(
+                picture,
+                ui.make_persistent_id("emma compact"),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Message Emma");
+        outline(&p, picture, if open.hovered() { BLUE } else { LINE }, 5.);
+        if open.clicked() {
+            self.inspect(Panel::Emma)
+        }
+        let x = x + 73.;
+        match self.comms.voice.mode() {
+            Some(Mode::Dictate) => text(
+                &p,
+                pos2(x, y + 11.),
+                A::LEFT_CENTER,
+                self.dictation_label(),
+                13.,
+                AMBER,
+            ),
+            Some(Mode::Emma) => text(
+                &p,
+                pos2(x, y + 11.),
+                A::LEFT_CENTER,
+                format!("Emma  ·  {}", self.comms.voice.status()),
+                13.,
+                MINT,
+            ),
+            _ => title(
+                &p,
+                pos2(x, y + 11.),
+                A::LEFT_CENTER,
+                "Captain Emma",
+                16.,
+                FG,
+            ),
+        }
+        self.mic_buttons(
+            ui,
+            Rect::from_min_max(pos2(x - 14., r.top()), r.right_bottom()),
+            true,
+        )
+    }
+
     pub(super) fn captain(&mut self, ui: &mut Ui, r: Rect) {
+        if r.height() < 120. {
+            return self.small_captain(ui, r);
+        }
         let p = ui.painter().clone();
         let x = r.left() + 14.;
         let top = r.top() + 13.;
@@ -118,6 +211,17 @@ impl Desk {
                 1.8,
             );
         }
+        self.mic_buttons(ui, r, false)
+    }
+
+    fn mic_buttons(&mut self, ui: &mut Ui, r: Rect, small: bool) {
+        let x = r.left() + 14.;
+        let current = self.comms.voice.mode();
+        let tint = if current == Some(Mode::Dictate) {
+            AMBER
+        } else {
+            MINT
+        };
         let width = (r.width() - 36.) / 2.;
         for (i, (mode, icon, label, tip)) in [
             (
@@ -129,7 +233,7 @@ impl Desk {
             (
                 Mode::Emma,
                 Icon::Headset,
-                "Talk to Emma",
+                if small { "Talk" } else { "Talk to Emma" },
                 "Live conversation and editor control  ·  F4",
             ),
         ]
@@ -137,7 +241,12 @@ impl Desk {
         .enumerate()
         {
             let on = current == Some(mode);
-            let rect = rect(x + (width + 8.) * i as f32, r.bottom() - 46., width, 33.);
+            let rect = rect(
+                x + (width + 8.) * i as f32,
+                r.bottom() - if small { 42. } else { 46. },
+                width,
+                33.,
+            );
             let response = action_button(
                 ui,
                 rect,

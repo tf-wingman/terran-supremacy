@@ -3,6 +3,19 @@
 use super::*;
 use editor::icons::{Icon, action_button, glyph, icon_button};
 
+fn action_left(w: f32, inspector: bool) -> f32 {
+    let reserve = if w >= 1010. {
+        388.
+    } else if w >= 860. {
+        260.
+    } else if w >= 680. {
+        191.
+    } else {
+        74.
+    };
+    w - reserve - if inspector { 0. } else { 72. }
+}
+
 fn divider(p: &Painter, x: f32, y: f32, height: f32) {
     line(p, pos2(x, y), pos2(x, y + height), LINE, 1.);
 }
@@ -35,6 +48,7 @@ impl Desk {
         }
         divider(&p, brand, 10., 40.);
         let x = brand + 13.;
+        let actions = action_left(w, self.panels.visible(Side::Inspector));
         let project = shorten(
             &self.book.project().name,
             if w >= 1040. {
@@ -45,7 +59,12 @@ impl Desk {
                 14
             },
         );
-        let g = p.layout_no_wrap(project, FontId::proportional(17.), FG);
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(project, FontId::proportional(17.), FG);
+        job.wrap.max_width = (actions - x - 61.).max(25.);
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        let g = p.layout_job(job);
         let r = rect(x - 4., 4., g.size().x + 53., 28.);
         let on = self.menu.is_some_and(|m| m.0 == Menu::Project);
         if hot(ui, r, "project", on)
@@ -69,7 +88,7 @@ impl Desk {
             MUTED,
         );
         p.galley(r.left_center() + vec2(28., -g.size().y * 0.5), g, FG);
-        if r.right() + 102. < w - 305. {
+        if r.right() + 102. < actions {
             let status = self.net.status();
             let color = match status {
                 "Saved" => MINT,
@@ -98,6 +117,7 @@ impl Desk {
             );
         }
         let mut next = x - 8.;
+        let menu_limit = if w < 680. { w - 3. } else { actions - 3. };
         for (menu, label, width) in [
             (Menu::File, "File", 40.),
             (Menu::Edit, "Edit", 43.),
@@ -106,7 +126,7 @@ impl Desk {
             (Menu::Insert, "Insert", 54.),
             (Menu::Pages, "Diagram", 73.),
         ] {
-            if next + width > w - 5. {
+            if next + width > menu_limit {
                 break;
             }
             let r = rect(next, 32., width, 25.);
@@ -125,19 +145,38 @@ impl Desk {
             }
             next += width;
         }
-        if next + 50. < w - 174. && button(ui, rect(next, 32., 46., 25.), "Help", false) {
+        if next + 50. < menu_limit && button(ui, rect(next, 32., 46., 25.), "Help", false) {
             self.act(Act::Help)
+        }
+        if !self.panels.visible(Side::Inspector) {
+            self.voice_icons(ui, pos2(actions, if w < 680. { 2. } else { 15. }));
         }
         self.header_actions(ui, w);
     }
     fn header_actions(&mut self, ui: &mut Ui, w: f32) {
-        if w >= 680. {
+        if w < 680. {
+            let plan = rect(w - 38., 2., 32., 29.);
+            ui.painter()
+                .rect_filled(plan, 5., AMBER.gamma_multiply(0.35));
+            if icon_button(ui, plan, Icon::Plan, "Create plan", false, true).clicked() {
+                self.new_plan()
+            }
+        } else {
             let r = rect(w - 151., 12., 135., 36.);
             if action_button(ui, r, "Create plan", Icon::Plan, Some(AMBER)).clicked() {
                 self.new_plan()
             }
         }
-        if w >= 860. {
+        if w < 860. {
+            let fleet = if w < 680. {
+                rect(w - 74., 2., 32., 29.)
+            } else {
+                rect(w - 191., 13., 34., 34.)
+            };
+            if icon_button(ui, fleet, Icon::Fleet, "Open Fleet", false, true).clicked() {
+                self.inspect(Panel::Fleet)
+            }
+        } else {
             let r = rect(w - 260., 12., 100., 36.);
             let active = self
                 .net

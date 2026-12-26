@@ -66,6 +66,7 @@ impl Changes {
         };
         caption(ui, label);
         let multi = kind == Property::Notes;
+        let short = ui.ctx().content_rect().height() < 790.;
         let editor = if multi {
             TextEdit::multiline(text)
         } else {
@@ -75,12 +76,12 @@ impl Changes {
             .id(Id::new((target, kind)))
             .hint_text(hint)
             .desired_width(f32::INFINITY)
-            .desired_rows(if multi { 5 } else { 1 })
+            .desired_rows(if multi { if short { 3 } else { 5 } } else { 1 })
             .margin(vec2(9., 7.));
         if multi {
             ScrollArea::vertical()
                 .id_salt(("notes", target))
-                .max_height(166.)
+                .max_height(if short { 97. } else { 166. })
                 .show(ui, |ui| self.mark(&ui.add(widget)));
         } else {
             self.mark(&ui.add(widget))
@@ -197,7 +198,12 @@ impl Desk {
             glyph(&p, icon, r.center() - vec2(half.x + 3., 0.), 16., c);
             p.galley(r.center() - half + vec2(11., 0.), g, c);
         }
-        let foot = rect(r.left(), r.bottom() - 147., r.width(), 147.);
+        let h = if r.height() < 515. || r.height() < 686. && self.panel != Panel::Emma {
+            82.
+        } else {
+            147.
+        };
+        let foot = rect(r.left(), r.bottom() - h, r.width(), h);
         let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
         let id = self.book.single().unwrap_or(self.book.page().id);
         match self.panel {
