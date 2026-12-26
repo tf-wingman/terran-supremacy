@@ -1,6 +1,7 @@
 //! Extended controls and navigation for large project inventories.
 use super::*;
 use editor::icons::{Icon, glyph};
+use skin::*;
 use station::geometry::Align as Position;
 
 struct Row {
@@ -18,6 +19,44 @@ impl Row {
             key,
             checked: false,
             separate: false,
+        }
+    }
+    fn icon(&self) -> Icon {
+        use Act::*;
+        match self.act {
+            NewProject | NewPage => Icon::Plus,
+            Open(_) => Icon::Page,
+            RenameProject | RenamePage | Rename => Icon::Pen,
+            RemoveProject | RemovePage | Delete => Icon::Delete,
+            DuplicatePage | Copy | Duplicate => Icon::Copy,
+            MakeMaster => Icon::Master,
+            Inventory => Icon::Pages,
+            Export(_) => Icon::Export,
+            Import => Icon::Import,
+            Reload => Icon::Refresh,
+            Recover => Icon::Save,
+            Undo => Icon::Undo,
+            Redo => Icon::Redo,
+            Cut => Icon::Left,
+            Paste => Icon::Paste,
+            SelectAll => Icon::Select,
+            Lock | LockPage => Icon::Lock,
+            Fit => Icon::Fit,
+            Focus => Icon::Search,
+            Zoom(k) if k > 1. => Icon::Plus,
+            Zoom(_) => Icon::Minus,
+            Align(_) => Icon::Align,
+            Layout => Icon::Layout,
+            Front => Icon::Right,
+            Back => Icon::Left,
+            Grid | Snap | Diagram => Icon::Grid,
+            Labels => Icon::Eye,
+            Motion => Icon::Play,
+            Left => Icon::Library,
+            Right => Icon::Inspector,
+            Settings => Icon::Gear,
+            Orbit => Icon::Orbit,
+            _ => Icon::Chevron,
         }
     }
     fn checked(mut self, on: bool) -> Self {
@@ -169,19 +208,15 @@ impl Desk {
                 r("Auto layout", Layout, "").group(),
             ],
             Menu::Pages => {
-                let mut rows = vec![
-                    r("New diagram", NewPage, "Ctrl+N"),
+                let mut rows: Vec<_> = pages().collect();
+                rows.extend([
+                    r("New diagram", NewPage, "Ctrl+N").group(),
                     r("Rename diagram", RenamePage, ""),
                     r("Duplicate diagram", DuplicatePage, ""),
                     r("Set as master", MakeMaster, ""),
                     r(page_lock, LockPage, "Ctrl+Shift+L"),
                     r("Delete diagram…", RemovePage, ""),
-                ];
-                rows.extend(
-                    pages()
-                        .enumerate()
-                        .map(|(i, page)| if i == 0 { page.group() } else { page }),
-                );
+                ]);
                 rows
             }
         }
@@ -194,104 +229,211 @@ impl Desk {
         if menu == Menu::Command {
             return self.command_deck(ctx);
         }
+        let (label, icon) = match menu {
+            Menu::Command => unreachable!(),
+            Menu::Project => ("Projects", Icon::Folder),
+            Menu::File => ("Project operations", Icon::Save),
+            Menu::Edit => ("Selection", Icon::Select),
+            Menu::View => ("Map controls", Icon::Orbit),
+            Menu::Arrange => ("Formation", Icon::Layout),
+            Menu::Pages => ("Diagrams", Icon::Pages),
+            Menu::Export => ("Export", Icon::Export),
+        };
         let rows = self.rows(menu);
-        let screen = ctx.content_rect().shrink(6.);
-        let width = 245.0_f32.min(screen.width() - 18.);
-        let height = rows
+        let screen = ctx.content_rect().shrink(5.);
+        let width = 314_f32.min(screen.width().max(1.));
+        let height = (rows
             .iter()
-            .map(|r| if r.separate { 39. } else { 30. })
+            .map(|r| if r.separate { 41. } else { 32. })
             .sum::<f32>()
-            + 18.;
-        let pt = pos2(
-            anchor
-                .x
-                .min(screen.right() - width - 18.)
-                .max(screen.left()),
-            anchor.y.min(screen.bottom() - height).max(screen.top()),
-        );
+            + 54.)
+            .min(screen.height().max(1.));
+        let at = anchor.min(screen.max - vec2(width, height)).max(screen.min);
         let mut selected = None;
-        let area = Area::new(Id::new(("drawing menu", menu as u8)))
+        let mut close = false;
+        let n = rows.len();
+        let (down, up, moved) = ctx.input(|i| {
+            (
+                i.num_presses(Key::ArrowDown),
+                i.num_presses(Key::ArrowUp),
+                i.pointer.delta() != Vec2::ZERO,
+            )
+        });
+        let key = !fresh && (down > 0 || up > 0);
+        if fresh {
+            self.panels.command = rows.iter().position(|r| r.checked).unwrap_or(0);
+        } else if key {
+            self.panels.command = (self.panels.command + down + n - up % n) % n;
+            self.audio.cue(Cue::Step);
+        }
+        let confirm = !fresh && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+        let area = Area::new(Id::new(("bridge menu", menu as u8)))
             .order(Order::Foreground)
-            .fixed_pos(pt)
+            .fixed_pos(at)
             .movable(false)
+            .fade_in(false)
             .show(ctx, |ui| {
-                Frame::popup(ui.style())
-                    .inner_margin(6)
-                    .corner_radius(7)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = Vec2::ZERO;
-                        ScrollArea::vertical()
-                            .max_height((screen.height() - 18.).max(30.))
-                            .show(ui, |ui| {
-                                ui.set_width(width);
-                                for row in rows {
-                                    if row.separate {
-                                        ui.separator();
-                                    }
-                                    let (r, resp) =
-                                        ui.allocate_exact_size(vec2(width, 30.), Sense::click());
-                                    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
-                                    let p =
-                                        ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-                                    if resp.hovered() {
-                                        p.rect_filled(r, 4., LINE);
-                                    }
-                                    if row.checked {
-                                        glyph(
-                                            &p,
-                                            Icon::Check,
-                                            r.left_center() + vec2(12., 0.),
-                                            15.,
-                                            BLUE,
-                                        )
-                                    }
-                                    let c = if matches!(
-                                        row.act,
-                                        Act::Delete | Act::RemovePage | Act::RemoveProject
-                                    ) {
-                                        RED
-                                    } else if row.checked {
-                                        BLUE
-                                    } else {
-                                        FG
-                                    };
-                                    text(
-                                        &p,
-                                        r.left_center() + vec2(25., 0.),
-                                        A::LEFT_CENTER,
-                                        &row.label,
-                                        14.,
-                                        c,
+                ui.set_min_size(vec2(width, height));
+                let shell = Rect::from_min_size(ui.min_rect().min, vec2(width, height));
+                let p = &ui.painter().clone();
+                plate(p, shell, 10., GOLD);
+                let start = shell.min;
+                glyph(p, icon, start + vec2(23., 22.), 19., GOLD);
+                title(p, start + vec2(43., 22.), A::LEFT_CENTER, label, 18., WHITE);
+                let dismiss =
+                    Rect::from_center_size(shell.right_top() + vec2(-20., 21.), Vec2::splat(32.));
+                let x = target(ui, dismiss, "dismiss", "Close  ·  Esc");
+                glyph(
+                    p,
+                    Icon::Close,
+                    dismiss.center(),
+                    16.,
+                    if x.hovered() { GOLD } else { STEEL },
+                );
+                close = x.clicked();
+                let body = Rect::from_min_max(start + vec2(7., 44.), shell.max - vec2(7., 10.));
+                line(
+                    p,
+                    body.left_top(),
+                    body.right_top(),
+                    STEEL.gamma_multiply(0.45),
+                    1.,
+                );
+                ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+                    ui.set_clip_rect(body.intersect(ui.clip_rect()));
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let w = ui.available_width();
+                            for (i, row) in rows.into_iter().enumerate() {
+                                if row.separate {
+                                    let (sep, _) =
+                                        ui.allocate_exact_size(vec2(w, 9.), Sense::hover());
+                                    line(
+                                        ui.painter(),
+                                        sep.left_center(),
+                                        sep.right_center(),
+                                        STEEL.gamma_multiply(0.37),
+                                        1.,
                                     );
-                                    if !row.key.is_empty() {
-                                        text(
-                                            &p,
-                                            r.right_center() - vec2(9., 0.),
-                                            A::RIGHT_CENTER,
-                                            row.key,
-                                            12.,
-                                            MUTED,
-                                        );
-                                    }
-                                    if resp.clicked() {
-                                        selected = Some(row.act)
-                                    }
                                 }
-                            });
-                    });
+                                let (r, response) = ui.allocate_exact_size(
+                                    vec2(w, 32.),
+                                    Sense::click() - Sense::focusable_noninteractive(),
+                                );
+                                let response = response.on_hover_cursor(CursorIcon::PointingHand);
+                                if response.hovered() && moved && !key {
+                                    self.panels.command = i;
+                                }
+                                let hot = self.panels.command == i;
+                                if hot && (key || fresh) {
+                                    response.scroll_to_me(None);
+                                }
+                                if response.clicked() || hot && confirm {
+                                    selected = Some(row.act);
+                                }
+                                if !ui.is_rect_visible(r) {
+                                    continue;
+                                }
+                                let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+                                if hot {
+                                    blade(&p, r.shrink(1.), 7., false, true);
+                                }
+                                let c = if matches!(
+                                    row.act,
+                                    Act::Delete
+                                        | Act::RemovePage
+                                        | Act::RemoveProject
+                                        | Act::Recover
+                                ) {
+                                    RED
+                                } else if row.checked || hot {
+                                    GOLD
+                                } else {
+                                    WHITE
+                                };
+                                glyph(
+                                    &p,
+                                    if row.checked { Icon::Check } else { row.icon() },
+                                    r.left_center() + vec2(18., 0.),
+                                    16.,
+                                    if row.checked || hot { c } else { ICE },
+                                );
+                                let mut name = r;
+                                name.min.x += 36.;
+                                name.max.x -= 13.;
+                                if !row.key.is_empty() {
+                                    let key = p.layout_no_wrap(
+                                        row.key.to_owned(),
+                                        FontId::proportional(12.),
+                                        MUTED,
+                                    );
+                                    name.max.x -= key.size().x + 12.;
+                                    p.galley(
+                                        r.right_center()
+                                            - vec2(key.size().x + 13., key.size().y * 0.5),
+                                        key,
+                                        MUTED,
+                                    );
+                                }
+                                nameplate(&p, name, &row.label, 15., c);
+                            }
+                        });
+                });
             });
         if let Some(action) = selected {
             self.act(action)
-        } else if !fresh
-            && ctx.input(|i| {
-                i.key_pressed(Key::Escape)
-                    || i.pointer.any_pressed()
-                        && i.pointer
-                            .interact_pos()
-                            .is_some_and(|p| !area.response.rect.contains(p))
-            })
+        } else if close
+            || (!fresh
+                && ctx.input(|i| {
+                    i.key_pressed(Key::Escape)
+                        || i.pointer.any_pressed()
+                            && i.pointer
+                                .interact_pos()
+                                .is_some_and(|p| !area.response.rect.contains(p))
+                }))
         {
             self.menu = None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn arrow_then_enter_switches_from_current_diagram_to_the_next() {
+        let ctx = Context::default();
+        let mut fonts = FontDefinitions::default();
+        fonts.families.insert(
+            FontFamily::Name("Display".into()),
+            fonts.families[&FontFamily::Proportional].clone(),
+        );
+        ctx.set_fonts(fonts);
+        let mut d = Desk::default();
+        let diagrams = &d.book.project().diagrams;
+        let target = diagrams[1].id;
+        d.open(diagrams[0].id);
+        d.toggle_menu(Menu::Pages, pos2(1195., 660.));
+        for stroke in [None, Some(Key::ArrowDown), Some(Key::Enter)] {
+            let input = RawInput {
+                screen_rect: Some(rect(0., 0., 1200., 680.)),
+                events: stroke
+                    .into_iter()
+                    .map(|key| Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    })
+                    .collect(),
+                ..RawInput::default()
+            };
+            let _ = ctx.run(input, |ctx| d.popup(ctx));
+        }
+        assert!(d.menu.is_none());
+        assert_eq!(d.book.page().id, target);
     }
 }
