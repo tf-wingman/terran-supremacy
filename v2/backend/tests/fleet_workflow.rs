@@ -15,14 +15,34 @@ use reqwest::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
 use station::{
-    Library, Provider,
-    fleet::{Approval, Documents, Phase, Run},
+    Id, Library, Provider,
+    fleet::{Approval, Documents, Phase, RequestPlan, Run},
 };
 use std::time::Duration;
 use support::Editor;
 use tokio::time::timeout;
 
 const LIMIT: Duration = Duration::from_secs(10);
+type Turns = tokio::sync::mpsc::UnboundedReceiver<assignment::Turn>;
+
+async fn turn(turns: &mut Turns, id: Id, phase: Phase) -> Result<assignment::Turn> {
+    let work = timeout(LIMIT, turns.recv())
+        .await?
+        .context("Missing worker")?;
+    assert_eq!((work.run.id, work.run.phase), (id, phase));
+    Ok(work)
+}
+
+impl Editor {
+    async fn conflict(&self, route: &str, data: &impl serde::Serialize) -> Result<()> {
+        assert_eq!(
+            self.send(route, data).await?.status(),
+            StatusCode::CONFLICT,
+            "{route}"
+        );
+        Ok(())
+    }
+}
 
 fn documents() -> Documents {
     Documents {
@@ -34,6 +54,37 @@ fn documents() -> Documents {
     }
 }
 
+async fn cancel_in_flight(editor: &Editor, request: &RequestPlan, turns: &mut Turns) -> Result<()> {
+    for phase in [Phase::Planning, Phase::Building] {
+        let run: Run = editor.post("plan", request).await?;
+        let approval = Approval {
+            id: run.id,
+            documents: documents(),
+        };
+        let mut work = turn(turns, run.id, Phase::Planning).await?;
+        if phase == Phase::Building {
+            work.reply.send(json!(documents())).unwrap();
+            editor.wait(run.id, Phase::Review, LIMIT).await?;
+            editor.post::<Run>("approve", &approval).await?;
+            work = turn(turns, run.id, phase).await?;
+        }
+        let route = format!("cancel/{}", run.id);
+        let cancelled: Run = editor.post(&route, &()).await?;
+        // Cancellation must drop the active provider future.
+        timeout(LIMIT, work.reply.closed()).await?;
+        assert_eq!(cancelled.phase, Phase::Cancelled);
+        assert_eq!(cancelled.approved_at.is_some(), phase == Phase::Building);
+        assert!(cancelled.directory.is_none());
+        editor.conflict(&route, &()).await?;
+        editor.conflict("approve", &approval).await?;
+        assert_eq!(
+            editor.wait(run.id, Phase::Cancelled, LIMIT).await?,
+            cancelled
+        );
+    }
+    Ok(())
+}
+
 #[sqlx::test]
 #[ignore = "requires PostgreSQL 18 DATABASE_URL with CREATEDB, no models"]
 async fn workflow(pool: PgPool) -> Result<()> {
@@ -41,38 +92,23 @@ async fn workflow(pool: PgPool) -> Result<()> {
     let (editor, mut library, request) = Editor::start(pool, Provider::Codex).await?;
     let mut invalid = request.clone();
     invalid.revision -= 1;
-    assert_eq!(
-        editor.send("plan", &invalid).await?.status(),
-        StatusCode::CONFLICT
-    );
+    editor.conflict("plan", &invalid).await?;
     invalid = request.clone();
     invalid.selection = vec![library.projects[0].diagrams[0].nodes[2].id];
-    assert_eq!(
-        editor.send("plan", &invalid).await?.status(),
-        StatusCode::CONFLICT
-    );
+    editor.conflict("plan", &invalid).await?;
+    cancel_in_flight(&editor, &request, &mut turns).await?;
 
     let run: Run = editor.post("plan", &request).await?;
-    let planning = timeout(LIMIT, turns.recv())
-        .await?
-        .context("Missing planning worker")?;
-    assert_eq!(planning.run.id, run.id);
-    assert_eq!(planning.run.phase, Phase::Planning);
+    let planning = turn(&mut turns, run.id, Phase::Planning).await?;
     assert!(planning.code.is_empty());
     assert_eq!(run.brief.diagram.nodes.len(), 2);
     assert_eq!(run.brief.diagram.links.len(), 1);
-    assert_eq!(
-        editor.send("plan", &request).await?.status(),
-        StatusCode::CONFLICT
-    );
+    editor.conflict("plan", &request).await?;
 
     // The worker is still running. It must not block unrelated drawing.
     let mut changed = library.clone();
     changed.projects[0].diagrams[0].links[0].note.clear();
-    assert_eq!(
-        editor.send("library", &changed).await?.status(),
-        StatusCode::CONFLICT
-    );
+    editor.conflict("library", &changed).await?;
     library.projects[0].diagrams[0].nodes[2].note = "New work".into();
     library.revision = editor.post("library", &library).await?;
     planning.reply.send(json!(documents())).unwrap();
@@ -86,18 +122,11 @@ async fn workflow(pool: PgPool) -> Result<()> {
     for field in ["scope", "specification", "plan", "directives", "checks"] {
         let mut tampered = json!(approval);
         tampered["documents"][field] = json!("Edited after review");
-        assert_eq!(
-            editor.send("approve", &tampered).await?.status(),
-            StatusCode::CONFLICT
-        );
+        editor.conflict("approve", &tampered).await?;
     }
-    assert_eq!(
-        editor
-            .send("file", &json!({"run":run.id,"path":"index.html"}))
-            .await?
-            .status(),
-        StatusCode::CONFLICT
-    );
+    editor
+        .conflict("file", &json!({"run":run.id,"path":"index.html"}))
+        .await?;
     assert!(turns.try_recv().is_err());
 
     // Two competing clients can start exactly one implementation.
@@ -108,20 +137,13 @@ async fn workflow(pool: PgPool) -> Result<()> {
     let mut statuses = [a.status(), b.status()];
     statuses.sort();
     assert_eq!(statuses, [StatusCode::OK, StatusCode::CONFLICT]);
-    let build = timeout(LIMIT, turns.recv())
-        .await?
-        .context("Missing build worker")?;
-    assert_eq!(build.run.id, run.id);
-    assert_eq!(build.run.phase, Phase::Building);
+    let build = turn(&mut turns, run.id, Phase::Building).await?;
     assert!(build.run.approved_at.is_some());
     assert_eq!(build.run.documents, review.documents);
     assert_eq!(build.run.brief, review.brief);
     let mut unlocked = library.clone();
     unlocked.projects[0].diagrams[0].nodes[0].locked = false;
-    assert_eq!(
-        editor.send("library", &unlocked).await?.status(),
-        StatusCode::CONFLICT
-    );
+    editor.conflict("library", &unlocked).await?;
     library.projects[0]
         .diagrams
         .push(station::Diagram::new("Unrelated detail"));
