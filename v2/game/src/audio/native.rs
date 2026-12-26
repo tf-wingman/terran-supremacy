@@ -37,45 +37,57 @@ fn report(failed: Arc<AtomicBool>) -> impl FnMut(cpal::Error) {
     }
 }
 
-fn config(settings: SupportedStreamConfig) -> StreamConfig {
+/// Prefer 10 ms callbacks. Some devices only allow specific sizes inside
+/// the reported range. In that case let the host choose its own buffer.
+fn open<T>(
+    settings: SupportedStreamConfig,
+    mut build: impl FnMut(StreamConfig) -> Result<T, cpal::Error>,
+) -> Option<T> {
     let mut config = settings.config();
     if let SupportedBufferSize::Range { min, max } = *settings.buffer_size() {
         config.buffer_size = BufferSize::Fixed((config.sample_rate / 100).clamp(min, max));
+        match build(config) {
+            Ok(stream) => return Some(stream),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    ErrorKind::UnsupportedConfig
+                        | ErrorKind::UnsupportedOperation
+                        | ErrorKind::InvalidInput
+                ) => {}
+            Err(_) => return None,
+        }
     }
-    config
+    build(settings.config()).ok()
 }
 
 fn microphone<T: SizedSample + Send + 'static>(
-    device: Device,
-    settings: SupportedStreamConfig,
-) -> Option<DeviceStream<Capture>>
+    device: &Device,
+    config: StreamConfig,
+) -> Result<DeviceStream<Capture>, cpal::Error>
 where
     f32: FromSample<T>,
 {
-    let config = config(settings);
     let channels = config.channels as usize;
     let data = Arc::new(Mutex::new(Capture::new(config.sample_rate)));
     let recording = data.clone();
     let failed = Arc::new(AtomicBool::new(false));
-    let stream = device
-        .build_input_stream(
-            config,
-            move |input: &[T], _| {
-                if let Ok(mut capture) = recording.try_lock() {
-                    for frame in input.chunks_exact(channels) {
-                        capture.push(
-                            frame.iter().map(|&s| s.to_sample::<f32>()).sum::<f32>()
-                                / channels as f32,
-                        );
-                    }
+    let stream = device.build_input_stream(
+        config,
+        move |input: &[T], _| {
+            if let Ok(mut capture) = recording.try_lock() {
+                for frame in input.chunks_exact(channels) {
+                    capture.push(
+                        frame.iter().map(|&s| s.to_sample::<f32>()).sum::<f32>() / channels as f32,
+                    );
                 }
-            },
-            report(failed.clone()),
-            None,
-        )
-        .ok()?;
-    stream.play().ok()?;
-    Some(DeviceStream {
+            }
+        },
+        report(failed.clone()),
+        None,
+    )?;
+    stream.play()?;
+    Ok(DeviceStream {
         _stream: stream,
         data,
         failed,
@@ -83,37 +95,34 @@ where
 }
 
 fn speakers<T: SizedSample + FromSample<f32> + Send + 'static>(
-    device: Device,
-    settings: SupportedStreamConfig,
+    device: &Device,
+    config: StreamConfig,
     data: Shared<Mixer>,
-) -> Option<DeviceStream<Mixer>> {
-    let config = config(settings);
+) -> Result<DeviceStream<Mixer>, cpal::Error> {
     let channels = config.channels as usize;
     let playing = data.clone();
     let failed = Arc::new(AtomicBool::new(false));
-    let stream = device
-        .build_output_stream(
-            config,
-            move |output: &mut [T], _| {
-                // CPAL pre-silences the buffer. Never block the device waiting for the UI.
-                if let Ok(mut mixer) = playing.try_lock() {
-                    for frame in output.chunks_exact_mut(channels) {
-                        let [left, right] = mixer.frame(config.sample_rate);
-                        if channels == 1 {
-                            frame[0] = T::from_sample((left + right) * 0.5);
-                        } else {
-                            frame[0] = T::from_sample(left);
-                            frame[1] = T::from_sample(right);
-                        }
+    let stream = device.build_output_stream(
+        config,
+        move |output: &mut [T], _| {
+            // CPAL pre-silences the buffer. Never block the device waiting for the UI.
+            if let Ok(mut mixer) = playing.try_lock() {
+                for frame in output.chunks_exact_mut(channels) {
+                    let [left, right] = mixer.frame(config.sample_rate);
+                    if channels == 1 {
+                        frame[0] = T::from_sample((left + right) * 0.5);
+                    } else {
+                        frame[0] = T::from_sample(left);
+                        frame[1] = T::from_sample(right);
                     }
                 }
-            },
-            report(failed.clone()),
-            None,
-        )
-        .ok()?;
-    stream.play().ok()?;
-    Some(DeviceStream {
+            }
+        },
+        report(failed.clone()),
+        None,
+    )?;
+    stream.play()?;
+    Ok(DeviceStream {
         _stream: stream,
         data,
         failed,
@@ -131,7 +140,7 @@ fn open_input() -> Option<DeviceStream<Capture>> {
         SampleFormat::F64 => microphone::<f64>,
         _ => return None,
     };
-    build(device, settings)
+    open(settings, |config| build(&device, config))
 }
 
 fn open_output(data: Shared<Mixer>) -> Option<DeviceStream<Mixer>> {
@@ -145,7 +154,7 @@ fn open_output(data: Shared<Mixer>) -> Option<DeviceStream<Mixer>> {
         SampleFormat::F64 => speakers::<f64>,
         _ => return None,
     };
-    build(device, settings, data)
+    open(settings, |config| build(&device, config, data.clone()))
 }
 
 pub struct Audio {
@@ -302,4 +311,36 @@ impl Audio {
         }
         self.error.take().map(String::from)
     }
+}
+
+#[test]
+fn unsupported_buffer_uses_device_default_but_denied_permission_never_retries() {
+    let settings = SupportedStreamConfig::new(
+        2,
+        48_000,
+        SupportedBufferSize::Range {
+            min: 128,
+            max: 2048,
+        },
+        SampleFormat::I16,
+    );
+    let mut attempts = vec![];
+    let stream = open(settings, |config| {
+        attempts.push(config.buffer_size);
+        match config.buffer_size {
+            BufferSize::Fixed(_) => Err(ErrorKind::UnsupportedConfig.into()),
+            BufferSize::Default => Ok(()),
+        }
+    });
+    assert!(stream.is_some());
+    assert_eq!(attempts, [BufferSize::Fixed(480), BufferSize::Default]);
+    attempts.clear();
+    assert!(
+        open::<()>(settings, |config| {
+            attempts.push(config.buffer_size);
+            Err(ErrorKind::PermissionDenied.into())
+        })
+        .is_none()
+    );
+    assert_eq!(attempts, [BufferSize::Fixed(480)]);
 }
