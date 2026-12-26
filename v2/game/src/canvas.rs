@@ -1,9 +1,11 @@
 use crate::art::*;
+use crate::icons::{Icon, glyph};
 use bevy_egui::egui::*;
 use station::{Diagram, Id as Key, Kind, Link, Node, geometry};
 use std::{
     cell::{RefCell, RefMut},
     hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
 };
 
 /// The same projected routes drive drawing and hit-testing.
@@ -15,6 +17,47 @@ struct Projection {
     stamp: Option<u64>,
     paths: Vec<Vec<Pos2>>,
     tags: Vec<(Key, Rect)>,
+}
+
+/// Measure the lock as part of the label so its hit target matches the paint.
+struct Caption {
+    rect: Rect,
+    text: Option<Arc<Galley>>,
+    lock: f32,
+}
+
+impl Caption {
+    fn new(text: Option<Arc<Galley>>, locked: bool, scale: f32, padding: Vec2) -> Self {
+        let lock = if locked { 16. * scale } else { 0. };
+        let size = match &text {
+            Some(g) => vec2(g.size().x + lock, g.size().y.max(lock)) + padding,
+            None => Vec2::splat(lock + 4.),
+        };
+        Self {
+            rect: Rect::from_center_size(Pos2::ZERO, size),
+            text,
+            lock,
+        }
+    }
+
+    fn paint(&self, p: &Painter, tint: Color32, border: Color32) {
+        let center = self.rect.center();
+        let text_size = self.text.as_ref().map_or(Vec2::ZERO, |g| g.size());
+        p.rect_filled(
+            self.rect,
+            4.,
+            Color32::from_rgba_unmultiplied(7, 14, 24, 245),
+        );
+        outline(p, self.rect, border, 4.);
+        if self.lock > 0. {
+            let q = center - vec2(text_size.x * 0.5 + 1., 0.);
+            glyph(p, Icon::Lock, q, self.lock, AMBER);
+        }
+        if let Some(g) = &self.text {
+            let pos = center + vec2(self.lock * 0.5, 0.) - text_size * 0.5;
+            p.galley(pos, g.clone(), tint);
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -171,6 +214,22 @@ impl View {
         }
         None
     }
+    fn node_caption(&self, p: &Painter, n: &Node, locked: bool, size: f32) -> Option<Caption> {
+        let show = self.labels && self.scale >= 0.28 && !matches!(n.kind, Kind::Text | Kind::Note);
+        if !show && !locked {
+            return None;
+        }
+        let name = show.then(|| p.layout_no_wrap(shorten(&n.label, 26), font(17. * size), FG));
+        let mut tag = Caption::new(name, locked, size, vec2(16., 6.));
+        let r = self.rect(n);
+        let center = if show {
+            r.center_bottom() + vec2(0., tag.rect.height() * 0.5 + (9. * size).max(7.))
+        } else {
+            r.right_top() + vec2(-1., 1.) * tag.rect.size() * 0.5
+        };
+        tag.rect.set_center(center);
+        Some(tag)
+    }
     fn background(&self, p: &Painter, art: &Art, t: f32) {
         let r = self.area;
         p.rect_filled(r, 0., if self.flat { PANEL } else { DEEP });
@@ -268,7 +327,7 @@ impl View {
     ) {
         let t = if self.motion { time } else { 0. };
         self.background(p, art, t);
-        let size = self.scale.clamp(0.78, 1.3);
+        let size = self.scale.sqrt().clamp(0.86, 1.65);
         let mut projection = self.projection(d);
         let Projection { paths, tags, .. } = &mut *projection;
         tags.clear();
@@ -308,25 +367,21 @@ impl View {
                 halo(p, q, 11., c);
                 line(p, q - dir * 6., q, FG, 3.);
             }
-            if self.labels
-                && self.scale > 0.34
+            let locked = d.locked || e.locked;
+            let show = self.labels && self.scale > 0.34 && !e.label.is_empty();
+            if (show || locked)
                 && let Some((mid, _)) = along(path, 0.5)
             {
-                if !e.label.is_empty() {
-                    let g = p.layout_no_wrap(
-                        shorten(&e.label, 22),
-                        FontId::proportional(12.5 * size),
-                        c,
-                    );
-                    let label = Rect::from_center_size(mid, g.size() + vec2(13., 5.));
-                    tags.push((e.id, label));
-                    p.rect_filled(label, 4., Color32::from_rgb(9, 23, 37));
-                    outline(p, label, c.gamma_multiply(0.42), 4.);
-                    p.galley(mid - g.size() * 0.5, g, c);
-                }
+                let text = show.then(|| {
+                    p.layout_no_wrap(shorten(&e.label, 22), FontId::proportional(14. * size), c)
+                });
+                let mut tag = Caption::new(text, locked, size, vec2(10., 4.));
+                tag.rect.set_center(mid);
+                tags.push((e.id, tag.rect));
+                tag.paint(p, c, c.gamma_multiply(0.42));
             }
             if chosen
-                && !d.locked(e.id)
+                && !locked
                 && let Some(q) = self.handle(e, path)
             {
                 p.circle(q, 5., DEEP, Stroke::new(2.0_f32, AMBER));
@@ -337,11 +392,8 @@ impl View {
             let r = self.rect(n);
             let sel = selected.contains(&n.id);
             let hot = hover == Some(n.id);
-            let c = if d.locked(n.id) {
-                AMBER
-            } else {
-                color(n.color)
-            };
+            let locked = d.locked || n.locked;
+            let c = if locked { AMBER } else { color(n.color) };
             if !self.area.intersects(r.expand(68.)) {
                 continue;
             }
@@ -388,29 +440,13 @@ impl View {
             } else {
                 conventional(p, n.kind, r, c, Color32::from_rgb(15, 39, 59));
             }
-            if self.labels && !matches!(n.kind, Kind::Text | Kind::Note) && self.scale >= 0.28 {
-                let name = shorten(&n.label, 26);
-                let g = p.layout_no_wrap(name, font(16. * size), FG);
-                let anchor = r.center_bottom() + vec2(0., g.size().y * 0.5 + 9. * size);
-                let tag = Rect::from_center_size(anchor, g.size() + vec2(17., 6.));
-                tags.push((n.id, tag));
-                p.rect_filled(tag, 4., Color32::from_rgba_unmultiplied(7, 14, 24, 245));
-                outline(p, tag, if sel { c } else { LINE }, 4.);
-                p.galley(anchor - g.size() * 0.5, g, FG);
-                if d.locked(n.id) {
-                    text(
-                        p,
-                        tag.right_center() + vec2(6., 0.),
-                        Align2::LEFT_CENTER,
-                        "L",
-                        11.,
-                        AMBER,
-                    )
-                }
+            if let Some(tag) = self.node_caption(p, n, locked, size) {
+                tags.push((n.id, tag.rect));
+                tag.paint(p, FG, if sel { c } else { LINE });
             }
             if sel || hot {
                 outline(p, r, if sel { c } else { c.gamma_multiply(0.65) }, 4.);
-                if sel && !d.locked(n.id) {
+                if sel && !locked {
                     for q in [r.min, r.max, r.right_top(), r.left_bottom()] {
                         let handle = Rect::from_center_size(q, Vec2::splat(7.));
                         p.rect_filled(handle, 1., DEEP);
