@@ -151,6 +151,44 @@ pub fn target(
     .on_hover_text(tip)
 }
 
+/// An instrument switch keeps its state legible without relying on color.
+pub(super) fn switch(ui: &mut Ui, width: f32, label: &str, value: &mut bool) {
+    let (r, mut hit) = ui.allocate_exact_size(vec2(width, 32.), Sense::click());
+    if hit.clicked() {
+        *value = !*value;
+        hit.mark_changed();
+    }
+    hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, label));
+    let hot = hit.hovered() || hit.has_focus();
+    hit.on_hover_cursor(CursorIcon::PointingHand);
+    let p = ui.painter();
+    if hot {
+        p.rect_filled(r, 0., ICE.gamma_multiply(0.08));
+    }
+    let tint = if hot {
+        GOLD
+    } else if *value {
+        ICE
+    } else {
+        STEEL
+    };
+    let track = Rect::from_center_size(r.right_center() - vec2(20., 0.), vec2(38., 16.));
+    blade(p, track, 4., false, hot);
+    let offset = if *value { 7.5 } else { -7.5 };
+    let cap = Rect::from_center_size(track.center() + vec2(offset, 0.), vec2(14., 10.));
+    p.rect_filled(cap, 1., tint);
+    nameplate(
+        p,
+        Rect::from_min_max(
+            r.left_top() + vec2(2., 0.),
+            track.left_bottom() + vec2(-6., 8.),
+        ),
+        label,
+        14.5,
+        if hot { GOLD } else { WHITE },
+    );
+}
+
 /// Fit a user-defined name to the glass, including non-Latin fonts.
 pub fn nameplate(p: &Painter, r: Rect, label: &str, size: f32, c: C) {
     let mut job = egui::text::LayoutJob::simple_singleline(label.into(), font(size), c);

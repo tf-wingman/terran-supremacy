@@ -225,10 +225,19 @@ impl Desk {
 
     fn settings(&mut self, ui: &mut Ui) {
         self.skies(ui);
-        ui.checkbox(&mut self.view.motion, "Animate ships and traffic");
-        ui.checkbox(&mut self.view.grid, "Show grid");
-        ui.checkbox(&mut self.view.snap, "Snap to grid");
-        ui.checkbox(&mut self.view.labels, "Show labels");
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 32.;
+            let w = ui.available_width();
+            let w = if w < 375. {
+                w
+            } else {
+                ((w - ui.spacing().item_spacing.x) * 0.5).floor()
+            };
+            skin::switch(ui, w, "Animate ships", &mut self.view.motion);
+            skin::switch(ui, w, "Show labels", &mut self.view.labels);
+            skin::switch(ui, w, "Show grid", &mut self.view.grid);
+            skin::switch(ui, w, "Snap to grid", &mut self.view.snap);
+        });
         ui.separator();
         ui.label(
             RichText::new("Original score")
@@ -287,7 +296,12 @@ impl Desk {
         });
         volume_slider(ui, "Music", &mut self.music);
         volume_slider(ui, "Effects", &mut self.effects);
-        ui.checkbox(&mut self.mute, "Mute music and effects");
+        skin::switch(
+            ui,
+            ui.available_width(),
+            "Mute music and effects",
+            &mut self.mute,
+        );
         self.apply_mix();
     }
 }
@@ -295,11 +309,21 @@ impl Desk {
 fn volume_slider(ui: &mut Ui, name: &str, value: &mut f32) {
     ui.horizontal(|ui| {
         let width = ui.available_width();
-        ui.add_sized([70., 27.], Label::new(name).halign(Align::Min));
+        ui.add_sized(
+            [66., 27.],
+            Label::new(RichText::new(name).font(font(14.5))).halign(Align::Min),
+        );
+        let visuals = ui.visuals_mut();
+        visuals.widgets.inactive.bg_fill = C::from_rgb(28, 62, 80);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(2.0_f32, skin::ICE);
+        visuals.widgets.hovered.bg_fill = skin::GOLD;
+        visuals.widgets.active.bg_fill = skin::GOLD;
+        visuals.selection.bg_fill = C::from_rgb(49, 164, 203);
         ui.spacing_mut().slider_width = (width - 141.).max(48.);
         ui.add(
             Slider::new(value, 0.0..=1.0)
                 .show_value(false)
+                .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: 0.43 })
                 .step_by(0.01)
                 .trailing_fill(true),
         );

@@ -276,11 +276,12 @@ impl Desk {
             }
             self.action_row(ui);
             ui.separator();
-            ui.label(RichText::new("Canvas").font(font(17.)));
-            ui.checkbox(&mut self.view.grid, "Show grid");
-            ui.checkbox(&mut self.view.snap, "Snap to grid");
-            ui.checkbox(&mut self.view.labels, "Show labels");
-            ui.checkbox(&mut self.view.motion, "Animation");
+            ui.label(RichText::new("Instruments").font(font(17.)));
+            let w = ui.available_width();
+            skin::switch(ui, w, "Show grid", &mut self.view.grid);
+            skin::switch(ui, w, "Snap to grid", &mut self.view.snap);
+            skin::switch(ui, w, "Show labels", &mut self.view.labels);
+            skin::switch(ui, w, "Animate ships", &mut self.view.motion);
             if wide(ui, "View and sound", Icon::Gear, None).clicked() {
                 self.act(Act::Settings)
             }
