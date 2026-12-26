@@ -1,5 +1,6 @@
 mod actions;
 mod chrome;
+mod inspector;
 mod keys;
 mod menus;
 use crate::transfer::{Format, Transfer};
@@ -32,6 +33,7 @@ pub struct Desk {
     menu: Option<(Menu, Pos2)>,
     field: String,
     need_focus: bool,
+    last_field: Option<(Id, u64)>,
     form_error: String,
     music: f32,
     effects: f32,
@@ -62,6 +64,7 @@ impl Default for Desk {
             menu: None,
             field: String::new(),
             need_focus: false,
+            last_field: None,
             form_error: String::new(),
             music: 0.24,
             effects: 0.55,
@@ -181,7 +184,7 @@ impl Desk {
             155.
         };
         let right = if self.inspector_open && w >= 910. {
-            278.
+            if w > 1300. { 300. } else { 272. }
         } else {
             0.
         };
@@ -385,108 +388,6 @@ impl Desk {
         }
     }
 
-    fn inspector(&mut self, ui: &mut Ui, r: Rect) {
-        let p = ui.painter().clone();
-        p.rect_filled(r, 0., PANEL);
-        let x = r.left() + 18.;
-        let w = r.width() - 36.;
-        let y = r.top() + 24.;
-        title(&p, pos2(x, y), A::LEFT_CENTER, "Properties", 19., FG);
-        let id = self.book.single();
-        let editable = !self.book.page().locked && !id.is_some_and(|i| self.book.page().locked(i));
-        let mut edit = self.book.page().clone();
-        let mut changed = false;
-        ui.add_enabled_ui(editable, |ui| {
-            let mut field = |label: &str, s: &mut String, offset: f32, multi: bool| {
-                text(&p, pos2(x, y + offset), A::LEFT_CENTER, label, 13., MUTED);
-                let widget = if multi {
-                    TextEdit::multiline(s)
-                } else {
-                    TextEdit::singleline(s)
-                };
-                let control = rect(x, y + offset + 15., w, if multi { 117. } else { 34. });
-                if ui
-                    .put(control, widget.margin(vec2(9., 7.)).id_salt((id, label)))
-                    .changed()
-                {
-                    changed = true;
-                }
-            };
-            if let Some(n) = edit.nodes.iter_mut().find(|n| Some(n.id) == id) {
-                title(
-                    &p,
-                    pos2(r.right() - 18., y),
-                    A::RIGHT_CENTER,
-                    n.kind.name(),
-                    14.,
-                    BLUE,
-                );
-                field("Label", &mut n.label, 48., false);
-                field("Technology", &mut n.stack, 121., false);
-                field("Notes", &mut n.note, 194., true);
-            } else if let Some(e) = edit.links.iter_mut().find(|l| Some(l.id) == id) {
-                field("Connection", &mut e.label, 48., false);
-                field("Notes", &mut e.note, 121., true);
-            } else {
-                field("Diagram name", &mut edit.name, 48., false)
-            }
-        });
-        if changed {
-            let res = self.book.edit(|b| *b.page_mut() = edit);
-            self.done(res)
-        }
-        if let Some(id) = id {
-            let locked = self.book.page().locked(id);
-            if button(
-                ui,
-                rect(x, y + 345., w, 34.),
-                if locked {
-                    "Unlock selection"
-                } else {
-                    "Lock selection"
-                },
-                locked,
-            ) {
-                let result = self.book.lock(false, !locked);
-                self.done(result);
-            }
-            if let Some(page) = self.book.page().node(id).and_then(|n| n.detail)
-                && button(
-                    ui,
-                    rect(x, y + 387., w, 34.),
-                    "Open detail diagram",
-                    true,
-                )
-            {
-                self.open(page)
-            }
-        }
-        let top = r.bottom() - 116.;
-        line(&p, pos2(r.left(), top), pos2(r.right(), top), LINE, 1.);
-        self.avatar.paint(
-            &p,
-            rect(x, top + 16., 82., 82.),
-            self.time as f32,
-            self.audio.level(),
-            self.audio.listening(),
-        );
-        title(
-            &p,
-            pos2(x + 96., top + 42.),
-            A::LEFT_CENTER,
-            "Captain Emma",
-            18.,
-            FG,
-        );
-        text(
-            &p,
-            pos2(x + 96., top + 66.),
-            A::LEFT_CENTER,
-            "Fleet coordinator",
-            13.,
-            MUTED,
-        );
-    }
     fn place(&mut self, k: Kind, point: Pos2) {
         let q = self.view.world(point);
         let r = self.book.add(Node::new(k, q.x, q.y));

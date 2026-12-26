@@ -1,0 +1,423 @@
+//! Direct editing of the object under selection. A focused field coalesces
+//! typing into one undo step without postponing autosave until focus moves.
+use super::*;
+use editor::icons::{Icon, action_button, glyph, icon_button};
+use station::{Arrows, Route};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Property {
+    Label,
+    Stack,
+    Notes,
+}
+
+#[derive(Default)]
+struct Changes {
+    changed: bool,
+    focus: Option<Id>,
+    field: Option<Id>,
+}
+impl Changes {
+    fn mark(&mut self, r: &Response) {
+        if r.changed() {
+            self.changed = true
+        }
+        if r.has_focus() || r.dragged() {
+            self.focus = Some(r.id);
+            if r.changed() {
+                self.field = Some(r.id)
+            }
+        }
+    }
+    fn text(&mut self, ui: &mut Ui, target: KeyId, kind: Property, text: &mut String) {
+        let (label, hint) = match kind {
+            Property::Label => ("Label", "Display name"),
+            Property::Stack => ("Technology", "Language, framework, runtime"),
+            Property::Notes => ("Notes", "Requirements, behavior, edge cases…"),
+        };
+        caption(ui, label);
+        let multi = kind == Property::Notes;
+        let editor = if multi {
+            TextEdit::multiline(text)
+        } else {
+            TextEdit::singleline(text)
+        };
+        let widget = editor
+            .id(Id::new((target, kind)))
+            .hint_text(hint)
+            .desired_width(f32::INFINITY)
+            .desired_rows(if multi { 5 } else { 1 })
+            .margin(vec2(9., 7.));
+        if multi {
+            ScrollArea::vertical()
+                .id_salt(("notes", target))
+                .max_height(166.)
+                .show(ui, |ui| self.mark(&ui.add(widget)));
+        } else {
+            self.mark(&ui.add(widget))
+        }
+    }
+    fn swatches(&mut self, ui: &mut Ui, tint: &mut u8) {
+        caption(ui, "Color");
+        ui.horizontal(|ui| {
+            let size = ((ui.available_width() - 6. * 7.) / 7.).clamp(18., 25.);
+            ui.spacing_mut().item_spacing.x = 7.;
+            for (i, c) in TINTS.iter().enumerate() {
+                let (r, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+                let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+                ui.painter().circle_filled(r.center(), size * 0.35, *c);
+                if i as u8 == *tint {
+                    ui.painter()
+                        .circle_stroke(r.center(), size * 0.48, Stroke::new(1.5, *c));
+                    glyph(ui.painter(), Icon::Check, r.center(), 13., DEEP);
+                } else if resp.hovered() {
+                    ui.painter()
+                        .circle_stroke(r.center(), size * 0.48, Stroke::new(1., MUTED));
+                }
+                if resp.clicked() {
+                    *tint = i as u8;
+                    self.changed = true
+                }
+            }
+        });
+    }
+}
+
+pub(super) fn caption(ui: &mut Ui, label: &str) {
+    ui.label(RichText::new(label).size(13.).color(MUTED));
+}
+pub(super) fn wide(ui: &mut Ui, label: &str, icon: Icon, accent: Option<C>) -> Response {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::hover());
+    action_button(ui, r, label, icon, accent)
+}
+pub(super) fn scroll(ui: &mut Ui, r: Rect, id: impl std::hash::Hash, f: impl FnOnce(&mut Ui)) {
+    if r.width() < 50. || r.height() < 16. {
+        return;
+    }
+    ui.scope_builder(
+        UiBuilder::new()
+            .id_salt(id)
+            .max_rect(r)
+            .layout(Layout::top_down(Align::Min)),
+        |ui| {
+            ui.set_clip_rect(r.intersect(ui.clip_rect()));
+            ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    Frame::NONE
+                        .inner_margin(Margin::symmetric(16, 13))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 7.;
+                            f(ui);
+                        });
+                });
+        },
+    );
+}
+
+impl Desk {
+    pub(super) fn inspector(&mut self, ui: &mut Ui, r: Rect) {
+        let p = ui.painter().clone();
+        p.rect_filled(r, 0., PANEL);
+        line(&p, r.left_top(), r.left_bottom(), LINE, 1.);
+        let head = rect(r.left(), r.top(), r.width(), 42.);
+        title(
+            &p,
+            head.left_center() + vec2(17., 0.),
+            A::LEFT_CENTER,
+            "Properties",
+            17.,
+            FG,
+        );
+        line(&p, head.left_bottom(), head.right_bottom(), LINE, 1.);
+        let foot = rect(r.left(), r.bottom() - 114., r.width(), 114.);
+        let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
+        let id = self.book.single().unwrap_or(self.book.page().id);
+        scroll(ui, body, ("properties", id), |ui| self.properties(ui));
+        self.captain(ui, foot)
+    }
+
+    fn action_row(&mut self, ui: &mut Ui) {
+        let all = self.book.page().locked || self.book.selection.is_empty();
+        let locked = self.selection_locked();
+        let caption = match (all, locked) {
+            (true, true) => "Unlock diagram",
+            (true, false) => "Lock diagram",
+            (false, true) => "Unlock selection",
+            (false, false) => "Lock selection",
+        };
+        let availability = if locked {
+            "Unlock to edit"
+        } else {
+            "Protect the chosen scope from edits"
+        };
+        if wide(
+            ui,
+            caption,
+            if locked { Icon::Unlock } else { Icon::Lock },
+            None,
+        )
+        .on_hover_text(availability)
+        .clicked()
+        {
+            self.act(if all { Act::LockPage } else { Act::Lock });
+        }
+    }
+
+    fn properties(&mut self, ui: &mut Ui) {
+        let mut change = Changes::default();
+        let mut action = None;
+        let Some(id) = self.book.single() else {
+            self.last_field = None;
+            let count = self.book.selection.len();
+            if count > 1 {
+                ui.label(RichText::new(format!("{count} items selected")).font(font(18.)));
+                let scope = self.book.page().scope(&self.book.selection);
+                let extra = scope.len() - count;
+                if extra > 0 {
+                    ui.label(format!("Locks include {extra} internal links."));
+                }
+                if wide(ui, "Align and distribute", Icon::Align, None).clicked() {
+                    self.toggle_menu(Menu::Arrange, ui.cursor().left_top())
+                }
+                if wide(ui, "Duplicate", Icon::Copy, None).clicked() {
+                    self.act(Act::Duplicate)
+                }
+                self.action_row(ui);
+                return;
+            }
+            let page = self.book.page();
+            ui.label(RichText::new(&page.name).size(18.).strong());
+            caption(
+                ui,
+                &format!(
+                    "{} nodes     {} connections",
+                    page.nodes.len(),
+                    page.links.len()
+                ),
+            );
+            if wide(ui, "Rename diagram", Icon::Pen, None).clicked() {
+                self.act(Act::RenamePage)
+            }
+            self.action_row(ui);
+            ui.separator();
+            ui.label(RichText::new("Canvas").font(font(17.)));
+            ui.checkbox(&mut self.view.grid, "Show grid");
+            ui.checkbox(&mut self.view.snap, "Snap to grid");
+            ui.checkbox(&mut self.view.labels, "Show labels");
+            ui.checkbox(&mut self.view.motion, "Animation");
+            if wide(ui, "View and sound", Icon::Gear, None).clicked() {
+                self.act(Act::Settings)
+            }
+            ui.separator();
+            if wide(ui, "Auto layout", Icon::Layout, None).clicked() {
+                self.act(Act::Layout)
+            }
+            if wide(ui, "Export diagram", Icon::Export, None).clicked() {
+                self.toggle_menu(Menu::Export, ui.cursor().left_top())
+            }
+            return;
+        };
+        let editable = !self.book.page().locked(id);
+        if let Some(mut node) = self.book.page().node(id).cloned() {
+            ui.horizontal(|ui| {
+                caption(ui, "Shape");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_enabled_ui(editable, |ui| {
+                        ComboBox::from_id_salt("kind")
+                            .selected_text(RichText::new(node.kind.name()).color(BLUE))
+                            .width(127.)
+                            .show_ui(ui, |ui| {
+                                for k in Kind::ALL {
+                                    change.mark(&ui.selectable_value(&mut node.kind, k, k.name()));
+                                }
+                            });
+                    });
+                });
+            });
+            ui.add_enabled_ui(editable, |ui| {
+                change.text(ui, id, Property::Label, &mut node.label);
+                change.text(ui, id, Property::Stack, &mut node.stack);
+                change.text(ui, id, Property::Notes, &mut node.note);
+                change.swatches(ui, &mut node.color);
+                ui.horizontal(|ui| {
+                    caption(ui, "W");
+                    change.mark(
+                        &ui.add(
+                            DragValue::new(&mut node.w)
+                                .speed(1.)
+                                .range(32.0..=4096.)
+                                .max_decimals(1),
+                        ),
+                    );
+                    ui.add_space(10.);
+                    caption(ui, "H");
+                    change.mark(
+                        &ui.add(
+                            DragValue::new(&mut node.h)
+                                .speed(1.)
+                                .range(24.0..=4096.)
+                                .max_decimals(1),
+                        ),
+                    );
+                });
+            });
+            ui.separator();
+            let current = self.book.page().id;
+            let linked = |id| {
+                self.book
+                    .project()
+                    .diagrams
+                    .iter()
+                    .find(|d| d.id == id)
+                    .map(|d| shorten(&d.name, 22))
+            };
+            caption(ui, "Detail diagram");
+            ui.horizontal(|ui| {
+                let width = ui.available_width() - 39.;
+                ui.add_enabled_ui(editable, |ui| {
+                    ComboBox::from_id_salt("detail")
+                        .width(width)
+                        .selected_text(
+                            node.detail
+                                .and_then(linked)
+                                .unwrap_or_else(|| "None".into()),
+                        )
+                        .show_ui(ui, |ui| {
+                            change.mark(&ui.selectable_value(&mut node.detail, None, "None"));
+                            for d in &self.book.project().diagrams {
+                                if d.id != current {
+                                    change.mark(&ui.selectable_value(
+                                        &mut node.detail,
+                                        Some(d.id),
+                                        &d.name,
+                                    ))
+                                }
+                            }
+                        });
+                });
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(29.), Sense::hover());
+                let (icon, tip) = if node.detail.is_some() {
+                    (Icon::External, "Open detail diagram")
+                } else {
+                    (Icon::Plus, "Create detail diagram")
+                };
+                if icon_button(ui, r, icon, tip, false, editable || node.detail.is_some()).clicked()
+                {
+                    action = Some(Act::Detail);
+                }
+            });
+            self.commit_property(change, |book| {
+                if let Some(n) = book.page_mut().nodes.iter_mut().find(|n| n.id == id) {
+                    *n = node
+                }
+            });
+        } else if let Some(mut edge) = self.book.page().link(id).cloned() {
+            let endpoint = |id| {
+                self.book
+                    .page()
+                    .node(id)
+                    .map(|n| shorten(&n.label, 16))
+                    .unwrap_or_default()
+            };
+            ui.label(RichText::new("Connection").font(font(17.)));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(endpoint(edge.from));
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(17.), Sense::hover());
+                glyph(ui.painter(), Icon::Arrow, r.center(), 17., BLUE);
+                ui.label(endpoint(edge.to));
+            });
+            ui.add_enabled_ui(editable, |ui| {
+                change.text(ui, id, Property::Label, &mut edge.label);
+                change.text(ui, id, Property::Notes, &mut edge.note);
+                caption(ui, "Route");
+                ui.horizontal_wrapped(|ui| {
+                    for (route, s) in [
+                        (Route::Direct, "Straight"),
+                        (Route::Orthogonal, "Elbow"),
+                        (Route::Curve, "Curve"),
+                    ] {
+                        change.mark(&ui.selectable_value(&mut edge.route, route, s))
+                    }
+                });
+                caption(ui, "Arrows");
+                ui.horizontal_wrapped(|ui| {
+                    for (tip, s) in [
+                        (Arrows::Forward, "Forward"),
+                        (Arrows::Both, "Both"),
+                        (Arrows::None, "None"),
+                    ] {
+                        change.mark(&ui.selectable_value(&mut edge.arrows, tip, s))
+                    }
+                });
+                change.swatches(ui, &mut edge.color);
+                if wide(ui, "Reverse connection", Icon::Refresh, None).clicked() {
+                    std::mem::swap(&mut edge.from, &mut edge.to);
+                    change.changed = true;
+                }
+                if edge.bend.is_some() && wide(ui, "Reset bend", Icon::Route, None).clicked() {
+                    edge.bend = None;
+                    change.changed = true
+                }
+            });
+            self.commit_property(change, |book| {
+                if let Some(l) = book.page_mut().links.iter_mut().find(|l| l.id == id) {
+                    *l = edge
+                }
+            });
+        }
+        ui.add_space(3.);
+        self.action_row(ui);
+        if let Some(act) = action {
+            self.act(act)
+        }
+    }
+
+    fn commit_property(&mut self, change: Changes, f: impl FnOnce(&mut Book)) {
+        let prior = self
+            .last_field
+            .filter(|(id, _)| Some(*id) == change.field)
+            .map(|v| v.1);
+        if change.changed {
+            let result = self.book.edit_field(prior, f);
+            self.done(result);
+            self.last_field = change.field.map(|id| (id, self.book.serial));
+        }
+        if self
+            .last_field
+            .is_some_and(|(id, _)| Some(id) != change.focus)
+        {
+            self.last_field = None
+        }
+    }
+    fn captain(&mut self, ui: &mut Ui, r: Rect) {
+        let p = ui.painter();
+        let x = r.left() + 16.;
+        line(p, r.left_top(), r.right_top(), LINE, 1.);
+        self.avatar.set_brightness(self.audio.brightness());
+        self.avatar.paint(
+            p,
+            rect(x, r.top() + 16., 82., 82.),
+            self.time as f32,
+            self.audio.level(),
+            self.audio.listening(),
+        );
+        title(
+            p,
+            pos2(x + 96., r.center().y - 12.),
+            A::LEFT_CENTER,
+            "Captain Emma",
+            18.,
+            FG,
+        );
+        text(
+            p,
+            pos2(x + 96., r.center().y + 12.),
+            A::LEFT_CENTER,
+            "Fleet coordinator",
+            13.,
+            MUTED,
+        );
+    }
+}
