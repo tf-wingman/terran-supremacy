@@ -326,27 +326,40 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             if assignment(book, runs, run, true)?.preview.is_none() {
                 return Err("This release has no web preview.".into());
             }
+            let target = target.unwrap_or_default();
+            if action != "fill" && text.as_ref().is_some_and(|s| !s.is_empty()) {
+                return Err("Only fill takes sample text.".into());
+            }
             match action.as_str() {
-                "open" | "snapshot" | "close" => {}
+                "open" | "snapshot" | "close" => {
+                    if !target.is_empty() {
+                        return Err("The run ID selects the preview. Omit target.".into());
+                    }
+                }
                 "click" | "fill" => {
-                    let reference = target
-                        .as_deref()
-                        .unwrap_or_default()
-                        .trim_start_matches('@');
+                    let reference = target.strip_prefix('@').unwrap_or(&target);
                     if !reference.strip_prefix('e').is_some_and(|s| {
                         (1..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
                     }) {
                         return Err("Use an @eN reference from the current snapshot.".into());
                     }
-                    if action == "fill" && text.is_none() {
-                        return Err("Provide sample text to fill.".into());
+                    if action == "fill" {
+                        let input = text.as_ref().ok_or("Provide sample text to fill.")?;
+                        if input.len() > 1024
+                            || input.trim_start().starts_with('-')
+                            || input
+                                .chars()
+                                .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+                        {
+                            return Err("Use short sample text without command flags.".into());
+                        }
                     }
                 }
                 _ => return Err("Unknown browser action.".into()),
             }
             return Ok(Effect::Tool {
                 path: "/api/browser",
-                args: json!({"run":run,"action":action,"target":target.unwrap_or_default(),"text":text.unwrap_or_default()}),
+                args: json!({"run":run,"action":action,"target":target,"text":text.unwrap_or_default()}),
             });
         }
     };
@@ -849,6 +862,25 @@ mod tests {
             panic!()
         };
         assert_eq!(fleet["run_count"], 0);
+    }
+
+    #[test]
+    fn preview_targets_only_a_release_or_a_control_from_its_snapshot() {
+        let mut b = pair();
+        b.lock(true, true).unwrap();
+        let runs = [release(&b, &[])];
+        let id = runs[0].id;
+        for args in [
+            json!({"run":id,"action":"open","target":"other"}),
+            json!({"run":id,"action":"click","target":"@@e1"}),
+            json!({"run":id,"action":"fill","target":"@e2","text":"--flag"}),
+            json!({"run":id,"action":"fill","target":"@e2","text":"x".repeat(1025)}),
+            json!({"run":id,"action":"snapshot","text":"unused"}),
+        ] {
+            assert!(apply(&mut b, &runs, "browser", args).is_err());
+        }
+        let open = json!({"run":id,"action":"open"});
+        assert!(apply(&mut b, &runs, "browser", open).is_ok());
     }
 
     #[test]
