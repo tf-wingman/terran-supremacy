@@ -1,0 +1,170 @@
+//! Desktop mixer. Clip decoding runs off the device and editor threads.
+use super::signal::{RATE, level};
+use lewton::inside_ogg::OggStreamReader;
+use std::{collections::VecDeque, io::Cursor};
+
+pub struct Clip {
+    frames: Vec<[i16; 2]>,
+    rate: u32,
+}
+
+impl Clip {
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut reader = OggStreamReader::new(Cursor::new(bytes)).ok()?;
+        let rate = reader.ident_hdr.audio_sample_rate;
+        let channels = reader.ident_hdr.audio_channels as usize;
+        if !(1..=2).contains(&channels) || rate == 0 {
+            return None;
+        }
+        let mut frames = Vec::new();
+        while let Some(packet) = reader.read_dec_packet_itl().ok()? {
+            frames.extend(
+                packet
+                    .chunks_exact(channels)
+                    .map(|s| [s[0], s[channels - 1]]),
+            );
+        }
+        (!frames.is_empty()).then_some(Self { frames, rate })
+    }
+
+    fn sample(&self, position: &mut f64, dt: f64) -> [f32; 2] {
+        let i = *position as usize;
+        let blend = position.fract() as f32;
+        let a = self.frames[i];
+        let b = self.frames.get(i + 1).unwrap_or(&a);
+        *position += dt * self.rate as f64;
+        std::array::from_fn(|c| (a[c] as f32 * (1. - blend) + b[c] as f32 * blend) / 32768.)
+    }
+}
+
+#[derive(Default)]
+pub struct Mixer {
+    pub music: Option<Clip>,
+    pub effects: [Option<Clip>; 6],
+    pub volume: [f32; 2],
+    pub listening: bool,
+    pub level: f32,
+    voices: Vec<(usize, f64)>,
+    score: f64,
+    gain: f32,
+    speech: VecDeque<f32>,
+    phase: u32,
+    power: f32,
+}
+
+impl Mixer {
+    pub fn cue(&mut self, index: usize) {
+        if self.voices.len() == 12 {
+            self.voices.remove(0);
+        }
+        self.voices.push((index, 0.));
+    }
+
+    pub fn voice(&mut self, samples: Vec<f32>) {
+        if self.speech.len() + samples.len() <= 120 * RATE as usize {
+            self.speech.extend(samples);
+        }
+    }
+
+    pub fn interrupt(&mut self) {
+        self.speech.clear();
+        self.phase = 0;
+        self.level = 0.;
+        self.power = 0.;
+    }
+
+    fn speech_sample(&mut self, rate: u32) -> f32 {
+        let Some(&a) = self.speech.front() else {
+            return 0.;
+        };
+        let b = self.speech.get(1).copied().unwrap_or(a);
+        let sample = a + (b - a) * self.phase as f32 / rate as f32;
+        self.phase += RATE;
+        while self.phase >= rate {
+            self.phase -= rate;
+            self.speech.pop_front();
+        }
+        sample
+    }
+
+    /// The meter taps speech only. Background audio never moves Emma's lips.
+    pub fn frame(&mut self, rate: u32) -> [f32; 2] {
+        let dt = 1. / rate as f64;
+        let duck = self.listening || !self.speech.is_empty();
+        let target = self.volume[0] * if duck { 0.12 } else { 1. };
+        let time = if target < self.gain { 0.025 } else { 0.22 };
+        self.gain += (target - self.gain) * dt as f32 / time;
+        let voice = self.speech_sample(rate);
+        self.power += (voice * voice - self.power) * dt as f32 / 0.012;
+        self.level = level(self.power);
+        let mut out = [voice; 2];
+        if let Some(music) = &self.music {
+            let frame = music.sample(&mut self.score, dt);
+            if self.score >= music.frames.len() as f64 {
+                self.score %= music.frames.len() as f64;
+            }
+            out[0] += frame[0] * self.gain;
+            out[1] += frame[1] * self.gain;
+        }
+        self.voices.retain_mut(|(index, pos)| {
+            let Some(clip) = &self.effects[*index] else {
+                return true;
+            };
+            let frame = clip.sample(pos, dt);
+            out[0] += frame[0] * self.volume[1];
+            out[1] += frame[1] * self.volume[1];
+            *pos < clip.frames.len() as f64
+        });
+        out.map(|s| s.clamp(-1., 1.))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speech_uses_device_clock_and_interrupt_empties_the_queue() {
+        let mut mixer = Mixer::default();
+        mixer.voice(vec![0.5; RATE as usize]);
+        for _ in 0..44_100 {
+            assert_eq!(mixer.frame(44_100), [0.5; 2]);
+        }
+        assert_eq!(mixer.frame(44_100), [0.; 2]);
+        assert!(mixer.level > 0.9);
+        mixer.voice(vec![0.5; 100]);
+        mixer.interrupt();
+        assert_eq!(mixer.level, 0.);
+        assert_eq!(mixer.frame(48_000), [0.; 2]);
+    }
+
+    #[test]
+    fn score_loops_and_ducks_while_effects_play_once() {
+        let mut mixer = Mixer {
+            music: Some(Clip {
+                frames: vec![[0, 16384]; 3],
+                rate: 48_000,
+            }),
+            volume: [1., 1.],
+            ..Mixer::default()
+        };
+        mixer.effects[0] = Some(Clip {
+            frames: vec![[8192, 0]; 2],
+            rate: 48_000,
+        });
+        mixer.cue(0);
+        assert_eq!(mixer.frame(48_000)[0], 0.25);
+        for _ in 0..48_000 {
+            mixer.frame(48_000);
+        }
+        let loud = mixer.frame(48_000);
+        assert_eq!(loud[0], 0.);
+        assert!(loud[1] > 0.48);
+        mixer.listening = true;
+        for _ in 0..10_000 {
+            mixer.frame(48_000);
+        }
+        assert!(mixer.frame(48_000)[1] < 0.07);
+        assert_eq!(mixer.level, 0.);
+    }
+}
