@@ -29,6 +29,9 @@ impl Desk {
         }
         self.ribbon(ui, w, s);
         self.navigation(ui, full, s);
+        if !self.panels.visible(Side::Shapes) {
+            self.hangar(ui, full, s);
+        }
         if self.panels.visible(Side::Shapes) {
             let r = rect(12., 70. * s, 249_f32.min(w - 24.), (h - 92. * s).min(640.));
             self.panels.claim(r);
@@ -402,7 +405,6 @@ impl Desk {
         let h = full.height();
         let n = (full.width() / 10.).min(46. * s);
         for (i, (action, icon, tip)) in [
-            (Act::Left, Icon::Library, "Build ships  ·  B"),
             (Act::Tool(Tool::Select), Icon::Select, "Select  ·  V"),
             (Act::Tool(Tool::Hand), Icon::Hand, "Pan  ·  H"),
             (Act::Tool(Tool::Connect), Icon::Link, "Connect  ·  C"),
@@ -431,6 +433,12 @@ impl Desk {
                 } else {
                     self.act(action)
                 }
+            }
+        }
+        if full.width() > 500. {
+            let r = rect(7. * n, h - 38. * s, n - 2., 37. * s);
+            if self.flight_key(ui, r, Icon::Layout, "Arrange ships", false) {
+                self.toggle_menu(Menu::Arrange, r.left_top())
             }
         }
         if full.width() > 500. {

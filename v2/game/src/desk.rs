@@ -2,6 +2,7 @@ mod actions;
 mod cameras;
 mod chrome;
 mod comms;
+mod hangar;
 mod inspector;
 mod keys;
 mod menus;

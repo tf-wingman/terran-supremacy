@@ -67,7 +67,7 @@ fn heading(ui: &mut Ui, label: &str, folded: &mut bool, filtering: bool) -> Rect
     r
 }
 
-fn free_center(book: &Book, view: &View, kind: Kind) -> Pos2 {
+pub(super) fn free_center(book: &Book, view: &View, kind: Kind) -> Pos2 {
     let n = Node::new(kind, 0., 0.);
     let size = vec2(n.w, n.h + 26.);
     let step = vec2(n.w + 48., n.h + 58.);
@@ -103,7 +103,7 @@ fn free_center(book: &Book, view: &View, kind: Kind) -> Pos2 {
 }
 
 impl Desk {
-    fn insert(&mut self, kind: Kind, point: Pos2) {
+    pub(super) fn insert(&mut self, kind: Kind, point: Pos2) {
         let q = editor::gesture::snap(&self.view, point);
         let mut node = Node::new(kind, q.x, q.y);
         if kind == Kind::Note {
@@ -116,7 +116,11 @@ impl Desk {
         }
         self.reveal(r);
         self.tool = Tool::Select;
-        self.audio.cue(Cue::Dock)
+        self.audio.cue_at(
+            Cue::Deploy,
+            ((r.center().x - self.view.area.center().x) * 1.6 / self.view.area.width())
+                .clamp(-1., 1.),
+        )
     }
     pub(super) fn ghost(&self, ctx: &Context, k: Kind, pt: Pos2) {
         let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("place ghost")));

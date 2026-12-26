@@ -14,6 +14,8 @@ pub(super) struct Panels {
     pub hits: Vec<Rect>,
     pub radar: Option<Rect>,
     pub quiet: bool,
+    pub build: Option<bool>,
+    pub general: bool,
 }
 
 impl Panels {
