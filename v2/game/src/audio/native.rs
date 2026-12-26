@@ -244,16 +244,19 @@ impl Audio {
     }
 
     pub fn drain(&mut self) -> Vec<u8> {
-        self.input
-            .as_ref()
+        self.active_input()
             .map(|i| i.data.lock().unwrap().drain())
             .unwrap_or_default()
     }
 
-    pub fn listening(&self) -> bool {
+    fn active_input(&self) -> Option<&DeviceStream<Capture>> {
         self.input
             .as_ref()
-            .is_some_and(|d| !d.failed.load(Ordering::Relaxed))
+            .filter(|d| !d.failed.load(Ordering::Relaxed))
+    }
+
+    pub fn listening(&self) -> bool {
+        self.active_input().is_some()
     }
 
     pub fn voice(&mut self, pcm: &[u8]) {

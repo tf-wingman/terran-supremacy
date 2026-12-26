@@ -194,7 +194,13 @@ impl Audio {
     }
 
     pub fn drain(&mut self) -> Vec<u8> {
-        self.input.as_ref().map(|i| i.drain()).unwrap_or_default()
+        // Withhold buffered audio immediately on revocation, even if the UI
+        // has not polled the error and released the stream yet.
+        self.input
+            .as_ref()
+            .filter(|i| i.active())
+            .map(|i| i.drain())
+            .unwrap_or_default()
     }
 
     /// False while permission is pending, as well as after a stop or failure.
