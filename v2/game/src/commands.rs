@@ -11,6 +11,8 @@ use station::{
 use std::collections::HashSet;
 
 mod diagrams;
+mod view;
+pub use view::{AdjustView, Track};
 
 // An omitted side leaves the endpoint untouched. Auto explicitly unpins it.
 #[derive(Deserialize, Serialize)]
@@ -45,6 +47,7 @@ fn routing(
 pub enum Effect {
     Reply(Value),
     Navigate(String),
+    AdjustView(AdjustView),
     Plan {
         provider: Provider,
         all: bool,
@@ -70,6 +73,7 @@ enum Command {
         target: String,
         name: Option<String>,
     },
+    AdjustView(AdjustView),
     Create {
         kind: String,
         name: String,
@@ -161,6 +165,10 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
         .map_err(|e| short(&format!("Invalid tool request. {e}"), 240))?;
     let result = match command {
         Command::Inspect { view } => inspect(book, runs, &view)?,
+        Command::AdjustView(settings) => {
+            settings.validate()?;
+            return Ok(Effect::AdjustView(settings));
+        }
         Command::Navigate { target, name } => {
             if matches!(
                 target.as_str(),
@@ -806,6 +814,7 @@ mod tests {
     use super::*;
     mod diagrams;
     mod properties;
+    mod view;
     use station::{
         Library,
         fleet::{Brief, Documents},

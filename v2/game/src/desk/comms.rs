@@ -131,6 +131,7 @@ impl Desk {
 
     fn editor_context(&mut self) -> String {
         let (hud, panel, overlay) = self.visible_hud();
+        let settings = self.view_settings();
         let stamp = self.comms.stamp(&self.book);
         let page = self.book.page();
         let selection = self
@@ -152,6 +153,7 @@ impl Desk {
             "diagram_id":page.id,"locked":page.locked,"revision":self.book.data.revision,
             "selection":selection,"selected_count":self.book.selection.len(),
             "hud":hud,"panel":panel,"overlay":overlay,
+            "settings":settings,
             "nodes":page.nodes.len(),"links":page.links.len(),
             "view":if self.view.flat{"flat"}else{"orbit"},
             "editing":self.book.serial,"save":self.net.status()
@@ -252,6 +254,7 @@ impl Desk {
         let result = match effect {
             Effect::Reply(value) => value,
             Effect::Navigate(target) => self.navigate_view(&target)?,
+            Effect::AdjustView(settings) => self.adjust_view(settings),
             Effect::Plan {
                 provider,
                 all,

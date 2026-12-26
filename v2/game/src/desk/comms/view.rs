@@ -1,8 +1,38 @@
 //! Local view commands share the operator's camera and HUD controls.
 use super::*;
 use cameras::SelectionMove;
+use commands::{AdjustView, Track};
+
+fn percent(level: f32) -> i16 {
+    (level * 100.).round() as i16
+}
+
+fn volume(level: &mut f32, absolute: Option<i16>, delta: Option<i16>) {
+    if let Some(points) = absolute.or_else(|| delta.map(|d| percent(*level) + d)) {
+        *level = f32::from(points.clamp(0, 100)) / 100.;
+    }
+}
 
 impl Desk {
+    pub(super) fn view_settings(&self) -> Value {
+        json!({
+            "track":Track::ALL.get(self.soundtrack),"mute":self.mute,
+            "music":percent(self.music),"effects":percent(self.effects)
+        })
+    }
+
+    pub(super) fn adjust_view(&mut self, v: AdjustView) -> Value {
+        volume(&mut self.music, v.music, v.music_delta);
+        volume(&mut self.effects, v.effects, v.effects_delta);
+        self.mute = v.mute.unwrap_or(self.mute);
+        self.apply_mix();
+        if let Some(track) = v.track {
+            self.soundtrack = track as usize;
+            self.audio.soundtrack(self.soundtrack);
+        }
+        self.view_settings()
+    }
+
     pub(super) fn visible_hud(&self) -> (bool, Option<&'static str>, Option<&'static str>) {
         let command = matches!(self.menu, Some((Menu::Command, _)));
         let hud = !self.panels.quiet && !command;
@@ -80,6 +110,60 @@ mod tests {
 
     fn context(d: &mut Desk) -> Value {
         serde_json::from_str(&d.editor_context()).unwrap()
+    }
+
+    fn adjust(d: &mut Desk, patch: Value) -> Result<Value, String> {
+        d.command("view", "adjust_view", patch).map(Option::unwrap)
+    }
+
+    #[test]
+    fn score_and_mix_report_the_actual_settings_in_percent() {
+        let mut d = Desk::default();
+        let serial = d.book.serial;
+        let start = adjust(&mut d, json!({})).unwrap();
+        assert_eq!(start, context(&mut d)["settings"]);
+        assert_eq!(start["track"], "Orbital Dawn");
+        assert_eq!(start["music"], percent(crate::audio::DEFAULT_VOLUME[0]));
+        assert_eq!(start["effects"], percent(crate::audio::DEFAULT_VOLUME[1]));
+        let changed = adjust(
+            &mut d,
+            json!({"track":"Voyage","music_delta":10,"effects":0}),
+        )
+        .unwrap();
+        assert_eq!(d.soundtrack, 1);
+        assert_eq!(changed["track"], "Voyage");
+        assert_eq!(changed["music"], start["music"].as_i64().unwrap() + 10);
+        assert_eq!(d.effects, 0.);
+        assert!(!d.mute);
+        assert_eq!(changed, context(&mut d)["settings"]);
+        let muted = adjust(&mut d, json!({"mute":true})).unwrap();
+        assert_eq!(muted["music"], changed["music"]);
+        assert_eq!(muted["mute"], true);
+        adjust(&mut d, json!({"music_delta":100,"effects_delta":-10})).unwrap();
+        assert_eq!((d.music, d.effects, d.mute), (1., 0., true));
+        adjust(&mut d, json!({"track":"Orbital Dawn","mute":false})).unwrap();
+        assert_eq!(
+            (d.soundtrack, d.music, d.effects, d.mute),
+            (0, 1., 0., false)
+        );
+        assert!(d.comms.voice.mode().is_none());
+        assert_eq!(d.book.serial, serial);
+    }
+
+    #[test]
+    fn invalid_or_stale_mix_changes_do_not_apply_partially() {
+        let mut d = Desk::default();
+        let state = d.view_settings();
+        assert!(adjust(&mut d, json!({"mute":true,"track":"Voyage","effects":101})).is_err());
+        assert!(adjust(&mut d, json!({"music":90,"microphone":true})).is_err());
+        let stamp = d.comms.stamp(&d.book).to_owned();
+        d.book.selection.clear();
+        assert!(
+            d.bound_command(Some(&stamp), "id", "adjust_view", json!({"music":90}))
+                .is_err()
+        );
+        assert_eq!(d.view_settings(), state);
+        assert!(d.comms.voice.mode().is_none());
     }
 
     #[test]

@@ -12,6 +12,9 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 pub fn tools() -> Vec<Value> {
     let text = json!({"type":"string"});
     let number = json!({"type":"number"});
+    let flag = json!({"type":"boolean"});
+    let level = json!({"type":"integer","minimum":0,"maximum":100});
+    let delta = json!({"type":"integer","minimum":-100,"maximum":100});
     let width = json!({"type":"number","minimum":32,"maximum":4096});
     let height = json!({"type":"number","minimum":24,"maximum":4096});
     let color = json!({"type":"integer","minimum":0,"maximum":6,
@@ -34,6 +37,13 @@ pub fn tools() -> Vec<Value> {
             "Projects shows inventory. Use name or ID only for project, diagram or detail source node (defaults to selection). Fit frames all. Focus zooms to selection, center pans to it. Unobstructed hides instruments, hud restores them. Reload only on request.",
             json!({"target":{"type":"string","enum":["diagram","project","master","detail","projects","properties","shapes","emma","fleet","fit","focus","center","orbit","flat","reload","help","settings","unobstructed","hud"]},"name":text}),
             &["target"],
+        ),
+        tool(
+            "adjust_view",
+            "Read settings or set only requested fields. Use percent or signed _delta points per channel. Zero silences one channel. Mute covers both. Track selects music. For playback, unmute and set positive music if needed.",
+            json!({"music":level,"music_delta":delta,"effects":level,"effects_delta":delta,"mute":flag,
+                "track":{"type":"string","enum":["Orbital Dawn","Voyage"]}}),
+            &[],
         ),
         tool(
             "create",
@@ -266,6 +276,27 @@ mod tests {
             assert_eq!(properties["from_port"]["enum"], json!(ports));
             assert_eq!(properties["to_port"]["enum"], json!(ports));
         }
+    }
+
+    #[test]
+    fn score_and_channel_controls_are_optional_bounded_and_closed() {
+        let schema = parameters("adjust_view");
+        assert_eq!(schema["required"], json!([]));
+        assert_eq!(schema["additionalProperties"], false);
+        let controls = &schema["properties"];
+        assert_eq!(controls["track"]["enum"], json!(["Orbital Dawn", "Voyage"]));
+        assert_eq!(controls["mute"]["type"], "boolean");
+        for key in ["music", "effects"] {
+            assert_eq!(
+                controls[key],
+                json!({"type":"integer","minimum":0,"maximum":100})
+            );
+            assert_eq!(
+                controls[format!("{key}_delta")],
+                json!({"type":"integer","minimum":-100,"maximum":100})
+            );
+        }
+        assert_eq!(controls.as_object().unwrap().len(), 6);
     }
 
     #[test]
