@@ -114,6 +114,8 @@ CREATE TABLE design.link (
     ordinal integer NOT NULL CHECK (ordinal >= 0),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
+    from_port text CHECK (from_port IN ('Left', 'Top', 'Right', 'Bottom')),
+    to_port text CHECK (to_port IN ('Left', 'Top', 'Right', 'Bottom')),
     FOREIGN KEY (diagram_id, source_node_id) REFERENCES design.node(diagram_id, id)
         ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY (diagram_id, target_node_id) REFERENCES design.node(diagram_id, id)
