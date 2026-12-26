@@ -1,9 +1,10 @@
 //! Standalone static releases on their own loopback port. Never mount this
 //! router inside the control plane or expose the generated directory directly.
 //!
-//! The trusted outer page contains only a sandboxed frame. Relative scripts,
-//! styles and images work. Storage, backend calls, popups and form submissions
-//! are disabled. The server never runs build commands or starts project code.
+//! The trusted outer page contains only a sandboxed frame. Use relative CSS,
+//! classic scripts and SVG or inline image data. The opaque frame cannot use
+//! storage or make backend requests. External modules would require allowing
+//! a null CORS origin, so browsers block them. The server never runs builds.
 mod browser;
 pub use browser::browse;
 
@@ -84,10 +85,13 @@ async fn serve(
         return Err(StatusCode::METHOD_NOT_ALLOWED);
     }
     let host = format!("127.0.0.1:{}", preview.port);
-    if headers.get(header::HOST).is_none_or(|h| h != host.as_str())
+    let origin = format!("http://{host}");
+    if headers.get_all(header::HOST).iter().count() != 1
+        || headers.get(header::HOST).is_none_or(|h| h != host.as_str())
         || headers
-            .get(header::ORIGIN)
-            .is_some_and(|h| h != format!("http://{host}").as_str())
+            .get_all(header::ORIGIN)
+            .iter()
+            .any(|h| h != origin.as_str())
     {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -114,18 +118,23 @@ async fn serve(
     // The frame's own policy controls all its subresources. The parent's
     // frame-src separately constrains navigations initiated inside the frame.
     // allow-forms lets JS receive submit events. form-action prevents posts.
+    // The WebRTC directive adds protection on browsers that implement it.
     let (body, csp) = if shell {
         (
             SHELL.to_owned(),
             format!(
-                "default-src 'none'; frame-src {base}; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+                "default-src 'none'; frame-src {base}; style-src 'unsafe-inline'; \
+                 frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
             ),
         )
     } else {
         (
             contents,
             format!(
-                "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline' {base}; style-src 'unsafe-inline' {base}; img-src data: {base}; connect-src 'none'; worker-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+                "sandbox allow-scripts allow-forms; default-src 'none'; \
+                 script-src 'unsafe-inline' {base}; style-src 'unsafe-inline' {base}; \
+                 img-src data: {base}; connect-src 'none'; worker-src 'none'; \
+                 frame-ancestors 'self'; base-uri 'none'; form-action 'none'; webrtc 'block'"
             ),
         )
     };

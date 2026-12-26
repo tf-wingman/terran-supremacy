@@ -87,6 +87,7 @@ async fn release_gets_an_isolated_outer_page_and_no_control_plane_routes() {
         .unwrap();
     assert!(csp.contains("sandbox allow-scripts") && !csp.contains("allow-same-origin"));
     assert!(csp.contains("connect-src 'none'") && csp.contains("form-action 'none'"));
+    assert!(csp.contains("webrtc 'block'"));
     assert_eq!(response.text().await.unwrap(), "<title>generated</title>");
     let css = client
         .get(format!("{root}assets/site.css"))
@@ -100,6 +101,14 @@ async fn release_gets_an_isolated_outer_page_and_no_control_plane_routes() {
         (client.get(&index).header("Sec-Fetch-Dest", "document"), 403),
         (client.get(&root).header("Host", "invalid.local"), 403),
         (client.get(&root).header("Origin", "http://localhost"), 403),
+        (
+            client
+                .get(&root)
+                .header("Origin", format!("http://127.0.0.1:{port}"))
+                .header("Origin", "null"),
+            403,
+        ),
+        (client.get(&root).header("Origin", "null"), 403),
         (client.get(url(port, project, Id::now_v7())), 404),
         (
             client.get(format!("http://127.0.0.1:{port}/api/projects")),
@@ -114,7 +123,21 @@ async fn release_gets_an_isolated_outer_page_and_no_control_plane_routes() {
 #[tokio::test]
 #[ignore = "requires agent-browser and /usr/bin/chromium"]
 async fn disposable_browser_operates_only_the_selected_release() {
-    let (temp, port, project, run) = fixture(
+    // A JavaScript fetch rejection alone doesn't distinguish a blocked request
+    // from a CORS error after the other server has already received its data.
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let sensor = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let outside = format!("http://{}", sensor.local_addr().unwrap());
+    let reached = Arc::new(AtomicBool::new(false));
+    let record = reached.clone();
+    tokio::spawn(async move {
+        let trap = Router::new().fallback(move || {
+            record.store(true, Ordering::SeqCst);
+            async { "Unexpected request" }
+        });
+        axum::serve(sensor, trap).await.unwrap();
+    });
+    let (temp, port, project, run) = fixture(&format!(
         r#"<!doctype html>
         <link rel="stylesheet" href="./assets/site.css">
         <form id="form">
@@ -123,8 +146,10 @@ async fn disposable_browser_operates_only_the_selected_release() {
         </form>
         <h1 id="summary"></h1>
         <p id="scope"></p>
-        <script src="./assets/tasks.js"></script>"#,
-    )
+        <img src="{outside}/image" alt="">
+        <a id="outside" href="{outside}/leave">Outside preview</a>
+        <script src="./assets/tasks.js"></script>"#
+    ))
     .await;
     let script = temp
         .path()
@@ -135,7 +160,7 @@ async fn disposable_browser_operates_only_the_selected_release() {
         const report = document.getElementById('scope');
         report.textContent = getComputedStyle(document.body).color;
         try { localStorage.setItem('key','demo') } catch { report.textContent += ' storage blocked' }
-        fetch('/api/other').catch(() => { report.textContent += ' network blocked' });
+        fetch(document.getElementById('outside').href).catch(() => { report.textContent += ' network blocked' });
         document.getElementById('form').onsubmit = event => {
           event.preventDefault();
           document.getElementById('summary').textContent = 'Added ' + document.getElementById('task').value;
@@ -152,6 +177,7 @@ async fn disposable_browser_operates_only_the_selected_release() {
     );
     let field = reference("textbox \"Task\"");
     let button = reference("button \"Add task\"");
+    let link = reference("link \"Outside preview\"");
     assert!(
         browse(port, project, Id::now_v7(), "snapshot", "", "")
             .await
@@ -171,7 +197,14 @@ async fn disposable_browser_operates_only_the_selected_release() {
     let next = browse(port, project, run, "snapshot", "", "")
         .await
         .unwrap();
+    browse(port, project, run, "click", &link, "")
+        .await
+        .unwrap();
     browse(port, project, run, "close", "", "").await.unwrap();
+    assert!(
+        !reached.load(Ordering::SeqCst),
+        "Request escaped the preview"
+    );
     assert!(updated.contains("Added Check orbit"), "{updated}");
     assert!(next.contains("Added Check orbit"), "{next}");
     assert!(
