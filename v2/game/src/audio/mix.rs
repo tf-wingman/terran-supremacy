@@ -174,12 +174,17 @@ impl Mixer {
     /// The meter taps speech only. Background audio never moves Emma's lips.
     pub fn frame(&mut self, rate: u32) -> [f32; 2] {
         let dt = 1. / rate as f64;
-        let targets = self.director.targets(
+        let mut targets = self.director.targets(
             self.volume,
             self.listening,
             !self.speech.is_empty(),
             self.clock,
         );
+        // The score is an uninterrupted loop. Begin its fade at the first
+        // decoded sample, even if device startup finished much earlier.
+        if self.music.is_empty() {
+            targets[0] = 0.;
+        }
         if self.clock == 0. {
             // Let the first action through even while the score fades in.
             self.gains[1] = targets[1];
@@ -289,6 +294,11 @@ mod tests {
     #[test]
     fn impact_ducks_the_score_and_mute_fades_without_a_step() {
         let mut mixer = Mixer {
+            music: vec![Clip {
+                frames: vec![[0; 2]; 1024],
+                rate: 48_000,
+            }],
+            complete: true,
             volume: [1., 1.],
             gains: [1., 1.],
             ..Mixer::default()
@@ -310,6 +320,27 @@ mod tests {
             mixer.frame(48_000);
         }
         assert!(mixer.gains.iter().all(|&gain| gain < 0.0001));
+    }
+
+    #[test]
+    fn late_score_decode_still_fades_in_and_never_restarts_on_loop() {
+        let mut mixer = Mixer {
+            volume: [1., 0.],
+            ..Mixer::default()
+        };
+        for _ in 0..48_000 {
+            mixer.frame(48_000);
+        }
+        mixer.music.push(Clip {
+            frames: vec![[16384; 2]; 1024],
+            rate: 48_000,
+        });
+        mixer.complete = true;
+        assert!(mixer.frame(48_000)[0] < 0.001);
+        for _ in 0..48_000 {
+            mixer.frame(48_000);
+        }
+        assert!(mixer.frame(48_000)[0] > 0.49);
     }
 
     #[test]

@@ -28,6 +28,18 @@ fn play(
     Ok(source)
 }
 
+fn start_score(ctx: &AudioContext, bus: &GainNode, buffer: &AudioBuffer) -> Result<(), JsValue> {
+    // Fade in the start of this continuous loop exactly once, independently
+    // of ducking or volume changes scheduled on the score bus.
+    let intro = ctx.create_gain()?;
+    intro.connect_with_audio_node(bus)?;
+    intro.gain().set_value(0.);
+    let start = ctx.current_time();
+    intro.gain().set_target_at_time(1., start, 0.22)?;
+    play(ctx, &intro, buffer, start, true)?;
+    Ok(())
+}
+
 #[derive(Default)]
 struct Effect {
     buffer: Option<AudioBuffer>,
@@ -132,7 +144,7 @@ impl Output {
                 }
                 effect.buffer = Some(buffer);
             } else {
-                let _ = play(&ctx, &score, &buffer, 0., true);
+                let _ = start_score(&ctx, &score, &buffer);
             }
         });
     }
