@@ -242,6 +242,7 @@ impl Desk {
             ui.memory_mut(|m| m.request_focus(Id::new("message")));
         }
         self.keys(ui.ctx());
+        self.flight_controls(ui.ctx());
         let full = ui.max_rect();
         self.frame_page(full);
         let blocked = ui
@@ -273,7 +274,7 @@ impl Desk {
             }
         }
         self.frame_page(full);
-        self.canvas(ui, full, blocked);
+        self.canvas(ui, full, blocked || self.flying());
         if !matches!(self.menu, Some((Menu::Command, _))) {
             self.hud(ui, full);
         }

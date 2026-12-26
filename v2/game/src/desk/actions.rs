@@ -78,6 +78,7 @@ pub(super) enum Act {
     Lock,
     LockPage,
     Fit,
+    Focus,
     Zoom(f32),
     Align(Position),
     Layout,
@@ -224,6 +225,7 @@ impl Desk {
                 self.audio.cue(Cue::Dock);
             }
             Fit => self.cameras.explicit = true,
+            Focus => self.focus_flight(),
             Zoom(f) => self.view.zoom(f, self.view.area.center()),
             Grid => self.view.grid = !self.view.grid,
             Snap => self.view.snap = !self.view.snap,

@@ -8,6 +8,13 @@ fn shortcut(i: &InputState) -> Option<Act> {
     let key = |k| i.key_pressed(k);
     for ev in &i.events {
         match ev {
+            Event::Key {
+                key: Key::Z,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } if !modifiers.any() && !i.modifiers.any() => return Some(Focus),
             Event::Copy => return Some(Copy),
             Event::Cut => return Some(Cut),
             Event::Paste(_) => return Some(Paste),
@@ -181,6 +188,9 @@ mod tests {
             key(Key::Z, Modifiers::COMMAND | Modifiers::SHIFT),
             Some(Act::Redo)
         );
+        assert_eq!(key(Key::Z, Modifiers::NONE), Some(Act::Focus));
+        assert_eq!(key(Key::Z, Modifiers::SHIFT), None);
+        assert_eq!(key(Key::Z, Modifiers::COMMAND), Some(Act::Undo));
         assert_eq!(key(Key::F, Modifiers::ALT), None);
     }
 }

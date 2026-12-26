@@ -390,6 +390,12 @@ impl Desk {
         if visible && h > 430. {
             let n = 37. * s;
             for (i, (icon, tip, action, on)) in [
+                (
+                    Icon::Search,
+                    "Focus selection or return  ·  Z",
+                    Act::Focus,
+                    false,
+                ),
                 (Icon::Plus, "Zoom in  ·  +", Act::Zoom(1.25), false),
                 (Icon::Fit, "Fit to screen  ·  F", Act::Fit, false),
                 (Icon::Minus, "Zoom out  ·  -", Act::Zoom(0.8), false),
@@ -427,7 +433,7 @@ impl Desk {
             .into_iter()
             .enumerate()
             {
-                let r = rect(w - n - 1., h - (6 - i) as f32 * (n + 2.), n, n);
+                let r = rect(w - n - 1., h - (7 - i) as f32 * (n + 2.), n, n);
                 if self.flight_key(ui, r, icon, tip, on) {
                     if action == Act::Settings {
                         self.mute ^= true;

@@ -137,6 +137,7 @@ impl Desk {
                 r("Diagram", Diagram, "").checked(self.view.flat),
                 r("Orbit", Orbit, "").checked(!self.view.flat),
                 r("Fit diagram", Fit, "F").group(),
+                r("Focus selection", Focus, "Z"),
                 r("Zoom in", Zoom(1.2), "+"),
                 r("Zoom out", Zoom(1. / 1.2), "-"),
                 r("Shape library", Left, "")
