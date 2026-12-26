@@ -29,6 +29,7 @@ impl Desk {
         }
         self.ribbon(ui, w, s);
         self.navigation(ui, full, s);
+        self.mission(ui, full, s);
         if !self.panels.visible(Side::Shapes) {
             self.hangar(ui, full, s);
         }

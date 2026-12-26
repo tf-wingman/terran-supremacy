@@ -7,6 +7,7 @@ mod hangar;
 mod inspector;
 mod keys;
 mod menus;
+mod mission;
 mod palette;
 mod panels;
 use panels::{Panels, Side};
