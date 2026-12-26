@@ -24,6 +24,7 @@ pub struct Sync {
     submitted: Option<(u64, Library)>,
     download: Option<Pending<Library>>,
     offline: bool,
+    pending_rejection: Option<String>,
     rejected: bool,
     conflict: Option<Library>,
     editing: bool,
@@ -58,10 +59,11 @@ impl Sync {
         // Another editor can assign a scope between our unlock and autosave.
         // Once that scope is free, check the revision before retrying the edit.
         let conflicts = |b: &Book| b.protected.iter().any(|s| !s.protected(&b.data));
-        let blocked = self.rejected && conflicts(book);
+        let blocked = (self.rejected || self.pending_rejection.is_some()) && conflicts(book);
         book.set_active(runs);
         if blocked && !conflicts(book) {
             self.rejected = false;
+            self.pending_rejection = None;
             self.refresh = true;
         }
     }
@@ -122,13 +124,9 @@ impl Sync {
                 Ok(_) => self.refresh = true,
                 Err(Fault::Rejected(message)) => {
                     // A stale revision and a newly protected scope both return
-                    // HTTP 409. Read the server token to distinguish them.
-                    self.rejected = self
-                        .submitted
-                        .as_ref()
-                        .is_some_and(|(serial, _)| *serial == book.serial);
+                    // HTTP 409. Wait for the host before failing queued plans.
+                    self.pending_rejection = Some(message);
                     self.refresh = true;
-                    events.push(Event::Error(message));
                 }
                 Err(error) => self.disconnect(now, error, events),
             }
@@ -194,10 +192,19 @@ impl Sync {
         }) {
             self.accept(book, remote.revision);
         }
+        let rejection = self.pending_rejection.take().filter(|_| {
+            self.submitted
+                .as_ref()
+                .is_some_and(|(serial, _)| *serial == book.serial)
+        });
         self.submitted = None;
         let first = self.confirmed.is_none();
         if self.reload.take().is_none() {
             if self.confirmed.as_ref() == Some(&remote) {
+                if let Some(message) = rejection {
+                    self.rejected = true;
+                    events.push(Event::Error(message));
+                }
                 return; // Own socket echo. Preserve undo, cursor and selection.
             }
             if book.serial != self.saved

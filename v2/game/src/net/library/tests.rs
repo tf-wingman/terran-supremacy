@@ -388,3 +388,66 @@ fn recovery_rechecks_changes_before_replacing_any_state() {
     net.reload();
     assert!(net.save_conflict_copies(&mut b).is_err());
 }
+
+fn rejected_upload(net: &mut Net, b: &mut Book, host: Library) -> Vec<Event> {
+    net.sync.submitted = Some((b.serial, b.data.clone()));
+    net.sync.upload = Some(Pending::ready(Err(Fault::Rejected(
+        "Write rejected".into(),
+    ))));
+    let mut events = vec![];
+    net.sync.poll(b, 1., true, false, &mut events);
+    assert!(net.sync.refresh && !net.sync.blocked() && !net.synced(b));
+    net.poll_fleet(b, false, &mut events);
+    assert!(events.is_empty());
+    net.sync.refresh = false;
+    net.sync.download = Some(Pending::ready(Ok(host)));
+    net.sync.poll(b, 1.1, false, false, &mut events);
+    events
+}
+
+#[test]
+fn a_stale_upload_can_rebase_without_failing_queued_plans() {
+    let (sync, mut b) = load(examples::library());
+    let mut net = Net {
+        sync,
+        ..Default::default()
+    };
+    let mut host = b.data.clone();
+    host.projects.push(Project::new("Host"));
+    host.revision += 1;
+    b.lock(true, true).unwrap();
+    net.plan(
+        &b,
+        station::fleet::RequestPlan {
+            revision: b.data.revision,
+            diagram: b.page().id,
+            selection: vec![],
+            instruction: "Plan".into(),
+            provider: station::Provider::Codex,
+        },
+    )
+    .unwrap();
+    assert_eq!(rejected_upload(&mut net, &mut b, host), [Event::Loaded]);
+    assert!(net.submitting() && !net.sync.blocked() && !net.synced(&b));
+    assert_eq!(b.data.revision, 1);
+    assert_eq!(b.data.projects[2].name, "Host");
+    assert!(b.page().locked);
+}
+
+#[test]
+fn a_rejected_write_at_the_confirmed_revision_still_reports_the_host_error() {
+    let (sync, mut b) = load(examples::library());
+    let mut net = Net {
+        sync,
+        ..Default::default()
+    };
+    let host = b.data.clone();
+    rename(&mut b, "Local");
+    assert_eq!(
+        rejected_upload(&mut net, &mut b, host),
+        [Event::Error("Write rejected".into())]
+    );
+    assert!(net.sync.blocked());
+    assert_eq!(net.status(), "Save failed");
+    assert_eq!(b.page().name, "Local");
+}
