@@ -132,6 +132,10 @@ impl Book {
     }
     /// A gesture, text session, voice command or paste is one undo step.
     pub fn commit(&mut self, before: Snapshot) -> Result<(), String> {
+        self.record(before, false)
+    }
+
+    fn record(&mut self, before: Snapshot, continuation: bool) -> Result<(), String> {
         if self.data.projects == before.projects {
             return Ok(());
         }
@@ -140,10 +144,12 @@ impl Book {
             return Err(e);
         }
         self.clean();
-        if self.past.len() == 80 {
-            self.past.pop_front();
+        if !continuation || self.past.is_empty() {
+            if self.past.len() == 80 {
+                self.past.pop_front();
+            }
+            self.past.push_back(before);
         }
-        self.past.push_back(before);
         self.future.clear();
         self.serial += 1;
         Ok(())
@@ -152,6 +158,18 @@ impl Book {
         let snapshot = self.before();
         f(self);
         self.commit(snapshot)
+    }
+    /// Continue a field edit only if no other action intervened. Each change
+    /// still validates locks, has a fresh serial and can be autosaved.
+    pub fn edit_field(
+        &mut self,
+        previous: Option<u64>,
+        f: impl FnOnce(&mut Self),
+    ) -> Result<(), String> {
+        let snapshot = self.before();
+        let continuation = previous == Some(self.serial) && self.future.is_empty();
+        f(self);
+        self.record(snapshot, continuation)
     }
     pub fn can_undo(&self) -> bool {
         !self.past.is_empty()
@@ -409,6 +427,29 @@ mod tests {
     use super::*;
     fn book() -> Book {
         Book::new(station::examples::library())
+    }
+    #[test]
+    fn typing_undo_coalesces_only_contiguous_edits() {
+        let mut b = book();
+        let original = b.page().nodes[0].note.clone();
+        b.edit_field(None, |b| b.page_mut().nodes[0].note = "one".into())
+            .unwrap();
+        let start = b.serial;
+        b.edit_field(Some(start), |b| b.page_mut().nodes[0].note.push_str(" two"))
+            .unwrap();
+        assert!(b.serial > start);
+        let previous = b.serial;
+        b.edit(|b| b.page_mut().name = "Updated".into()).unwrap();
+        b.edit_field(Some(previous), |b| b.page_mut().nodes[0].note.push('!'))
+            .unwrap();
+        b.undo(false).unwrap();
+        assert_eq!(b.page().name, "Updated");
+        assert_eq!(b.page().nodes[0].note, "one two");
+        b.undo(false).unwrap();
+        b.undo(false).unwrap();
+        assert_eq!(b.page().nodes[0].note, original);
+        b.undo(true).unwrap();
+        assert_eq!(b.page().nodes[0].note, "one two");
     }
     #[test]
     fn paste_rekeys_induced_graph_and_undo_preserves_revision() {
