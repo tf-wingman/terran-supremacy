@@ -314,7 +314,7 @@ impl Desk {
                 Dialog::Plan=>close|=self.plan_dialog(ui),
                 Dialog::Report(_)=>{},
                 Dialog::Name(n)=>{
-                    let response=ui.add(TextEdit::singleline(&mut self.field).desired_width(f32::INFINITY).hint_text("Name").margin(vec2(10.,9.)));
+                    let response=ui.add(TextEdit::singleline(&mut self.field).id(Id::new("name field")).desired_width(f32::INFINITY).hint_text("Name").margin(vec2(10.,9.)));
                     if self.need_focus{
                         response.request_focus();self.need_focus=false;
                         if let Some(mut state)=TextEdit::load_state(ctx,response.id){
@@ -327,7 +327,7 @@ impl Desk {
                     }
                 }
                 Dialog::Inventory=>{
-                    ui.add(TextEdit::singleline(&mut self.field).hint_text("Find a project or diagram").desired_width(f32::INFINITY));
+                    ui.add(TextEdit::singleline(&mut self.field).id(Id::new("inventory search")).hint_text("Find a project or diagram").desired_width(f32::INFINITY));
                     let q=self.field.to_lowercase();
                     ScrollArea::vertical().max_height(ctx.content_rect().height()*0.54).show(ui,|ui|{
                         for project in &self.book.data.projects{
@@ -372,7 +372,7 @@ impl Desk {
                 }
                 Dialog::Help=>{
                     ScrollArea::vertical().max_height(ctx.content_rect().height()*0.62).show(ui,|ui|{
-                        for (input,result) in [("Drag a shape","Add a component. Double-click a label to edit it."),("Drag a side port","Link nodes. Drag corners to resize and the middle of a line to bend it."),("Shift + click","Select several items for a group edit or a partial lock."),("Wheel / Space + drag","Zoom / pan"),("V  H  C  T  N","Select, hand, connect, text, note"),("F / Ctrl + 0","Fit diagram"),("Arrow keys","Nudge selection. Shift for a larger step."),("Ctrl + C / X / V / D","Copy, cut, paste, duplicate"),("Ctrl + Z / Shift + Z","Undo / redo"),("Ctrl + L","Lock or unlock selection, or the entire page"),("Ctrl + O / S","Import / export draw.io"),("Ctrl + K","Find projects and diagrams"),("Controller","Left stick moves the cursor. Right stick pans. Cross selects or drags, Circle goes back, Square opens a menu, Triangle opens tools or the keyboard."),("L1 / R1  ·  L2 / R2","Switch diagrams and zoom. L3 fits the diagram, R3 dictates and Share opens live Emma.") ]{
+                        for (input,result) in [("Drag a shape","Add a component. Double-click a label to edit it."),("Drag a side port","Link nodes. Drag corners to resize and the middle of a line to bend it."),("Shift + click","Select several items for a group edit or a partial lock."),("Wheel / Space + drag","Zoom / pan"),("V  H  C  T  N","Select, hand, connect, text, note"),("F / Ctrl + 0","Fit diagram"),("Arrow keys","Nudge selection. Shift for a larger step."),("Ctrl + C / X / V / D","Copy, cut, paste, duplicate"),("Ctrl + Z / Shift + Z","Undo / redo"),("Ctrl + L","Lock or unlock selection, or the entire page"),("Ctrl + O / S","Import / export draw.io"),("Ctrl + K","Find projects and diagrams"),("F3 / F4","Dictate into a field or note / Talk to Emma"),("Controller","Left stick moves the cursor. Right stick pans. Cross selects or drags, Circle goes back, Square opens a menu, Triangle opens tools or the keyboard."),("L1 / R1  ·  L2 / R2","Switch diagrams and zoom. L3 fits the diagram, R3 dictates and Share opens live Emma.") ]{
                             ui.label(RichText::new(input).color(BLUE).strong());ui.label(result);ui.separator();
                         }
                     });

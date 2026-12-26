@@ -1,8 +1,10 @@
 mod actions;
 mod chrome;
+mod comms;
 mod inspector;
 mod keys;
 mod menus;
+mod radio;
 mod report;
 mod review;
 use crate::transfer::{Format, Transfer};
@@ -25,11 +27,13 @@ use station::{Id as KeyId, Kind, Node};
 enum Panel {
     #[default]
     Properties,
+    Emma,
     Fleet,
 }
 
 pub struct Desk {
     panel: Panel,
+    comms: comms::Comms,
     review: review::Review,
     report: report::Report,
     art: Option<Art>,
@@ -65,6 +69,7 @@ impl Default for Desk {
         Self {
             book,
             panel: Panel::Properties,
+            comms: Default::default(),
             review: Default::default(),
             report: Default::default(),
             net: Default::default(),
@@ -190,9 +195,10 @@ impl Desk {
                     self.source_received(&token, result)
                 }
                 editor::net::Event::Run(_) => self.audio.cue(Cue::Confirm),
-                _ => {}
+                editor::net::Event::Tool(token, result) => self.tool_reply(token, result),
             }
         }
+        self.poll_voice(ui.ctx());
         for outcome in self.transfer.poll() {
             match outcome {
                 Ok(crate::transfer::Event::Imported(project)) => {
@@ -208,6 +214,12 @@ impl Desk {
                 Err(e) => self.show_notice(e),
             }
         }
+        if ui.input(|i| i.key_pressed(Key::F3)) {
+            self.toggle_voice(crate::voice::Mode::Dictate, ui.ctx())
+        }
+        if ui.input(|i| i.key_pressed(Key::F4)) {
+            self.toggle_voice(crate::voice::Mode::Emma, ui.ctx())
+        }
         self.keys(ui.ctx());
         let full = ui.max_rect();
         let w = full.width();
@@ -220,7 +232,13 @@ impl Desk {
             155.
         };
         let right = if self.inspector_open && w >= 910. {
-            if w > 1300. { 300. } else { 272. }
+            if self.panel == Panel::Emma {
+                (w * 0.25).clamp(330., 426.)
+            } else if w > 1300. {
+                310.
+            } else {
+                292.
+            }
         } else {
             0.
         };
@@ -239,6 +257,9 @@ impl Desk {
         }
         for action in pad.actions.drain(..) {
             match action {
+                PadAction::Emma => self.toggle_voice(crate::voice::Mode::Emma, ui.ctx()),
+                PadAction::Dictate => self.toggle_voice(crate::voice::Mode::Dictate, ui.ctx()),
+                _ if self.dialog.is_some() => continue,
                 PadAction::Fit => self.fit = true,
                 PadAction::Zoom(k) => self.view.zoom(k, area.center()),
                 PadAction::Pan(x, y) => self.view.center += vec2(x, y) / self.view.scale,
@@ -255,7 +276,6 @@ impl Desk {
                 PadAction::Quick => {
                     self.menu = Some((Menu::Quick, area.center() - vec2(110., 150.)))
                 }
-                _ => {}
             }
         }
         let p = ui.painter().clone();
@@ -300,6 +320,7 @@ impl Desk {
         ui.put(
             rect(x + 12., y, r.width() - 24., 32.),
             TextEdit::singleline(&mut self.search)
+                .id(Id::new("shape search"))
                 .hint_text("Search shapes")
                 .margin(vec2(10., 6.)),
         );

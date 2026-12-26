@@ -3,9 +3,11 @@ mod avatar;
 mod controller;
 mod desk;
 mod transfer;
+mod voice;
 use bevy::prelude::*;
 use bevy::winit::{UpdateMode, WinitSettings};
 use bevy_egui::{EguiContextSettings, EguiPlugin};
+use editor::net;
 use std::time::Duration;
 
 fn main() {

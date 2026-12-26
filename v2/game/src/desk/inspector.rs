@@ -68,11 +68,11 @@ impl Changes {
                 ui.painter().circle_filled(r.center(), size * 0.35, *c);
                 if i as u8 == *tint {
                     ui.painter()
-                        .circle_stroke(r.center(), size * 0.48, Stroke::new(1.5, *c));
+                        .circle_stroke(r.center(), size * 0.48, Stroke::new(1.5_f32, *c));
                     glyph(ui.painter(), Icon::Check, r.center(), 13., DEEP);
                 } else if resp.hovered() {
                     ui.painter()
-                        .circle_stroke(r.center(), size * 0.48, Stroke::new(1., MUTED));
+                        .circle_stroke(r.center(), size * 0.48, Stroke::new(1_f32, MUTED));
                 }
                 if resp.clicked() {
                     *tint = i as u8;
@@ -125,6 +125,7 @@ impl Desk {
         line(&p, head.left_bottom(), head.right_bottom(), LINE, 1.);
         let tabs = [
             (Panel::Properties, "Properties", Icon::Inspector),
+            (Panel::Emma, "Emma", Icon::Headset),
             (Panel::Fleet, "Fleet", Icon::Fleet),
         ];
         let width = head.width() / tabs.len() as f32;
@@ -155,11 +156,12 @@ impl Desk {
             glyph(&p, icon, r.center() - vec2(half.x + 3., 0.), 16., c);
             p.galley(r.center() - half + vec2(11., 0.), g, c);
         }
-        let foot = rect(r.left(), r.bottom() - 114., r.width(), 114.);
+        let foot = rect(r.left(), r.bottom() - 147., r.width(), 147.);
         let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
         let id = self.book.single().unwrap_or(self.book.page().id);
         match self.panel {
             Panel::Properties => scroll(ui, body, ("properties", id), |ui| self.properties(ui)),
+            Panel::Emma => self.chat(ui, body),
             Panel::Fleet => scroll(ui, body, ("fleet", self.book.project().id), |ui| {
                 self.fleet_panel(ui)
             }),
@@ -419,34 +421,5 @@ impl Desk {
         {
             self.last_field = None
         }
-    }
-    fn captain(&mut self, ui: &mut Ui, r: Rect) {
-        let p = ui.painter();
-        let x = r.left() + 16.;
-        line(p, r.left_top(), r.right_top(), LINE, 1.);
-        self.avatar.set_brightness(self.audio.brightness());
-        self.avatar.paint(
-            p,
-            rect(x, r.top() + 16., 82., 82.),
-            self.time as f32,
-            self.audio.level(),
-            self.audio.listening(),
-        );
-        title(
-            p,
-            pos2(x + 96., r.center().y - 12.),
-            A::LEFT_CENTER,
-            "Captain Emma",
-            18.,
-            FG,
-        );
-        text(
-            p,
-            pos2(x + 96., r.center().y + 12.),
-            A::LEFT_CENTER,
-            "Fleet coordinator",
-            13.,
-            MUTED,
-        );
     }
 }
