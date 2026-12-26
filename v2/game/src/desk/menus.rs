@@ -1,5 +1,4 @@
-//! The menu bar, selection context menu and gamepad quick menu use the same
-//! action list. Large inventories scroll inside the available window.
+//! Extended controls and navigation for large project inventories.
 use super::*;
 use editor::icons::{Icon, glyph};
 use station::geometry::Align as Position;
@@ -193,47 +192,6 @@ impl Desk {
                 );
                 rows
             }
-            Menu::Context if !self.book.selection.is_empty() => {
-                let mut rows = vec![];
-                if let Some(id) = self.book.single() {
-                    rows.push(r("Edit label", Rename, "Enter"));
-                    if let Some(n) = self.book.page().node(id) {
-                        rows.push(r(
-                            if n.detail.is_some() {
-                                "Open detail diagram"
-                            } else {
-                                "Create detail diagram"
-                            },
-                            Detail,
-                            "",
-                        ));
-                    }
-                }
-                rows.extend([
-                    r("Cut", Cut, "Ctrl+X"),
-                    r("Copy", Copy, "Ctrl+C"),
-                    r("Duplicate", Duplicate, "Ctrl+D"),
-                    r(lock, Lock, "Ctrl+L").group(),
-                    r("Bring to front", Front, ""),
-                    r("Send to back", Back, ""),
-                    r("Delete", Delete, "Del").group(),
-                ]);
-                rows
-            }
-            Menu::Quick | Menu::Context => vec![
-                r("Select", Tool(T::Select), "V"),
-                r("Pan", Tool(T::Hand), "H"),
-                r("Connect", Tool(T::Connect), "C"),
-                r("Text", Tool(T::Place(Kind::Text)), "T"),
-                r("Note", Tool(T::Place(Kind::Note)), "N"),
-                r("Undo", Undo, "Ctrl+Z").group(),
-                r("Redo", Redo, "Ctrl+Shift+Z"),
-                r("Paste", Paste, "Ctrl+V"),
-                r("Select all", SelectAll, "Ctrl+A"),
-                r("Fit diagram", Fit, "F").group(),
-                r("Projects and diagrams", Inventory, "Ctrl+K"),
-                r("Controls", Help, "F1"),
-            ],
         }
     }
     pub(super) fn popup(&mut self, ctx: &Context) {

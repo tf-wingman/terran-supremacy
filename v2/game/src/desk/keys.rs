@@ -72,9 +72,19 @@ impl Desk {
     pub(super) fn keys(&mut self, ctx: &Context) {
         if self.dialog.is_some()
             || self.menu.is_some()
+            || self.wheel.open()
             || self.gesture.active()
             || ctx.wants_keyboard_input()
         {
+            return;
+        }
+        if ctx.input(|i| !i.modifiers.any() && i.key_pressed(Key::Q)) {
+            self.launch_wheel(
+                true,
+                ctx.pointer_hover_pos()
+                    .filter(|p| !self.panels.blocks(*p))
+                    .unwrap_or(ctx.content_rect().center()),
+            );
             return;
         }
         if ctx.input(|i| !i.modifiers.any() && i.key_pressed(Key::E)) {

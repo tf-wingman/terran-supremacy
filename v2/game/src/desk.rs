@@ -14,6 +14,7 @@ mod radio;
 mod report;
 mod review;
 mod skin;
+mod wheel;
 use crate::transfer::{Format, Transfer};
 use crate::{
     audio::{Audio, Cue},
@@ -39,6 +40,7 @@ enum Panel {
 }
 
 pub struct Desk {
+    wheel: wheel::Wheel,
     panel: Panel,
     comms: comms::Comms,
     review: review::Review,
@@ -75,6 +77,7 @@ impl Default for Desk {
         book.selection = vec![book.page().nodes[2].id];
         Self {
             book,
+            wheel: Default::default(),
             panel: Panel::Properties,
             comms: Default::default(),
             review: Default::default(),
@@ -165,6 +168,7 @@ impl Desk {
     fn show(&mut self, ui: &mut Ui, pad: &mut Pad) {
         self.panels.width = ui.max_rect().width();
         let editing = self.gesture.active()
+            || self.wheel.open()
             || self.menu.is_some()
             || matches!(self.dialog, Some(Dialog::Name(_) | Dialog::Delete(_)))
             || self.dialog == Some(Dialog::Plan) && !self.repeating();
@@ -227,7 +231,8 @@ impl Desk {
             .ctx()
             .pointer_latest_pos()
             .is_some_and(|pt| self.panels.blocks(pt));
-        let drawing = self.dialog.is_none() && self.menu.is_none() && !blocked;
+        let drawing =
+            self.dialog.is_none() && self.menu.is_none() && !self.wheel.open() && !blocked;
         pad.canvas = Some(if drawing { full } else { Rect::NOTHING });
         pad.precise = self.tool != Tool::Select || self.gesture.active();
         for action in std::mem::take(&mut pad.actions) {
@@ -247,15 +252,20 @@ impl Desk {
                     });
                 }
                 PadAction::Help => self.act(Act::Help),
-                PadAction::Quick => {
-                    self.menu = Some((Menu::Quick, full.center() - vec2(110., 150.)))
-                }
+                PadAction::Quick => self.launch_wheel(true, pad.reticle().unwrap_or(full.center())),
             }
         }
         self.frame_page(full);
         self.canvas(ui, full, blocked);
         self.hud(ui, full);
         self.notice_banner(ui.painter(), full);
+        if self.menu.is_none() && self.dialog.is_none() {
+            self.show_wheel(ui.ctx(), pad);
+        } else {
+            self.wheel.close();
+            pad.dial.clear();
+            pad.wheel = false;
+        }
         self.popup(ui.ctx());
         self.dialogs(ui.ctx());
         if ui.input(|i| i.pointer.any_click()) {
@@ -280,7 +290,11 @@ impl Desk {
         );
         self.view
             .operations(&p, self.book.page(), &self.net.runs, self.time as f32);
-        if self.dialog.is_some() || self.menu.is_some() || (blocked && !self.gesture.active()) {
+        if self.dialog.is_some()
+            || self.menu.is_some()
+            || self.wheel.open()
+            || (blocked && !self.gesture.active())
+        {
             return;
         }
         if let Tool::Place(k) = self.tool
@@ -298,7 +312,7 @@ impl Desk {
         {
             match event {
                 DragEvent::Error(e) => self.show_notice(e),
-                DragEvent::Context(pt) => self.menu = Some((Menu::Context, pt)),
+                DragEvent::Context(pt) => self.launch_wheel(false, pt),
                 DragEvent::Rename(id) => self.dialog(Dialog::Name(Name::Item(id))),
                 DragEvent::Placed => self.audio.cue_at(Cue::Deploy, pan),
                 DragEvent::Connected => self.audio.cue_at(Cue::Connect, pan),

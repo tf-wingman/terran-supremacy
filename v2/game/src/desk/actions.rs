@@ -49,8 +49,6 @@ pub(super) enum Menu {
     Arrange,
     Insert,
     Pages,
-    Context,
-    Quick,
     Export,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
