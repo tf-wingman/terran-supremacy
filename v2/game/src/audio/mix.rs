@@ -9,7 +9,9 @@ pub struct Clip {
 }
 
 impl Clip {
-    pub fn decode(bytes: &[u8]) -> Option<Self> {
+    /// Send complete chunks to the mixer as soon as they are decoded. A false
+    /// return from the receiver means the editor has closed.
+    pub fn decode(bytes: &[u8], chunk: usize, mut send: impl FnMut(Self) -> bool) -> Option<()> {
         let mut reader = OggStreamReader::new(Cursor::new(bytes)).ok()?;
         let rate = reader.ident_hdr.audio_sample_rate;
         let channels = reader.ident_hdr.audio_channels as usize;
@@ -23,8 +25,19 @@ impl Clip {
                     .chunks_exact(channels)
                     .map(|s| [s[0], s[channels - 1]]),
             );
+            if frames.len() >= chunk
+                && !send(Self {
+                    frames: std::mem::take(&mut frames),
+                    rate,
+                })
+            {
+                return None;
+            }
         }
-        (!frames.is_empty()).then_some(Self { frames, rate })
+        if !frames.is_empty() && !send(Self { frames, rate }) {
+            return None;
+        }
+        Some(())
     }
 
     fn sample(&self, position: &mut f64, dt: f64) -> [f32; 2] {
@@ -39,12 +52,14 @@ impl Clip {
 
 #[derive(Default)]
 pub struct Mixer {
-    pub music: Option<Clip>,
+    pub music: Vec<Clip>,
+    pub complete: bool,
     pub effects: [Option<Clip>; 6],
     pub volume: [f32; 2],
     pub listening: bool,
     voices: Vec<(usize, f64)>,
     score: f64,
+    chunk: usize,
     gain: f32,
     speech: VecDeque<f32>,
     phase: u32,
@@ -113,13 +128,23 @@ impl Mixer {
         self.previous = voice;
         self.output_rate = rate;
         let mut out = [voice; 2];
-        if let Some(music) = &self.music {
-            let frame = music.sample(&mut self.score, dt);
-            if self.score >= music.frames.len() as f64 {
-                self.score %= music.frames.len() as f64;
+        loop {
+            if self.complete && self.chunk == self.music.len() {
+                self.chunk = 0;
             }
+            let Some(music) = self.music.get(self.chunk) else {
+                break;
+            };
+            // A slow output clock can step past an entire short tail chunk.
+            if self.score >= music.frames.len() as f64 {
+                self.score -= music.frames.len() as f64;
+                self.chunk += 1;
+                continue;
+            }
+            let frame = music.sample(&mut self.score, dt);
             out[0] += frame[0] * self.gain;
             out[1] += frame[1] * self.gain;
+            break;
         }
         self.voices.retain_mut(|(index, pos)| {
             let Some(clip) = &self.effects[*index] else {
@@ -156,10 +181,11 @@ mod tests {
     #[test]
     fn score_loops_and_ducks_while_effects_play_once() {
         let mut mixer = Mixer {
-            music: Some(Clip {
+            music: vec![Clip {
                 frames: vec![[0, 16384]; 3],
                 rate: 48_000,
-            }),
+            }],
+            complete: true,
             volume: [1., 1.],
             ..Mixer::default()
         };
@@ -198,5 +224,27 @@ mod tests {
         assert!(mixer.brightness() > 0.95);
         mixer.interrupt();
         assert_eq!(mixer.brightness(), 0.);
+    }
+
+    #[test]
+    fn partial_score_waits_for_the_next_chunk_before_looping() {
+        let clip = |sample| Clip {
+            frames: vec![[sample, 0]],
+            rate: 48_000,
+        };
+        let mut mixer = Mixer {
+            music: vec![clip(8192)],
+            volume: [1., 0.],
+            gain: 1.,
+            ..Mixer::default()
+        };
+        assert_eq!(mixer.frame(48_000), [0.25, 0.]);
+        assert_eq!(mixer.frame(48_000), [0., 0.]);
+        mixer.music.push(clip(16384));
+        mixer.complete = true;
+        assert_eq!(mixer.frame(48_000), [0.5, 0.]);
+        assert_eq!(mixer.frame(48_000), [0.25, 0.]);
+        assert_eq!(mixer.frame(8_000), [0.5, 0.]);
+        assert_eq!(mixer.frame(8_000), [0.5, 0.]);
     }
 }

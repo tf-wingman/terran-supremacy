@@ -166,15 +166,25 @@ impl Default for Audio {
         let decoder = Arc::downgrade(&shared);
         std::thread::spawn(move || {
             for (index, bytes) in EFFECTS.iter().enumerate() {
-                let clip = Clip::decode(bytes);
-                let Some(shared) = decoder.upgrade() else {
-                    return;
-                };
-                shared.lock().unwrap().effects[index] = clip;
+                Clip::decode(bytes, usize::MAX, |clip| {
+                    let Some(shared) = decoder.upgrade() else {
+                        return false;
+                    };
+                    shared.lock().unwrap().effects[index] = Some(clip);
+                    true
+                });
             }
-            let music = Clip::decode(MUSIC);
-            if let Some(shared) = decoder.upgrade() {
-                shared.lock().unwrap().music = music;
+            let done = Clip::decode(MUSIC, 24_000, |chunk| {
+                let Some(shared) = decoder.upgrade() else {
+                    return false;
+                };
+                shared.lock().unwrap().music.push(chunk);
+                true
+            });
+            if done.is_some()
+                && let Some(shared) = decoder.upgrade()
+            {
+                shared.lock().unwrap().complete = true;
             }
         });
         Self {
