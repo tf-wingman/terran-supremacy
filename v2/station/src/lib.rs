@@ -116,11 +116,27 @@ pub enum Arrows {
     None,
 }
 
+/// A fixed midpoint on a node boundary. An absent port follows the route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Port {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+impl Port {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Top, Self::Right, Self::Bottom];
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Link {
     pub id: Id,
     pub from: Id,
     pub to: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_port: Option<Port>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_port: Option<Port>,
     pub label: String,
     pub note: String,
     pub route: Route,
@@ -135,6 +151,8 @@ impl Link {
             id: Id::now_v7(),
             from,
             to,
+            from_port: None,
+            to_port: None,
             label: String::new(),
             note: String::new(),
             route: Route::Direct,
@@ -314,6 +332,19 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn links_without_ports_keep_the_original_wire_format() {
+        let mut link = Link::new(Id::now_v7(), Id::now_v7());
+        let legacy = serde_json::to_value(&link).unwrap();
+        assert!(legacy.get("from_port").is_none() && legacy.get("to_port").is_none());
+        assert_eq!(link, serde_json::from_value(legacy).unwrap());
+        link.from_port = Some(Port::Left);
+        link.to_port = Some(Port::Bottom);
+        let pinned = serde_json::to_value(&link).unwrap();
+        assert_eq!(pinned["from_port"], "Left");
+        assert_eq!(pinned["to_port"], "Bottom");
+        assert_eq!(link, serde_json::from_value(pinned).unwrap());
+    }
     #[test]
     fn links_and_locks_survive_roundtrip_and_deletion() {
         let mut p = Project::new("Example");
