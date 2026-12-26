@@ -34,7 +34,8 @@ impl Desk {
             self.hangar(ui, full, s);
         }
         if self.panels.visible(Side::Shapes) {
-            let r = rect(12., 70. * s, 249_f32.min(w - 24.), (h - 92. * s).min(640.));
+            let height = (h - 144. * s).clamp(105., 374.);
+            let r = rect(12., h - 50. * s - height, 350_f32.min(w - 24.), height);
             self.panels.claim(r);
             self.palette(ui, r);
         }

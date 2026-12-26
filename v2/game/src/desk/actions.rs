@@ -229,7 +229,10 @@ impl Desk {
             Snap => self.view.snap = !self.view.snap,
             Labels => self.view.labels = !self.view.labels,
             Motion => self.view.motion = !self.view.motion,
-            Left => self.panels.toggle(Side::Shapes),
+            Left => {
+                self.panels.toggle(Side::Shapes);
+                self.focus_search = self.panels.visible(Side::Shapes);
+            }
             Right => self.panels.toggle(Side::Inspector),
             Diagram | Orbit => {
                 self.view.flat = action == Diagram;

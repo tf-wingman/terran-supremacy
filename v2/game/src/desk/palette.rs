@@ -1,18 +1,8 @@
 //! A shape is the same component in both views. Drag for exact placement,
 //! click to arm the tool or press Enter on a search result for a free spot.
 use super::*;
-use editor::icons::{Icon, action_button, glyph, icon_button};
-
-const GENERAL: [Kind; 8] = [
-    Kind::Rectangle,
-    Kind::Ellipse,
-    Kind::Decision,
-    Kind::Database,
-    Kind::User,
-    Kind::Cloud,
-    Kind::Text,
-    Kind::Note,
-];
+use editor::icons::{Icon, glyph};
+use skin::*;
 
 fn system(kind: Kind) -> bool {
     Kind::ALL[..9].contains(&kind)
@@ -31,40 +21,6 @@ fn matches(kind: Kind, q: &str) -> bool {
         _ => kind.name(),
     };
     keywords.to_ascii_lowercase().contains(q)
-}
-
-fn heading(ui: &mut Ui, label: &str, folded: &mut bool, filtering: bool) -> Rect {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.), Sense::hover());
-    let response = ui.interact(
-        r.shrink2(vec2(16., 0.)),
-        ui.make_persistent_id(("group", label)),
-        Sense::click(),
-    );
-    if !filtering && response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-        *folded = !*folded
-    }
-    let p = ui.painter();
-    line(p, r.left_top(), r.right_top(), LINE, 1.);
-    glyph(
-        p,
-        if *folded && !filtering {
-            Icon::Right
-        } else {
-            Icon::Chevron
-        },
-        r.left_center() + vec2(19., 0.),
-        14.,
-        MUTED,
-    );
-    title(
-        p,
-        r.left_center() + vec2(33., 0.),
-        A::LEFT_CENTER,
-        label,
-        13.,
-        MUTED,
-    );
-    r
 }
 
 pub(super) fn free_center(book: &Book, view: &View, kind: Kind) -> Pos2 {
@@ -148,276 +104,185 @@ impl Desk {
         }
         outline(&p, r, c, 4.);
     }
-    fn shapes(&mut self, ui: &mut Ui, shapes: &[Kind], general: bool, compact: bool, q: &str) {
-        let cols = if general { 4 } else { 3 };
-        let height = if general {
-            42.
-        } else if compact {
-            68.
-        } else {
-            80.
-        };
-        let items = shapes
-            .iter()
-            .copied()
-            .filter(|k| matches(*k, q))
-            .collect::<Vec<_>>();
-        if items.is_empty() {
-            return;
-        }
-        let (r, _) = ui.allocate_exact_size(
-            vec2(
-                ui.available_width(),
-                height * items.len().div_ceil(cols) as f32 + 9.,
-            ),
-            Sense::hover(),
-        );
-        let size = (r.width() - 16.) / cols as f32;
-        let p = ui.painter().clone();
-        for (i, k) in items.into_iter().enumerate() {
-            let cell = rect(
-                r.left() + 8. + (i % cols) as f32 * size,
-                r.top() + (i / cols) as f32 * height,
-                size,
-                height,
-            );
-            let resp = ui
-                .interact(
-                    cell,
-                    ui.make_persistent_id((general, k as u8)),
-                    Sense::click_and_drag(),
-                )
-                .on_hover_cursor(CursorIcon::Grab)
-                .on_hover_text(format!("{}  ·  Drag or click to place", k.name()));
-            let on = self.tool == Tool::Place(k);
-            if resp.hovered() || on {
-                p.rect_filled(
-                    cell.shrink(1.),
-                    5.,
-                    if on { C::from_rgb(22, 59, 81) } else { LINE },
-                );
-            }
-            let center = cell.center() - vec2(0., if general { 0. } else { 9. });
-            if general || self.view.flat {
-                let dim = if general {
-                    vec2(25., 20.)
-                } else {
-                    vec2(35., 27.)
-                };
-                conventional(
-                    &p,
-                    k,
-                    Rect::from_center_size(center, dim),
-                    if on { BLUE } else { FG },
-                    RAISED,
-                );
-            } else {
-                let ship = Rect::from_center_size(center, vec2(size - 11., height - 29.));
-                self.art.as_ref().unwrap().ship(&p, k, ship);
-            }
-            if !general {
-                text(
-                    &p,
-                    cell.center_bottom() - vec2(0., 6.),
-                    A::CENTER_BOTTOM,
-                    k.name(),
-                    if size < 60. { 11. } else { 12.5 },
-                    if on { BLUE } else { FG },
-                )
-            }
-            if resp.double_clicked() {
-                self.insert(k, free_center(&self.book, &self.view, k))
-            } else if resp.clicked() {
-                self.act(Act::Tool(if on { Tool::Select } else { Tool::Place(k) }))
-            }
-            if resp.dragged()
-                && let Some(pt) = resp.interact_pointer_pos()
-            {
-                self.ghost(ui.ctx(), k, pt)
-            }
-            if resp.drag_stopped()
-                && let Some(pt) = resp.interact_pointer_pos()
-                && self.view.area.contains(pt)
-            {
-                self.insert(k, self.view.world(pt))
-            }
-        }
-    }
     pub(super) fn palette(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter().clone();
-        p.rect_filled(r, 0., PANEL);
-        line(&p, r.right_top(), r.right_bottom(), LINE, 1.);
+        plate(&p, r, 12., ICE);
         let key = Id::new("shape search");
-        let search = rect(r.left() + 12., r.top() + 12., r.width() - 24., 32.);
+        let field = rect(r.left() + 11., r.top() + 10., r.width() - 63., 34.);
         let response = ui.put(
-            search,
+            field,
             TextEdit::singleline(&mut self.search)
                 .id(key)
-                .hint_text("Search shapes")
+                .hint_text("Find a ship or shape")
                 .margin(Margin {
                     left: 30,
-                    top: 7,
-                    bottom: 7,
-                    right: 22,
+                    top: 8,
+                    bottom: 8,
+                    right: 6,
                 }),
         );
+        if std::mem::take(&mut self.focus_search) {
+            response.request_focus();
+        }
         glyph(
             &p,
             Icon::Search,
-            search.left_center() + vec2(15., 0.),
-            16.,
-            MUTED,
+            field.left_center() + vec2(15., 0.),
+            17.,
+            ICE,
         );
-        if !self.search.is_empty()
-            && icon_button(
-                ui,
-                Rect::from_center_size(search.right_center() - vec2(12., 0.), Vec2::splat(20.)),
-                Icon::Close,
-                "Clear search",
-                false,
-                true,
-            )
-            .clicked()
+        let close = rect(r.right() - 46., r.top() + 10., 36., 34.);
+        if self.flight_key(ui, close, Icon::Close, "Close ship search  ·  Esc", false)
+            || ui.input(|i| i.key_pressed(Key::Escape))
         {
-            self.search.clear()
+            self.panels.close();
+            return;
         }
-        let q = self.search.trim().to_lowercase();
-        let filtering = !q.is_empty();
-        if filtering
-            && response.lost_focus()
+        let query = self.search.trim().to_lowercase();
+        let matches = Kind::ALL
+            .into_iter()
+            .filter(|k| matches(*k, &query))
+            .collect::<Vec<_>>();
+        if response.lost_focus()
             && ui.input(|i| i.key_pressed(Key::Enter))
-            && let Some(k) = Kind::ALL.into_iter().find(|k| matches(*k, &q))
+            && let Some(&kind) = matches.first()
         {
-            self.insert(k, free_center(&self.book, &self.view, k));
+            self.insert(kind, free_center(&self.book, &self.view, kind));
+            self.panels.close();
             self.search.clear();
+            return;
         }
         let body = Rect::from_min_max(
-            r.left_top() + vec2(0., 55.),
-            r.right_bottom() - vec2(0., 51.),
+            r.left_top() + vec2(8., 53.),
+            r.right_bottom() - vec2(8., 14.),
         );
         ui.scope_builder(
             UiBuilder::new()
-                .id_salt("shapes")
+                .id_salt("ship finder")
                 .max_rect(body)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
-                ui.set_clip_rect(body);
+                ui.set_clip_rect(body.intersect(ui.clip_rect()));
                 ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = Vec2::ZERO;
-                        for (index, (name, items)) in [
-                            ("GENERAL", GENERAL.as_slice()),
-                            ("SYSTEMS", &Kind::ALL[..9]),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            if filtering && !items.iter().any(|k| matches(*k, &q)) {
-                                continue;
-                            }
-                            heading(ui, name, &mut self.folded[index], filtering);
-                            if filtering || !self.folded[index] {
-                                self.shapes(ui, items, index == 0, r.height() < 656., &q)
-                            }
+                        if matches.is_empty() {
+                            ui.label("No matches. Try app, data or AWS.");
+                            return;
                         }
-                        if filtering && !Kind::ALL.iter().any(|k| matches(*k, &q)) {
-                            ui.add_space(12.);
-                            ui.horizontal(|ui| {
-                                ui.add_space(12.);
-                                ui.label("No matching shapes");
-                            });
-                        }
-                        let heading = heading(ui, "DIAGRAMS", &mut self.folded[2], false);
-                        let plus = Rect::from_center_size(
-                            heading.right_center() - vec2(24., 0.),
-                            Vec2::splat(24.),
+                        let cols = 4_usize;
+                        let width = ui.available_width() / cols as f32;
+                        let (grid, _) = ui.allocate_exact_size(
+                            vec2(
+                                ui.available_width(),
+                                matches.len().div_ceil(cols) as f32 * 76.,
+                            ),
+                            Sense::hover(),
                         );
-                        if icon_button(ui, plus, Icon::Plus, "New diagram", false, true).clicked() {
-                            self.act(Act::NewPage)
-                        }
-                        if !self.folded[2] {
-                            let mut chosen = None;
-                            for (i, d) in self.book.project().diagrams.iter().enumerate() {
-                                let (row, resp) = ui.allocate_exact_size(
-                                    vec2(ui.available_width(), 35.),
-                                    Sense::click(),
-                                );
-                                let resp = resp
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text(&d.name);
-                                let on = d.id == self.book.page().id;
-                                let p = ui.painter();
-                                if resp.hovered() || on {
-                                    p.rect_filled(
-                                        row.shrink2(vec2(8., 1.)),
-                                        5.,
-                                        if on { C::from_rgb(23, 54, 78) } else { LINE },
-                                    );
-                                }
-                                let icon = if i == 0 { Icon::Master } else { Icon::Page };
-                                glyph(
-                                    p,
-                                    icon,
-                                    row.left_center() + vec2(26., 0.),
-                                    16.,
-                                    if i == 0 {
-                                        AMBER
-                                    } else if on {
-                                        BLUE
-                                    } else {
-                                        MUTED
-                                    },
-                                );
-                                let width = row.width() - if d.locked { 75. } else { 56. };
-                                let mut job = egui::text::LayoutJob::simple_singleline(
-                                    d.name.clone(),
-                                    FontId::proportional(14.),
-                                    if on { BLUE } else { FG },
-                                );
-                                job.wrap.max_width = width;
-                                job.wrap.max_rows = 1;
-                                job.wrap.overflow_character = Some('…');
-                                let g = p.layout_job(job);
-                                p.galley(row.left_center() + vec2(42., -g.size().y * 0.5), g, FG);
-                                if d.locked {
-                                    glyph(
-                                        p,
-                                        Icon::Lock,
-                                        row.right_center() - vec2(23., 0.),
-                                        14.,
-                                        AMBER,
-                                    )
-                                }
-                                if resp.clicked() || resp.secondary_clicked() {
-                                    chosen = Some((d.id, resp.secondary_clicked(), row.right_top()))
-                                }
+                        for (i, kind) in matches.into_iter().enumerate() {
+                            let cell = rect(
+                                grid.left() + (i % cols) as f32 * width + 1.,
+                                grid.top() + (i / cols) as f32 * 76. + 1.,
+                                width - 3.,
+                                73.,
+                            );
+                            let hit = ui
+                                .interact(
+                                    cell.intersect(ui.clip_rect()),
+                                    ui.make_persistent_id(("match", kind as u8)),
+                                    Sense::click_and_drag(),
+                                )
+                                .on_hover_cursor(CursorIcon::Grab)
+                                .on_hover_text("Deploy by dragging or click to equip");
+                            let on = self.tool == Tool::Place(kind);
+                            let p = ui.painter();
+                            blade(p, cell, 4., on, hit.hovered());
+                            let icon = Rect::from_center_size(
+                                cell.center() - vec2(0., 9.),
+                                Vec2::splat(47.),
+                            );
+                            if system(kind) && !self.view.flat {
+                                self.art.as_ref().unwrap().ship(p, kind, icon);
+                            } else {
+                                conventional(p, kind, icon.shrink2(vec2(6., 10.)), ICE, RAISED);
                             }
-                            if let Some((id, menu, at)) = chosen {
-                                if id != self.book.page().id {
-                                    self.open(id)
+                            text(
+                                p,
+                                cell.center_bottom() - vec2(0., 6.),
+                                A::CENTER_BOTTOM,
+                                kind.name(),
+                                11.8,
+                                WHITE,
+                            );
+                            if hit.clicked() {
+                                self.act(Act::Tool(if on {
+                                    Tool::Select
+                                } else {
+                                    Tool::Place(kind)
+                                }));
+                                self.panels.close();
+                                self.search.clear();
+                            }
+                            if let Some(pt) = hit.interact_pointer_pos().filter(|pt| {
+                                self.view.area.contains(*pt) && !self.panels.blocks(*pt)
+                            }) {
+                                if hit.dragged() {
+                                    self.ghost(ui.ctx(), kind, pt)
                                 }
-                                if menu {
-                                    self.toggle_menu(Menu::Pages, at)
+                                if hit.drag_stopped() {
+                                    self.insert(kind, self.view.world(pt));
+                                    self.panels.close();
+                                    self.search.clear();
                                 }
                             }
                         }
                     });
             },
         );
-        let base = rect(r.left() + 11., r.bottom() - 44., r.width() - 22., 33.);
-        if action_button(ui, base, "All projects", Icon::Folder, None)
-            .on_hover_text("Projects and diagrams  ·  Ctrl+K")
-            .clicked()
-        {
-            self.act(Act::Inventory)
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_into_the_new_finder_cannot_activate_map_shortcuts() {
+        let ctx = Context::default();
+        let mut fonts = FontDefinitions::default();
+        fonts.families.insert(
+            FontFamily::Name("Display".into()),
+            fonts.families[&FontFamily::Proportional].clone(),
+        );
+        ctx.set_fonts(fonts);
+        let mut desk = Desk::default();
+        desk.view.flat = true;
+        desk.frame_page(rect(0., 0., 1280., 720.));
+        desk.act(Act::Left);
+        let c = Event::Key {
+            key: Key::C,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        for events in [vec![], vec![c, Event::Text("cache".into())]] {
+            let input = RawInput {
+                events,
+                screen_rect: Some(desk.view.area),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                desk.keys(ctx);
+                CentralPanel::default()
+                    .show(ctx, |ui| desk.palette(ui, rect(12., 240., 350., 374.)));
+            });
+            assert!(ctx.wants_keyboard_input());
+        }
+        assert_eq!(desk.tool, Tool::Select);
+        assert_eq!(desk.search, "cache");
+        assert!(desk.panels.visible(Side::Shapes));
+    }
 
     #[test]
     fn synonyms_and_the_first_keyboard_drop_find_a_free_slot() {

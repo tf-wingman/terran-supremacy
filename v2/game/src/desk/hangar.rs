@@ -83,9 +83,6 @@ impl Desk {
             self.panels.visible(Side::Shapes),
         ) {
             self.act(Act::Left);
-            if self.panels.visible(Side::Shapes) {
-                ui.memory_mut(|m| m.request_focus(Id::new("shape search")))
-            }
         }
         if !expanded {
             return;
