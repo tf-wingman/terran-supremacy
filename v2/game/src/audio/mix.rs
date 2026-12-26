@@ -1,5 +1,9 @@
 //! Desktop mixer. Clip decoding runs off the device and editor threads.
-use super::signal::{RATE, brightness, level};
+use super::{
+    Cue,
+    cues::{Director, Layer},
+    signal::{RATE, brightness, level},
+};
 use lewton::inside_ogg::OggStreamReader;
 use std::{collections::VecDeque, io::Cursor};
 
@@ -50,6 +54,54 @@ impl Clip {
     }
 }
 
+struct Playing {
+    layer: Layer,
+    age: f64,
+    waiting: f64,
+    pan: [f32; 2],
+}
+
+impl Playing {
+    fn new(layer: Layer) -> Self {
+        // Match the browser's equal-power stereo panner. The far channel
+        // folds toward the near one without collapsing the stereo recording.
+        let (cross, direct) = (layer.pan.abs() * std::f32::consts::FRAC_PI_2).sin_cos();
+        Self {
+            layer,
+            age: -layer.delay,
+            waiting: 0.,
+            pan: [cross, direct],
+        }
+    }
+
+    fn add(&mut self, clip: &Clip, out: &mut [f32; 2], volume: f32, dt: f64) -> bool {
+        let age = self.age;
+        self.age += dt;
+        if age < 0. {
+            return true;
+        }
+        let l = self.layer;
+        let mut pos = (l.offset + age * l.speed) * clip.rate as f64;
+        if age >= l.duration || pos >= clip.frames.len() as f64 {
+            return false;
+        }
+        let fade = (age / Layer::ATTACK)
+            .min(1.)
+            .min((l.duration - age) / l.release());
+        let gain = l.gain * volume * fade as f32;
+        let [left, right] = clip.sample(&mut pos, dt * l.speed);
+        let [cross, direct] = self.pan;
+        if l.pan < 0. {
+            out[0] += (left + right * cross) * gain;
+            out[1] += right * direct * gain;
+        } else {
+            out[0] += left * direct * gain;
+            out[1] += (right + left * cross) * gain;
+        }
+        true
+    }
+}
+
 #[derive(Default)]
 pub struct Mixer {
     pub music: Vec<Clip>,
@@ -57,7 +109,9 @@ pub struct Mixer {
     pub effects: [Option<Clip>; 6],
     pub volume: [f32; 2],
     pub listening: bool,
-    voices: Vec<(usize, f64)>,
+    voices: Vec<Playing>,
+    clock: f64,
+    director: Director,
     score: f64,
     chunk: usize,
     gain: f32,
@@ -70,11 +124,15 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    pub fn cue(&mut self, index: usize) {
-        if self.voices.len() == 12 {
-            self.voices.remove(0);
+    pub fn cue(&mut self, cue: Cue, pan: f32) {
+        if self.volume[1] == 0. {
+            return;
         }
-        self.voices.push((index, 0.));
+        for layer in self.director.trigger(cue, pan, self.clock) {
+            if self.voices.len() < 32 {
+                self.voices.push(Playing::new(layer));
+            }
+        }
     }
 
     pub fn voice(&mut self, samples: Vec<f32>) {
@@ -116,6 +174,7 @@ impl Mixer {
     /// The meter taps speech only. Background audio never moves Emma's lips.
     pub fn frame(&mut self, rate: u32) -> [f32; 2] {
         let dt = 1. / rate as f64;
+        self.clock += dt;
         let duck = self.listening || !self.speech.is_empty();
         let target = self.volume[0] * if duck { 0.12 } else { 1. };
         let time = if target < self.gain { 0.025 } else { 0.22 };
@@ -146,14 +205,12 @@ impl Mixer {
             out[1] += frame[1] * self.gain;
             break;
         }
-        self.voices.retain_mut(|(index, pos)| {
-            let Some(clip) = &self.effects[*index] else {
-                return true;
+        self.voices.retain_mut(|voice| {
+            let Some(clip) = &self.effects[voice.layer.sample as usize] else {
+                voice.waiting += dt;
+                return voice.waiting < 0.25;
             };
-            let frame = clip.sample(pos, dt);
-            out[0] += frame[0] * self.volume[1];
-            out[1] += frame[1] * self.volume[1];
-            *pos < clip.frames.len() as f64
+            voice.add(clip, &mut out, self.volume[1], dt)
         });
         out.map(|s| s.clamp(-1., 1.))
     }
@@ -190,11 +247,15 @@ mod tests {
             ..Mixer::default()
         };
         mixer.effects[0] = Some(Clip {
-            frames: vec![[8192, 0]; 2],
+            frames: vec![[8192, 0]; 10000],
             rate: 48_000,
         });
-        mixer.cue(0);
-        assert_eq!(mixer.frame(48_000)[0], 0.25);
+        mixer.cue(Cue::Select, 0.);
+        assert_eq!(mixer.frame(48_000)[0], 0.);
+        for _ in 0..120 {
+            mixer.frame(48_000);
+        }
+        assert!(mixer.frame(48_000)[0] > 0.1);
         for _ in 0..48_000 {
             mixer.frame(48_000);
         }
@@ -224,6 +285,33 @@ mod tests {
         assert!(mixer.brightness() > 0.95);
         mixer.interrupt();
         assert_eq!(mixer.brightness(), 0.);
+    }
+
+    #[test]
+    fn stereo_steps_follow_the_object_without_driving_the_mouth() {
+        let mut mixer = Mixer {
+            volume: [0., 0.55],
+            ..Mixer::default()
+        };
+        mixer.effects[0] = Some(Clip {
+            frames: vec![[12000, 12000]; 8192],
+            rate: 48_000,
+        });
+        for side in [-1., 1.] {
+            mixer.cue(Cue::Step, side);
+            let mut power = [0., 0.];
+            for _ in 0..4800 {
+                let [l, r] = mixer.frame(48_000);
+                power[0] += l * l;
+                power[1] += r * r;
+            }
+            if side < 0. {
+                power.reverse();
+            }
+            assert!(power[0] > 0. && power[1] > power[0] * 4.);
+            assert!(mixer.voices.is_empty());
+            assert_eq!(mixer.level(), 0.);
+        }
     }
 
     #[test]

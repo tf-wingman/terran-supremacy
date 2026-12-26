@@ -278,10 +278,11 @@ impl Audio {
         self.reported = false;
     }
 
-    pub fn cue(&mut self, cue: Cue) {
+    /// Horizontal screen position, from -1 at port to +1 at starboard.
+    pub fn cue_at(&mut self, cue: Cue, pan: f32) {
         self.unlock();
         if self.output.is_some() {
-            self.mixer.lock().unwrap().cue(cue as usize);
+            self.mixer.lock().unwrap().cue(cue, pan);
         }
     }
 

@@ -40,5 +40,5 @@ web-sys = { version = "0.3", features = [
     "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MediaTrackConstraints",
     "MediaStreamAudioSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode",
     "AudioNode", "AudioBuffer", "AudioBufferSourceNode", "AudioScheduledSourceNode",
-    "AudioParam", "GainNode", "AnalyserNode", "AudioProcessingEvent", "ScriptProcessorNode",
+    "AudioParam", "GainNode", "StereoPannerNode", "AnalyserNode", "AudioProcessingEvent", "ScriptProcessorNode",
 ] }

@@ -1,5 +1,6 @@
 //! Keep one Audio value in a Bevy non-send resource across panel and page changes.
 //! The device opens on a user gesture and the mic only opens on listen(true).
+mod cues;
 #[cfg(target_arch = "wasm32")]
 mod mic;
 #[cfg(not(target_arch = "wasm32"))]
@@ -15,14 +16,12 @@ pub use native::Audio;
 #[cfg(target_arch = "wasm32")]
 pub use web::Audio;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cue {
-    Select,
-    Dock,
-    Confirm,
-    Servo,
-    Cancel,
-    Launch,
+pub use cues::Cue;
+
+impl Audio {
+    pub fn cue(&mut self, cue: Cue) {
+        self.cue_at(cue, 0.);
+    }
 }
 
 const DEFAULT_VOLUME: [f32; 2] = [0.24, 0.55];
