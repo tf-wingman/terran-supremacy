@@ -22,7 +22,7 @@ fn overlap(a: Rect, b: Rect) -> f32 {
 }
 
 impl Desk {
-    fn focus_hull(&self) -> Option<Rect> {
+    pub(super) fn focus_hull(&self) -> Option<Rect> {
         let d = self.book.page();
         let id = self.book.single()?;
         if let Some(n) = d.node(id) {
@@ -44,17 +44,17 @@ impl Desk {
             .focus_hull()
             .filter(|r| screen.contains(r.center()) && self.tool == Tool::Select);
         let a = focus.unwrap_or(Rect::from_center_size(dock + size * 0.5, Vec2::ZERO));
-        let off = 20. * s;
+        let off = 26. * s;
         let mut candidates = vec![];
         if focus.is_some() {
             candidates.extend([
-                pos2(a.center().x + 20. * s, a.top() - h - 35. * s),
-                pos2(a.center().x - w - 20. * s, a.top() - h - 35. * s),
+                pos2(a.center().x + 20. * s, a.top() - h - 50. * s),
+                pos2(a.center().x - w - 20. * s, a.top() - h - 50. * s),
                 pos2(a.right() + off, a.center().y - h + 36. * s),
                 pos2(a.left() - w - off, a.center().y - h + 36. * s),
                 pos2(a.right() + off, a.center().y - h * 0.52),
                 pos2(a.left() - w - off, a.center().y - h * 0.52),
-                pos2(a.center().x - w * 0.5, a.top() - h - 40. * s),
+                pos2(a.center().x - w * 0.5, a.top() - h - 51. * s),
                 pos2(a.center().x - w * 0.5, a.bottom() + 38. * s),
             ]);
         }
@@ -276,10 +276,14 @@ impl Desk {
         let (name, detail) = if let Some(id) = self.book.single() {
             if let Some(n) = self.book.page().node(id) {
                 node = true;
-                let role = if n.stack.trim().is_empty() {
-                    n.kind.name()
-                } else {
+                let role = if !n.stack.trim().is_empty() && n.label != n.stack {
                     n.stack.as_str()
+                } else if n.label != n.kind.name() {
+                    n.kind.name()
+                } else if n.note.trim().is_empty() {
+                    "Add requirements"
+                } else {
+                    "Read brief"
                 };
                 (n.label.clone(), role.to_string())
             } else if let Some(e) = self.book.page().link(id) {

@@ -6,6 +6,34 @@ use skin::*;
 use station::fleet::Phase;
 
 impl Desk {
+    fn dossier_rect(&self, full: Rect, s: f32) -> Rect {
+        let width = if self.panel == Panel::Emma {
+            370_f32
+        } else {
+            336.
+        };
+        let width = width.min(full.width() - 24.);
+        let top = 78. * s;
+        let height = (full.height() - top - 52. * s).clamp(
+            110.,
+            if self.panel == Panel::Properties {
+                587.
+            } else {
+                708.
+            },
+        );
+        let right = rect(full.right() - width - 12., top, width, height);
+        if full.width() > 2. * width + 40.
+            && self
+                .focus_hull()
+                .is_some_and(|r| r.expand(23. * s).intersects(right))
+        {
+            rect(12., top, width, height)
+        } else {
+            right
+        }
+    }
+
     pub(super) fn hud(&mut self, ui: &mut Ui, full: Rect) {
         self.panels.begin();
         if self.panels.quiet {
@@ -28,10 +56,22 @@ impl Desk {
             ramp(&p, &[a, b, b + vec2(0., dy), a + vec2(0., dy)], top, base);
         }
         self.ribbon(ui, w, s);
-        self.navigation(ui, full, s);
-        self.mission(ui, full, s);
-        if !self.panels.visible(Side::Shapes) {
-            self.hangar(ui, full, s);
+        let dossier = self
+            .panels
+            .visible(Side::Inspector)
+            .then(|| self.dossier_rect(full, s));
+        let covers_bays = dossier.is_some_and(|r| r.left() < 345. * s);
+        self.navigation(
+            ui,
+            full,
+            s,
+            dossier.is_none_or(|r| r.right() < w - 301. * s),
+        );
+        if !covers_bays {
+            self.mission(ui, full, s);
+            if !self.panels.visible(Side::Shapes) {
+                self.hangar(ui, full, s);
+            }
         }
         if self.panels.visible(Side::Shapes) {
             let height = (h - 144. * s).clamp(105., 374.);
@@ -39,14 +79,7 @@ impl Desk {
             self.panels.claim(r);
             self.palette(ui, r);
         }
-        if self.panels.visible(Side::Inspector) {
-            let width = if self.panel == Panel::Emma {
-                370_f32
-            } else {
-                336.
-            };
-            let width = width.min(w - 24.);
-            let r = rect(w - width - 12., 62. * s, width, (h - 88. * s).min(740.));
+        if let Some(r) = dossier {
             self.panels.claim(r);
             self.inspector(ui, r);
         }
@@ -321,10 +354,10 @@ impl Desk {
         resp.clicked()
     }
 
-    fn navigation(&mut self, ui: &mut Ui, full: Rect, s: f32) {
+    fn navigation(&mut self, ui: &mut Ui, full: Rect, s: f32, visible: bool) {
         let (w, h) = (full.width(), full.height());
         if let Some(r) = panels::radar_rect(full, s)
-            && !self.panels.visible(Side::Inspector)
+            && visible
         {
             self.panels.radar = Some(r);
             if radar::radar(
@@ -354,7 +387,7 @@ impl Desk {
                 self.act(Act::Fit);
             }
         }
-        if !self.panels.visible(Side::Inspector) && h > 430. {
+        if visible && h > 430. {
             let n = 37. * s;
             for (i, (icon, tip, action, on)) in [
                 (Icon::Plus, "Zoom in  ·  +", Act::Zoom(1.25), false),
@@ -453,6 +486,30 @@ impl Desk {
             let r = rect(8. * n, h - 38. * s, n - 2., 37. * s);
             if self.flight_key(ui, r, Icon::More, "Orders", false) {
                 self.toggle_menu(Menu::Edit, r.left_top())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn opening_ship_details_leaves_the_selected_ship_and_arm_controls_clear() {
+        let mut d = Desk::default();
+        for (w, h) in [(1280., 720.), (1707., 960.)] {
+            d.panels.width = w;
+            let screen = rect(0., 0., w, h);
+            d.frame_page(screen);
+            let camera = (d.view.scale, d.view.center);
+            let s = d.panels.scale();
+            for i in 0..d.book.page().nodes.len() {
+                d.book.selection = vec![d.book.page().nodes[i].id];
+                d.inspect(Panel::Properties);
+                let r = d.dossier_rect(screen, s);
+                assert!(!r.intersects(d.focus_hull().unwrap()));
+                assert!(r.bottom() < h - 38. * s);
+                assert_eq!(camera, (d.view.scale, d.view.center));
             }
         }
     }
