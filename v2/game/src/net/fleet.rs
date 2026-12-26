@@ -2,17 +2,29 @@
 //! authoritative status even if the client lost an HTTP acknowledgement.
 use super::{Book, Event, Id, Net, Pending, Run};
 use station::fleet::{Approval, Brief, Phase, RequestPlan};
+use std::collections::HashSet;
 
 struct QueuedPlan {
     request: RequestPlan,
     brief: Brief,
 }
 
+// The host compares each review with all releases, including those outside
+// the bounded history displayed here.
+#[derive(serde::Deserialize)]
+struct ListedRun {
+    #[serde(flatten)]
+    run: Run,
+    #[serde(default)]
+    stale: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Fleet {
     plans: Vec<QueuedPlan>,
     writes: Vec<(Pending<Run>, Option<Brief>)>,
-    read: Option<Pending<Vec<Run>>>,
+    read: Option<Pending<Vec<ListedRun>>>,
+    stale: HashSet<Id>,
     refresh: bool,
     next_read: f64,
     failed: bool,
@@ -36,6 +48,10 @@ impl Fleet {
 }
 
 impl Net {
+    pub fn stale(&self, id: Id) -> bool {
+        self.fleet.stale.contains(&id)
+    }
+
     pub fn submitting(&self) -> bool {
         !self.fleet.plans.is_empty() || !self.fleet.writes.is_empty()
     }
@@ -114,6 +130,7 @@ impl Net {
             match reply {
                 Ok(run) => {
                     let id = run.id;
+                    fleet.stale.remove(&id);
                     if let Some(slot) = self.runs.iter_mut().find(|old| old.id == run.id) {
                         // An in-flight approval can arrive after cancellation.
                         // Terminal states cannot change on the server.
@@ -134,8 +151,12 @@ impl Net {
         if let Some(reply) = fleet.read.as_ref().and_then(|r| r.poll(self.now)) {
             fleet.read = None;
             match reply {
-                Ok(runs) => {
-                    for run in &runs {
+                Ok(entries) => {
+                    fleet.stale.clear();
+                    for ListedRun { run, stale } in &entries {
+                        if *stale && run.phase == Phase::Review {
+                            fleet.stale.insert(run.id);
+                        }
                         if let Some(old) = self.runs.iter().find(|r| r.id == run.id)
                             && old.phase != run.phase
                             && old.phase.active()
@@ -158,7 +179,7 @@ impl Net {
                             });
                         }
                     }
-                    self.runs = runs;
+                    self.runs = entries.into_iter().map(|entry| entry.run).collect();
                     self.sync.set_active(book, &self.runs);
                     fleet.failed = false;
                 }

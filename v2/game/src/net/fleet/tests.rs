@@ -55,12 +55,35 @@ fn stale_refresh_cannot_overwrite_an_action_and_finished_runs_release_scopes() {
     assert!(b.lock(true, false).is_err());
 
     run.phase = Phase::Cancelled;
-    net.fleet.read = Some(Pending::ready(Ok(vec![run])));
+    net.fleet.read = Some(Pending::ready(Ok(vec![ListedRun { run, stale: false }])));
     net.poll_fleet(&mut b, false, &mut events);
     assert!(matches!(events.last(), Some(Event::Notice(_))));
     assert!(b.protected.is_empty());
     net.plan(&b, request(&b, vec![])).unwrap();
     b.lock(true, false).unwrap();
+}
+
+#[test]
+fn review_status_comes_from_the_host_even_without_release_history() {
+    let mut net = Net::default();
+    let mut b = Book::new(examples::library());
+    let mut run = waiting(&mut b);
+    run.phase = Phase::Review;
+    run.baseline = Some(Id::now_v7());
+    let mut row = serde_json::json!(run);
+    for stale in [false, true] {
+        row["stale"] = stale.into();
+        let entry = serde_json::from_value(row.clone()).unwrap();
+        net.fleet.read = Some(Pending::ready(Ok(vec![entry])));
+        net.poll_fleet(&mut b, false, &mut vec![]);
+        assert_eq!(net.stale(run.id), stale);
+        assert_eq!(net.runs, std::slice::from_ref(&run));
+    }
+    run.phase = Phase::Cancelled;
+    net.fleet.submit(Pending::ready(Ok(run.clone())), None);
+    net.fleet.next_read = 2.;
+    net.poll_fleet(&mut b, false, &mut vec![]);
+    assert!(!net.stale(run.id));
 }
 
 #[test]
