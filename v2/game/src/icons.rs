@@ -370,10 +370,38 @@ pub fn glyph(p: &Painter, icon: Icon, center: Pos2, size: f32, c: Color32) {
             segment(12., 12., 12., 14.);
             dot(12., 17., 1.);
         }
-        Library | Inspector => {
-            outline(2., 4., 22., 20., 2.);
-            let x = if icon == Library { 9. } else { 15. };
-            segment(x, 4., x, 20.);
+        Library => {
+            // Engineering hammer and open-ended wrench.
+            poly(&[(2., 6.), (6., 2.), (11., 7.), (9., 9.), (8., 8.), (6., 10.)]);
+            segment(6., 6., 20., 20.);
+            path(&[
+                (15., 9.),
+                (15., 5.),
+                (18., 2.),
+                (18., 6.),
+                (21., 6.),
+                (22., 5.),
+                (22., 8.),
+                (19., 10.),
+                (16., 10.),
+            ]);
+            segment(15., 9., 13., 11.);
+            segment(10., 14., 5., 19.);
+            circle(4.5, 19.5, 1.8);
+        }
+        Inspector => {
+            for (x, y, u, v) in [
+                (3., 4., 1., 1.),
+                (21., 4., -1., 1.),
+                (3., 20., 1., -1.),
+                (21., 20., -1., -1.),
+            ] {
+                path(&[(x + 4. * u, y), (x, y), (x, y + 4. * v)]);
+            }
+            dot(12., 7.5, 1.4);
+            segment(12., 11., 12., 17.);
+            segment(10., 11., 12., 11.);
+            segment(10., 17., 14., 17.);
         }
         Align => {
             segment(3., 3., 3., 21.);

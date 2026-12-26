@@ -56,7 +56,7 @@ impl Desk {
     fn ribbon(&mut self, ui: &mut Ui, w: f32, s: f32) {
         let p = ui.painter().clone();
         let span = w / s;
-        let span_left = (span - 182.).clamp(160., 344.);
+        let span_left = (span - if span > 582. { 310. } else { 190. }).clamp(158., 344.);
         let shelf = rect(0., 0., span_left * s, 62. * s);
         self.panels.claim(shelf);
         blade(&p, shelf.expand2(vec2(15. * s, 0.)), 17. * s, false, false);
@@ -190,7 +190,7 @@ impl Desk {
                 4,
             ),
         ];
-        let limit = span - if span > 880. { 387. } else { 227. };
+        let limit = span - if span > 582. { 320. } else { 188. };
         if x + 92. < limit {
             let end = (x + 436.).min(limit + 2.);
             let plate = rect((x - 20.) * s, -2., (end - x + 20.) * s, 39. * s);
@@ -234,7 +234,7 @@ impl Desk {
         if self.flight_key(ui, tail, Icon::Gear, "View and sound", false) {
             self.act(Act::Settings)
         }
-        let fleet = rect(w - 159. * s, 0., 110. * s, 44. * s);
+        let fleet = rect(w - 175. * s, 0., 126. * s, 44. * s);
         if self.flight_text(
             ui,
             fleet,
@@ -295,19 +295,27 @@ impl Desk {
         let p = ui.painter();
         blade(p, r, 10., on, resp.hovered());
         let c = if on || resp.hovered() { WHITE } else { ICE };
+        let icon_size = r.height() * 0.49;
+        let gap = r.height() * 0.17;
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            label.into(),
+            font((r.height() * 0.34).clamp(11., 16.)),
+            c,
+        );
+        job.wrap.max_width = r.width() - icon_size - gap - 20.;
+        job.wrap.max_rows = 1;
+        let text = p.layout_job(job);
+        let x = r.center().x - (icon_size + gap + text.size().x) / 2.;
         glyph(
             p,
             icon,
-            r.left_center() + vec2(r.width() * 0.23, 0.),
-            r.height() * 0.52,
+            pos2(x + icon_size / 2., r.center().y),
+            icon_size,
             c,
         );
-        title(
-            p,
-            r.center() + vec2(r.width() * 0.106, 0.),
-            A::CENTER_CENTER,
-            label,
-            (r.height() * 0.34).clamp(11., 16.),
+        p.galley(
+            pos2(x + icon_size + gap, r.center().y - text.size().y / 2.),
+            text,
             c,
         );
         resp.clicked()
