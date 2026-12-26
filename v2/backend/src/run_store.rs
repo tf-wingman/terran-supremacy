@@ -20,30 +20,52 @@ const RECORD: &str = "json_build_object(
     'approved_at', approved_at, 'created_at', created_at
 )";
 
-async fn rows(c: &mut PgConnection, source: &str) -> Result<Vec<Run>> {
-    let query = format!("SELECT {RECORD} FROM {source} ORDER BY created_at DESC, id DESC");
-    let rows = sqlx::query_scalar::<_, Json<Run>>(&query)
-        .fetch_all(c)
-        .await?;
-    Ok(rows.into_iter().map(|Json(row)| row).collect())
+#[derive(serde::Serialize)]
+pub struct ListedRun {
+    #[serde(flatten)]
+    pub run: Run,
+    pub stale: bool,
 }
 
-/// Never let a long history push a pending approval or a live build off screen.
+/// Read the approval baseline and visible rows in one snapshot. A project's
+/// latest release can fall outside the 80 most recent terminal assignments.
+pub async fn listing(c: &mut PgConnection) -> Result<Vec<ListedRun>> {
+    let query = format!(
+        "SELECT {RECORD}, phase = 'Review' AND baseline_run_id IS DISTINCT FROM (
+            SELECT id FROM fleet.run
+            WHERE project_id = history.project_id AND phase = 'Complete'
+            ORDER BY finished_at DESC, id DESC LIMIT 1
+         ) FROM (
+            SELECT * FROM fleet.run WHERE finished_at IS NULL
+            UNION ALL
+            (SELECT * FROM fleet.run WHERE finished_at IS NOT NULL
+             ORDER BY finished_at DESC, id DESC LIMIT 80)
+         ) history ORDER BY created_at DESC, id DESC"
+    );
+    let rows = sqlx::query_as::<_, (Json<Run>, bool)>(&query)
+        .fetch_all(c)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(Json(run), stale)| ListedRun { run, stale })
+        .collect())
+}
+
 pub async fn list(c: &mut PgConnection) -> Result<Vec<Run>> {
-    rows(
-        c,
-        "(
-        SELECT * FROM fleet.run WHERE finished_at IS NULL
-        UNION ALL
-        (SELECT * FROM fleet.run WHERE finished_at IS NOT NULL
-         ORDER BY finished_at DESC, id DESC LIMIT 80)
-    ) history",
-    )
-    .await
+    Ok(listing(c)
+        .await?
+        .into_iter()
+        .map(|entry| entry.run)
+        .collect())
 }
 
 pub async fn active(c: &mut PgConnection) -> Result<Vec<Run>> {
-    rows(c, "fleet.run WHERE finished_at IS NULL").await
+    let rows = sqlx::query_scalar::<_, Json<Run>>(&format!(
+        "SELECT {RECORD} FROM fleet.run WHERE finished_at IS NULL ORDER BY created_at DESC, id DESC"
+    ))
+    .fetch_all(c)
+    .await?;
+    Ok(rows.into_iter().map(|Json(row)| row).collect())
 }
 
 pub async fn get(c: &mut PgConnection, id: Id) -> Result<Run> {

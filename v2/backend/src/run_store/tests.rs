@@ -138,8 +138,18 @@ async fn canonical_schema_preserves_pending_reviews_and_caps_history(pool: PgPoo
     assert_eq!(interrupted.phase, Phase::Failed);
     assert_eq!(interrupted.approved_at, build.approved_at);
 
-    // One older review must remain visible after many later cancellations.
+    // The published release will fall off the visible history. Both the
+    // original proposal and one using this release must remain actionable.
     let mut tx = c.begin().await?;
+    let mut published = review(&mut tx, &project).await?;
+    published.phase = Phase::Building;
+    published = update(&mut tx, &published, Phase::Review).await?;
+    published.phase = Phase::Complete;
+    update(&mut tx, &published, Phase::Building).await?;
+    let mut fresh = create(&mut tx, &project, Provider::Codex, "", Some(published.id)).await?;
+    fresh.phase = Phase::Review;
+    fresh.documents = waiting.documents.clone();
+    update(&mut tx, &fresh, Phase::Planning).await?;
     let mut last = None;
     for _ in 0..81 {
         let mut run = create(&mut tx, &project, Provider::OpenCode, "", None).await?;
@@ -148,10 +158,18 @@ async fn canonical_schema_preserves_pending_reviews_and_caps_history(pool: PgPoo
         assert!(update(&mut tx, &run, Phase::Planning).await.is_err());
     }
     let history = list(&mut tx).await?;
-    assert_eq!(history.len(), 81);
+    assert_eq!(history.len(), 82);
     assert_eq!(history.first(), last.as_ref());
     assert_eq!(history.last(), Some(&waiting));
     assert!(!history.iter().any(|r| r.id == build.id));
+    assert!(!history.iter().any(|r| r.id == published.id));
+    let stale: Vec<_> = listing(&mut tx)
+        .await?
+        .into_iter()
+        .filter(|entry| entry.stale)
+        .map(|entry| entry.run.id)
+        .collect();
+    assert_eq!(stale, [waiting.id]);
     tx.commit().await?;
     Ok(())
 }

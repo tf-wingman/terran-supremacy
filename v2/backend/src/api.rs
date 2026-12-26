@@ -124,9 +124,9 @@ async fn library(State(f): State<Fleet>) -> Reply<Library> {
 async fn save(State(f): State<Fleet>, Json(l): Json<Library>) -> Reply<i64> {
     Ok(Json(f.save(&l).await?))
 }
-async fn runs(State(f): State<Fleet>) -> Reply<Vec<Run>> {
-    let mut runs = run_store::list(&mut *f.pool.acquire().await?).await?;
-    for run in &mut runs {
+async fn runs(State(f): State<Fleet>) -> Reply<Vec<run_store::ListedRun>> {
+    let mut runs = run_store::listing(&mut *f.pool.acquire().await?).await?;
+    for run_store::ListedRun { run, .. } in &mut runs {
         if run.preview.is_some() {
             run.preview = Some(preview::url(f.port, run.brief.project_id, run.id))
         }
