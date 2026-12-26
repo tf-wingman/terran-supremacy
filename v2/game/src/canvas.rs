@@ -532,10 +532,9 @@ impl View {
     ) -> Option<Rect> {
         let (label, stack, note, limit) = if let Some(n) = d.node(id) {
             (&n.label, n.stack.trim(), n.note.trim(), 26)
-        } else if let Some(e) = d.link(id) {
-            (&e.label, "", e.note.trim(), 22)
         } else {
-            return None;
+            let e = d.link(id)?;
+            (&e.label, "", e.note.trim(), 22)
         };
         if stack.is_empty() && note.is_empty() && self.labels && label.chars().count() <= limit {
             return None;
