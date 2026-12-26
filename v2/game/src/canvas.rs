@@ -9,6 +9,15 @@ use std::{
     sync::Arc,
 };
 
+/// Preserve the shape and position of the star as the sidebars open. A tiny
+/// amount of overscan gives the sky room to drift behind the stationary grid.
+fn sky_uv(source: Vec2, viewport: Vec2, focus: Vec2, t: f32) -> Rect {
+    let scaled = viewport / source;
+    let size = scaled / scaled.max_elem() * 0.978;
+    let drift = vec2((t * 0.019).sin(), (t * 0.033).sin()) * 0.0025;
+    Rect::from_min_size(((Vec2::splat(1.) - size) * focus + drift).to_pos2(), size)
+}
+
 /// The same projected routes drive drawing and hit-testing.
 #[derive(Default)]
 pub struct GeometryCache(RefCell<Projection>);
@@ -557,53 +566,12 @@ impl View {
         let r = self.area;
         p.rect_filled(r, 0., if self.flat { PANEL } else { DEEP });
         if !self.flat {
-            if self.sky == Sky::Orbit {
-                p.image(
-                    art.sky.id(),
-                    r,
-                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                    Color32::WHITE,
-                );
+            if let Some((texture, focus)) = art.backdrop(p.ctx(), self.sky)
+                && r.is_positive()
+            {
+                let uv = sky_uv(texture.size_vec2(), r.size(), focus, t);
+                p.image(texture.id(), r, uv, Color32::WHITE);
                 p.rect_filled(r, 0., Color32::from_rgba_unmultiplied(6, 19, 37, 72));
-            } else if self.sky != Sky::DeepSpace {
-                let c = r.min + r.size() * vec2(0.8, 0.18);
-                let radius = r.width().min(r.height()) * 0.10;
-                let color = if self.sky == Sky::WhiteHole {
-                    BLUE
-                } else {
-                    TINTS[5]
-                };
-                for i in (1..=36).rev() {
-                    let x = i as f32 / 36.;
-                    p.circle_filled(
-                        c,
-                        radius * (0.9 + 3. * x),
-                        color.gamma_multiply(0.07 * (1. - x)),
-                    );
-                }
-                p.circle(
-                    c,
-                    radius,
-                    if self.sky == Sky::WhiteHole { FG } else { DEEP },
-                    Stroke::new(2.0_f32, color),
-                );
-                for i in 0..18 {
-                    let rot = emath::Rot2::from_angle(-0.28);
-                    let a = 0.4 * t + i as f32 * 2.4;
-                    let pts = (0..48)
-                        .map(|j| {
-                            let b = a + j as f32 * 0.032;
-                            c + rot
-                                * vec2(b.cos(), b.sin() * 0.14)
-                                * radius
-                                * (1.7 + i as f32 * 0.14)
-                        })
-                        .collect();
-                    p.add(Shape::line(
-                        pts,
-                        Stroke::new(1.0_f32, color.gamma_multiply(0.38)),
-                    ));
-                }
             }
             stars(p, r, t);
         }
@@ -988,5 +956,21 @@ mod tests {
         assert!(area.contains_rect(tip));
         assert!(!tip.expand(10.).contains(pt));
         assert!(tip.bottom() < pt.y);
+    }
+}
+
+#[test]
+fn stellar_discs_stay_round_and_inside_the_viewport() {
+    let image = vec2(1672., 941.);
+    for screen in [vec2(600., 890.), vec2(1280., 720.), vec2(2190., 720.)] {
+        for focus in [vec2(0.151, 0.206), vec2(0.851, 0.151)] {
+            for time in [0., 75., 300.] {
+                let uv = sky_uv(image, screen, focus, time);
+                let scale = uv.size() * image / screen;
+                assert!((scale.x - scale.y).abs() < 0.001);
+                assert!(Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)).contains_rect(uv));
+                assert!(uv.contains(focus.to_pos2()));
+            }
+        }
     }
 }

@@ -1,7 +1,7 @@
 //! Shared drawing language. The scene never supplies graph semantics.
 use bevy_egui::egui::{self, *};
 use station::Kind;
-use std::f32::consts::TAU;
+use std::{cell::OnceCell, f32::consts::TAU};
 
 pub const PANEL: Color32 = Color32::from_rgb(15, 22, 33);
 pub const DEEP: Color32 = Color32::from_rgb(9, 15, 24);
@@ -70,7 +70,9 @@ fn texture(ctx: &Context, name: &str, bytes: &[u8], small: bool) -> TextureHandl
 }
 
 pub struct Art {
-    pub sky: TextureHandle,
+    sky: TextureHandle,
+    gravastar: OnceCell<TextureHandle>,
+    white_hole: OnceCell<TextureHandle>,
     fleet: TextureHandle,
     thumbs: TextureHandle,
 }
@@ -109,8 +111,44 @@ impl Art {
         let fleet = include_bytes!("../assets/fleet.png");
         Self {
             sky: texture(ctx, "orbit", include_bytes!("../assets/orbit.jpg"), false),
+            gravastar: OnceCell::new(),
+            white_hole: OnceCell::new(),
             fleet: texture(ctx, "hulls", fleet, false),
             thumbs: texture(ctx, "ships", fleet, true),
+        }
+    }
+    /// The two alternate skies are decoded only when the pilot selects them.
+    pub fn backdrop(
+        &self,
+        ctx: &Context,
+        sky: crate::canvas::Sky,
+    ) -> Option<(&TextureHandle, Vec2)> {
+        use crate::canvas::Sky;
+        match sky {
+            Sky::DeepSpace => None,
+            Sky::Orbit => Some((&self.sky, vec2(0.851, 0.151))),
+            Sky::Gravastar => Some((
+                self.gravastar.get_or_init(|| {
+                    texture(
+                        ctx,
+                        "gravastar",
+                        include_bytes!("../assets/gravastar.jpg"),
+                        false,
+                    )
+                }),
+                vec2(0.151, 0.206),
+            )),
+            Sky::WhiteHole => Some((
+                self.white_hole.get_or_init(|| {
+                    texture(
+                        ctx,
+                        "white hole",
+                        include_bytes!("../assets/white-hole.jpg"),
+                        false,
+                    )
+                }),
+                vec2(0.837, 0.190),
+            )),
         }
     }
     pub fn ship(&self, p: &Painter, k: Kind, r: Rect) {
