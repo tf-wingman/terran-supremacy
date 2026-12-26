@@ -124,6 +124,19 @@ fn self_link_is_a_closed_route_via_a_moveable_waypoint() {
 }
 
 #[test]
+fn reads_only_editable_model_from_an_svg_wrapper() {
+    let project = Project::new("Diagram & details");
+    let xml = super::xml(&drawio(&project));
+    let input = format!(
+        r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+        <svg xmlns="http://www.w3.org/2000/svg" content="{xml}"><text>Ignored</text></svg>"#
+    );
+    assert_eq!(from_drawio(&input).unwrap(), project);
+    assert!(from_drawio("<svg/>").is_err());
+    assert!(from_drawio(r#"<svg content="&lt;svg/&gt;"/>"#).is_err());
+}
+
+#[test]
 fn rejects_external_entities_broken_graphs_and_cycles() {
     for input in [
         r#"<!DOCTYPE mxGraphModel [<!ENTITY x SYSTEM "bad">]><mxGraphModel><root>&x;</root></mxGraphModel>"#,

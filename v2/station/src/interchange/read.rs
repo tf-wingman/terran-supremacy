@@ -9,6 +9,9 @@ type Xml<'a> = roxmltree::Node<'a, 'a>;
 const MAX_FILE: usize = 8 * 1024 * 1024;
 const MAX_INFLATED: usize = 24 * 1024 * 1024;
 const MAX_CELLS: usize = 8192;
+// The official draw.io SVG writer emits this declaration. Discard only
+// this literal. All other document type declarations stay forbidden.
+const SVG_HEADER: &str = r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">"#;
 
 fn parse(source: &str) -> Result<Document<'_>, String> {
     let options = ParsingOptions {
@@ -54,8 +57,20 @@ pub fn from_drawio(s: &str) -> Result<Project, String> {
     if s.len() > MAX_FILE {
         return Err("Choose a draw.io file up to 8 MiB".into());
     }
-    let doc = parse(s)?;
-    let root = doc.root_element();
+    let source = s.replacen(SVG_HEADER, "", 1);
+    let doc = parse(&source)?;
+    let embedded;
+    let root = if doc.root_element().tag_name().name() == "svg" {
+        // Read only the model. Never render, resolve or execute SVG content.
+        embedded = parse(
+            doc.root_element()
+                .attribute("content")
+                .ok_or("SVG has no editable draw.io copy")?,
+        )?;
+        embedded.root_element()
+    } else {
+        doc.root_element()
+    };
     let sources: Vec<_> = match root.tag_name().name() {
         "mxfile" => root
             .children()
