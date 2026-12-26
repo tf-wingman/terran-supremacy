@@ -1,4 +1,5 @@
 mod operations;
+mod targeting;
 
 use crate::art::*;
 use crate::icons::{Icon, glyph};
@@ -742,11 +743,11 @@ impl View {
                 };
                 let span = r.size().min_elem();
                 let frame = r.expand((span * 0.065).min(5. * size));
-                halo(
+                targeting::bloom(
                     p,
                     r.center(),
-                    span * 0.84,
-                    if sel || hot { c } else { c.gamma_multiply(0.7) },
+                    Vec2::splat(span * 0.88),
+                    c.gamma_multiply(if sel || hot { 0.24 } else { 0.145 }),
                 );
                 art.ship(p, n.kind, frame.translate(vec2(0., offset)));
             } else if n.kind == Kind::Note {
