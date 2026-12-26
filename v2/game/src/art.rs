@@ -62,9 +62,13 @@ fn texture(ctx: &Context, name: &str, bytes: &[u8], small: bool) -> TextureHandl
     } else {
         image.to_rgba8()
     };
+    upload(ctx, name, &rgba)
+}
+
+fn upload(ctx: &Context, name: &str, rgba: &image::RgbaImage) -> TextureHandle {
     ctx.load_texture(
         name,
-        ColorImage::from_rgba_unmultiplied([rgba.width() as _, rgba.height() as _], &rgba),
+        ColorImage::from_rgba_unmultiplied([rgba.width() as _, rgba.height() as _], rgba),
         TextureOptions::LINEAR,
     )
 }
@@ -111,7 +115,10 @@ impl Art {
             .text_styles
             .insert(TextStyle::Button, FontId::proportional(14.));
         ctx.set_style(style);
-        let fleet = include_bytes!("../assets/fleet.png");
+        let fleet = image::load_from_memory(include_bytes!("../assets/fleet.png"))
+            .expect("bundled fleet failed to decode");
+        let thumbs = fleet.thumbnail(342, 342).into_rgba8();
+        let fleet = fleet.into_rgba8();
         Self {
             crest: texture(
                 ctx,
@@ -122,8 +129,8 @@ impl Art {
             sky: texture(ctx, "orbit", include_bytes!("../assets/orbit.jpg"), false),
             gravastar: OnceCell::new(),
             white_hole: OnceCell::new(),
-            fleet: texture(ctx, "hulls", fleet, false),
-            thumbs: texture(ctx, "ships", fleet, true),
+            fleet: upload(ctx, "hulls", &fleet),
+            thumbs: upload(ctx, "ships", &thumbs),
         }
     }
     /// The two alternate skies are decoded only when the pilot selects them.
@@ -160,7 +167,7 @@ impl Art {
             )),
         }
     }
-    pub fn ship(&self, p: &Painter, k: Kind, r: Rect) {
+    fn ship_uv(k: Kind) -> Option<Rect> {
         // Hand measured atlas boundaries disambiguate the ring and the silo.
         let bounds = match k {
             Kind::User => [14., 38., 397., 370.],
@@ -172,10 +179,17 @@ impl Art {
             Kind::Queue => [10., 885., 423., 1222.],
             Kind::Cache => [452., 835., 789., 1228.],
             Kind::Worker => [836., 853., 1254., 1209.],
-            _ => return,
+            _ => return None,
         };
         let [x, y, u, v] = bounds;
-        let uv = Rect::from_min_max(pos2(x / 1254., y / 1254.), pos2(u / 1254., v / 1254.));
+        Some(Rect::from_min_max(
+            pos2(x / 1254., y / 1254.),
+            pos2(u / 1254., v / 1254.),
+        ))
+    }
+
+    fn sprite(&self, p: &Painter, k: Kind, r: Rect) -> Option<(TextureId, Rect, Rect)> {
+        let uv = Self::ship_uv(k)?;
         let size = uv.size() * (r.size() / uv.size()).min_elem();
         let rect = Rect::from_center_size(r.center(), size);
         let tex = if rect.width() * p.pixels_per_point() < 84. {
@@ -183,7 +197,13 @@ impl Art {
         } else {
             &self.fleet
         };
-        p.image(tex.id(), rect, uv, Color32::WHITE);
+        Some((tex.id(), rect, uv))
+    }
+
+    pub fn ship(&self, p: &Painter, k: Kind, r: Rect) {
+        if let Some((texture, rect, uv)) = self.sprite(p, k, r) {
+            p.image(texture, rect, uv, Color32::WHITE);
+        }
     }
 }
 
