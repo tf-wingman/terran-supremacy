@@ -302,11 +302,81 @@ impl Desk {
         ui.checkbox(&mut self.view.snap, "Snap to grid");
         ui.checkbox(&mut self.view.labels, "Show labels");
         ui.separator();
-        ui.add(Slider::new(&mut self.music, 0.0..=1.0).text("Exploration score"));
-        ui.add(Slider::new(&mut self.effects, 0.0..=1.0).text("Sound effects"));
+        ui.label(
+            RichText::new("Original score")
+                .font(font(16.))
+                .color(skin::ICE),
+        );
+        ui.horizontal_wrapped(|ui| {
+            let w = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).max(139.);
+            for (index, name) in ["Orbital Dawn", "Voyage"].iter().enumerate() {
+                let on = self.soundtrack == index;
+                let (r, response) = ui.allocate_exact_size(vec2(w, 37.), Sense::click());
+                let response = response.on_hover_cursor(CursorIcon::PointingHand);
+                let p = ui.painter();
+                skin::blade(
+                    p,
+                    r.shrink(1.),
+                    8.,
+                    on,
+                    response.hovered() || response.has_focus(),
+                );
+                let color = if on { skin::WHITE } else { skin::ICE };
+                let icon = if on && !self.mute && self.music > 0. {
+                    Icon::Volume
+                } else if on {
+                    Icon::Mute
+                } else {
+                    Icon::Play
+                };
+                editor::icons::glyph(p, icon, r.left_center() + vec2(21., 0.), 17., color);
+                title(
+                    p,
+                    r.left_center() + vec2(39., 0.),
+                    A::LEFT_CENTER,
+                    *name,
+                    15.,
+                    color,
+                );
+                if on && self.view.motion && !self.mute && self.music > 0. && w > 165. {
+                    for n in 0..5 {
+                        let mid = r.right_center() - vec2(16. + n as f32 * 4., 0.);
+                        let dy = vec2(
+                            0.,
+                            2. + 6.
+                                * (self.time as f32 * (3.1 + n as f32 * 0.6) + 1.5 * n as f32)
+                                    .sin()
+                                    .abs(),
+                        );
+                        line(p, mid - dy, mid + dy, skin::GOLD, 1.7);
+                    }
+                }
+                if !on && response.clicked() {
+                    self.soundtrack = index;
+                    self.audio.soundtrack(index);
+                }
+            }
+        });
+        volume_slider(ui, "Music", &mut self.music);
+        volume_slider(ui, "Effects", &mut self.effects);
         ui.checkbox(&mut self.mute, "Mute music and effects");
         self.apply_mix();
     }
+}
+
+fn volume_slider(ui: &mut Ui, name: &str, value: &mut f32) {
+    ui.horizontal(|ui| {
+        let width = ui.available_width();
+        ui.add_sized([70., 27.], Label::new(name).halign(Align::Min));
+        ui.spacing_mut().slider_width = (width - 141.).max(48.);
+        ui.add(
+            Slider::new(value, 0.0..=1.0)
+                .show_value(false)
+                .step_by(0.01)
+                .trailing_fill(true),
+        );
+        ui.colored_label(skin::ICE, format!("{:.0}%", *value * 100.));
+    });
 }
 
 fn help(ui: &mut Ui) {
