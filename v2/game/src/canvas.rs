@@ -43,6 +43,37 @@ impl SkyCamera {
         rect.expand2(rect.size() * (0.065 + 0.025 * self.dolly))
             .translate(-self.pan * rect.size() * 0.04)
     }
+
+    /// Orbit's planet occupies the lower-left 590 × 305 source pixels.
+    /// Keep the curved horizon above the ship palette without moving the
+    /// black hole. Feather the two interior edges into the distant sky.
+    fn horizon(&self, field: Rect, source: Vec2, texture: TextureId) -> Mesh {
+        let scale =
+            (field.height() / source.y).min(field.width() / 1250.) * (1.82 + 0.10 * self.dolly);
+        let anchor =
+            field.left_bottom() + vec2(-12. - self.pan.x * 10., 7. - self.pan.y * 6.) * scale;
+        let mut mesh = Mesh::with_texture(texture);
+        mesh.reserve_vertices(16);
+        mesh.reserve_triangles(18);
+        for (y, top) in [(305., 0.), (263., 0.45), (220., 1.), (0., 1.)] {
+            for (x, side) in [(0., 1.), (480., 1.), (535., 0.5), (590., 0.)] {
+                let offset = vec2(x, -y);
+                mesh.vertices.push(epaint::Vertex {
+                    pos: anchor + offset * scale,
+                    uv: (offset / source + Vec2::DOWN).to_pos2(),
+                    color: Color32::WHITE.gamma_multiply(top * side),
+                });
+            }
+        }
+        for row in 0..3 {
+            for col in 0..3 {
+                let i = row * 4 + col;
+                mesh.add_triangle(i, i + 1, i + 4);
+                mesh.add_triangle(i + 1, i + 5, i + 4);
+            }
+        }
+        mesh
+    }
 }
 
 /// The same projected routes drive drawing and hit-testing.
@@ -621,6 +652,10 @@ impl View {
             if let Some((texture, focus)) = art.backdrop(p.ctx(), self.sky) {
                 let uv = sky.uv(texture.size_vec2(), r.size(), focus, t);
                 p.image(texture.id(), r, uv, Color32::WHITE);
+                if self.sky == Sky::Orbit {
+                    let limb = sky.horizon(r, texture.size_vec2(), texture.id());
+                    p.with_clip_rect(r).add(Shape::mesh(limb));
+                }
                 p.rect_filled(r, 0., Color32::from_rgba_unmultiplied(6, 19, 37, 72));
             }
             stars(&p.with_clip_rect(r), sky.stars(r), t);
@@ -1152,6 +1187,25 @@ fn stellar_discs_stay_round_and_inside_the_viewport() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn planetary_limb_reaches_the_lower_middle_and_fades_inside_the_viewport() {
+    let image = vec2(1672., 941.);
+    let field = Rect::from_min_size(pos2(8., 16.), vec2(1540., 866.));
+    for (pan, zoom) in [(-1e6, 0.08), (0., 1.), (1e6, 4.)] {
+        let sky = SkyCamera::new(pos2(pan, pan), zoom);
+        let mesh = sky.horizon(field, image, TextureId::default());
+        assert!(mesh.is_valid());
+        let v = &mesh.vertices;
+        assert!(v[12].pos.x < field.left() && v[12].pos.y > field.bottom());
+        assert!((v[13].pos.x - field.center().x).abs() < field.width() * 0.08);
+        for (i, vertex) in v.iter().enumerate() {
+            assert!((0.0..=1.).contains(&vertex.uv.x));
+            assert!((0.0..=1.).contains(&vertex.uv.y));
+            assert_eq!(vertex.color.a() == 0, i < 4 || i % 4 == 3);
         }
     }
 }
