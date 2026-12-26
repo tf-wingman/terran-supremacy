@@ -29,9 +29,7 @@ pub(super) fn scroll(
             }
         }
         let wheel = i.raw_scroll_delta.y;
-        let (delta, pinch) = if let Some(touch) = i.multi_touch() {
-            (0., touch.zoom_delta)
-        } else if modified {
+        let (delta, pinch) = if modified {
             // Browsers also report trackpad pinch as Ctrl+wheel.
             (0., (wheel * 0.005).exp())
         } else {

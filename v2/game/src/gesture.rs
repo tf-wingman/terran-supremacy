@@ -48,6 +48,7 @@ pub struct Gesture {
     pending: Option<Connection>,
     last_click: Option<Id>,
     wheel: Option<camera::Wheel>,
+    pinching: bool,
 }
 
 struct Drag {
@@ -91,6 +92,7 @@ impl Gesture {
         self.pending = None;
         self.last_click = None;
         self.wheel = None;
+        self.pinching = false;
     }
 
     /// Run after the scene is drawn. Let egui arbitrate pointer capture, in
@@ -162,6 +164,27 @@ impl Gesture {
             self.cancel(book);
             if escape {
                 *tool = Tool::Select;
+            }
+            return events;
+        }
+        // Bevy also reports the first finger as a primary button. Once a
+        // second finger lands, swallow that synthetic drag through release.
+        let touch = ui.input(|i| i.multi_touch());
+        if self.pinching || touch.is_some() {
+            if self.active() {
+                self.cancel(book);
+            }
+            self.pinching = ui.input(|i| i.any_touches());
+            if let Some(touch) = touch
+                && response.is_pointer_button_down_on()
+                && response.contains_pointer()
+                && view.area.contains(touch.center_pos)
+                && touch.zoom_delta.is_finite()
+                && touch.zoom_delta > 0.
+                && touch.zoom_delta != 1.
+            {
+                view.zoom(touch.zoom_delta, touch.center_pos);
+                ui.ctx().request_repaint();
             }
             return events;
         }

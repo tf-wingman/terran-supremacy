@@ -266,6 +266,51 @@ fn pinch_and_reduced_motion_zoom_immediately() {
 }
 
 #[test]
+fn two_finger_pinch_uses_the_midpoint_without_moving_the_first_fingers_node() {
+    use bevy_egui::egui::{TouchDeviceId, TouchId, TouchPhase::*};
+    let touch = |id, pos, phase| Input::Touch {
+        device_id: TouchDeviceId(0),
+        id: TouchId(id),
+        phase,
+        pos,
+        force: None,
+    };
+    let button = |pos, pressed| Input::PointerButton {
+        pos,
+        button: Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let mut c = Canvas::new();
+    let original = c.book.page().clone();
+    let a = c.rect(0).center();
+    let b = a + vec2(120., 0.);
+    let middle = a.lerp(b, 0.5);
+    let target = c.view.world(middle);
+    c.frame(vec![
+        touch(1, a, Start),
+        Input::PointerMoved(a),
+        button(a, true),
+    ]);
+    c.frame(vec![touch(2, b, Start)]);
+    let a = a - vec2(30., 0.);
+    let b = b + vec2(30., 0.);
+    c.frame(vec![
+        touch(1, a, Move),
+        Input::PointerMoved(a),
+        touch(2, b, Move),
+    ]);
+    assert_eq!(c.view.scale, 1.5);
+    assert_eq!(c.view.world(middle), target);
+    c.frame(vec![touch(2, b, End)]);
+    let events = c.frame(vec![touch(1, a, End), button(a, false), Input::PointerGone]);
+    assert!(events.is_empty());
+    assert!(!c.input.active());
+    assert_eq!(c.book.page(), &original);
+    assert_eq!(c.book.serial, 0);
+}
+
+#[test]
 fn wheel_momentum_cannot_cross_a_dialog_or_an_edit() {
     let mut c = Canvas::new();
     let p = c.rect(0).center();
