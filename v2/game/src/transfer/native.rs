@@ -143,7 +143,7 @@ fn write(mut path: PathBuf, file: &Export) -> Outcome {
         ErrorKind::AlreadyExists => "File already exists. Choose a new export name.",
         _ => "Could not create the export file",
     })?;
-    out.write_all(file.text.as_bytes())
+    out.write_all(&file.bytes)
         .and_then(|_| out.sync_all())
         .map_err(|_| "Could not finish writing the export")?;
     Ok(Event::Saved(
@@ -173,7 +173,7 @@ mod tests {
             let path = dir.join(&file.name);
             assert!(matches!(write(stem, &file), Ok(Event::Saved(_))));
             assert!(write(path.clone(), &file).is_err());
-            assert_eq!(fs::read_to_string(&path).unwrap(), file.text);
+            assert_eq!(fs::read(&path).unwrap(), file.bytes);
             transfer.dropped(path.clone());
             let event = transfer
                 .rx

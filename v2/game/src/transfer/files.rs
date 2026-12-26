@@ -18,7 +18,7 @@ pub enum Format {
 
 pub(super) struct Export {
     pub name: String,
-    pub text: String,
+    pub bytes: Vec<u8>,
     pub format: Format,
 }
 
@@ -58,7 +58,7 @@ impl Format {
         let stem = if stem.is_empty() { "Diagram" } else { stem };
         Ok(Export {
             name: format!("{stem}.{}", self.extension()),
-            text,
+            bytes: text.into_bytes(),
             format: self,
         })
     }
@@ -107,7 +107,7 @@ mod tests {
         for format in [Format::Drawio, Format::Json] {
             let export = format.encode(&p, &p.diagrams[1]).unwrap();
             assert!(export.name.ends_with(export.format.extension()));
-            let Event::Imported(copy) = decode(export.text.as_bytes()).unwrap() else {
+            let Event::Imported(copy) = decode(&export.bytes).unwrap() else {
                 panic!()
             };
             assert_eq!(p.name, copy.name);
@@ -125,7 +125,11 @@ mod tests {
         assert_eq!(f.name, "A-B.svg");
         let f = Format::Markdown.encode(&p, &p.diagrams[0]).unwrap();
         assert_eq!(f.name, "env-name.md");
-        assert!(f.text.contains("Master diagram"));
+        assert!(
+            std::str::from_utf8(&f.bytes)
+                .unwrap()
+                .contains("Master diagram")
+        );
     }
     #[test]
     fn invalid_and_oversized_projects_fail_before_insertion() {

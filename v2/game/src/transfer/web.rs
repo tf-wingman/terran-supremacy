@@ -148,8 +148,8 @@ fn download(file: &Export) -> Result<(), JsValue> {
         Format::Svg => "image/svg+xml",
         Format::Markdown => "text/markdown;charset=utf-8",
     });
-    let blob = Blob::new_with_str_sequence_and_options(
-        &js_sys::Array::of1(&JsValue::from_str(&file.text)),
+    let blob = Blob::new_with_u8_array_sequence_and_options(
+        &js_sys::Array::of1(&js_sys::Uint8Array::from(file.bytes.as_slice())),
         &options,
     )?;
     let url = Url::create_object_url_with_blob(&blob)?;
