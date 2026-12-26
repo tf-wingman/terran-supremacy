@@ -133,16 +133,8 @@ impl Voice {
         audio.interrupt();
     }
 
-    pub fn say(&mut self, text: String, audio: &mut Audio) {
-        self.submit(text, audio, None);
-    }
-
     /// Freeze the editor state when Enter is pressed, even while connecting.
     pub fn say_in_context(&mut self, text: String, audio: &mut Audio, context: &str) {
-        self.submit(text, audio, Some(context));
-    }
-
-    fn submit(&mut self, text: String, audio: &mut Audio, context: Option<&str>) {
         if text.trim().is_empty() {
             return;
         }

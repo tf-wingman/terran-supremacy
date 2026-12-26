@@ -131,11 +131,15 @@ impl Outbox {
         })
     }
 
-    fn queue_text(&mut self, message: &str, context: Option<&str>) -> Result<(), &'static str> {
+    fn queue_text(&mut self, message: &str, context: &str) -> Result<(), &'static str> {
         let before = self.text.len();
-        let snapshot = context.map(Snapshot::new);
+        let snapshot = Snapshot::new(context);
         if before > 0 {
-            if snapshot.as_ref().map(|s| &s.stamp) != self.submitted.as_ref().map(|s| &s.stamp) {
+            if self
+                .submitted
+                .as_ref()
+                .is_none_or(|s| s.stamp != snapshot.stamp)
+            {
                 return Err(
                     "The first request is still connecting. Send the new request again when ready.",
                 );
@@ -149,7 +153,7 @@ impl Outbox {
             return Err("Message too long. Send a shorter instruction.");
         }
         if before == 0 {
-            self.submitted = snapshot;
+            self.submitted = Some(snapshot);
         }
         Ok(())
     }
@@ -283,7 +287,7 @@ impl Link {
         self.flush("");
     }
 
-    pub fn say(&mut self, message: &str, context: Option<&str>) -> Result<(), &'static str> {
+    pub fn say(&mut self, message: &str, context: &str) -> Result<(), &'static str> {
         self.outbox.queue_text(message, context)
     }
 
@@ -492,8 +496,8 @@ mod tests {
             .to_string();
         let b = json!({"diagram":"Beta","turn_stamp":"stamp-b"}).to_string();
         let mut q = Outbox::default();
-        q.queue_text("Remove this", Some(&a)).unwrap();
-        assert!(q.queue_text("Another turn", Some(&b)).is_err());
+        q.queue_text("Remove this", &a).unwrap();
+        assert!(q.queue_text("Another turn", &b).is_err());
         let mut sent = vec![];
         q.flush(Mode::Text, &b, false, |m| {
             let WsMessage::Text(s) = m else { panic!() };
@@ -539,18 +543,18 @@ mod tests {
         assert_eq!(body["truncated"], true);
         assert_eq!(body["total_bytes"], output.len());
         let mut q = Outbox::default();
-        assert!(q.queue_text("First request", None).is_ok());
-        assert!(q.queue_text(&"\n".repeat(MAX_FRAME / 2), None).is_err());
+        assert!(q.queue_text("First request", "").is_ok());
+        assert!(q.queue_text(&"\n".repeat(MAX_FRAME / 2), "").is_err());
         assert_eq!(q.text, "First request");
     }
 
     #[test]
     fn text_session_is_silent_and_sends_only_changed_context() {
         let mut q = Outbox {
-            text: "Hello".into(),
             pcm: vec![1; FRAME_BYTES],
             ..Default::default()
         };
+        q.queue_text("Hello", "one").unwrap();
         let mut frames = vec![];
         for _ in 0..3 {
             q.flush(Mode::Text, "one", false, |m| frames.push(m));
