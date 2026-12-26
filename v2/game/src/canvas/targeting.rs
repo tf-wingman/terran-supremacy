@@ -3,7 +3,64 @@ use crate::art::{AMBER, DEEP, FG, font, line, title};
 use crate::icons::{Icon, glyph};
 use bevy_egui::egui::*;
 use station::Node;
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_4, PI, TAU};
+
+/// The four real resize points sit in the open corners of this bracket.
+pub(super) fn brackets(p: &Painter, r: Rect, tint: Color32) {
+    let arm = (r.size().min_elem() * 0.24).min(22.);
+    let cut = (arm * 0.52).min(10.);
+    for q in [r.min, r.max, r.left_bottom(), r.right_top()] {
+        let delta = r.center() - q;
+        let sign = vec2(delta.x.signum(), delta.y.signum());
+        let corner = [
+            q + sign * vec2(arm, 0.),
+            q + sign * vec2(cut, 0.),
+            q + sign * vec2(0., cut),
+            q + sign * vec2(0., arm),
+        ];
+        p.add(Shape::line(corner.to_vec(), Stroke::new(3.5_f32, DEEP)));
+        p.add(Shape::line(corner.to_vec(), Stroke::new(1.4_f32, tint)));
+    }
+}
+
+/// Leave the launch and docking axes open. Only the index on the upper
+/// scale moves, driven by the scene clock independently of the pointer.
+pub(super) fn lock_on(p: &Painter, r: Rect, tint: Color32, time: f32) {
+    let span = r.size().min_elem();
+    if span < 72. {
+        return;
+    }
+    let radius = r.size() * 0.54;
+    let at = |angle: f32, extra| r.center() + Vec2::angled(angle) * (radius + Vec2::splat(extra));
+    let extent = 0.47;
+    for center in [FRAC_PI_4, FRAC_PI_4 + PI] {
+        let arc = (0..=20)
+            .map(|i| at(center + (i as f32 / 10. - 1.) * extent, 0.))
+            .collect();
+        p.add(Shape::line(
+            arc,
+            Stroke::new(1.0_f32, tint.gamma_multiply(0.60)),
+        ));
+        for i in -3..=3 {
+            let angle = center + i as f32 * extent / 3.;
+            let (depth, alpha) = if i == -3 || i == 3 {
+                (5., 0.8)
+            } else {
+                (2., 0.48)
+            };
+            line(
+                p,
+                at(angle, 1.),
+                at(angle, 1. + depth),
+                tint.gamma_multiply(alpha),
+                1.,
+            );
+        }
+    }
+    let index = FRAC_PI_4 + PI + (time * 0.78).sin() * extent * 0.85;
+    bloom(p, at(index, 1.), Vec2::splat(8.), tint.gamma_multiply(0.48));
+    line(p, at(index, -2.), at(index, 5.), FG, 1.55);
+}
 
 fn cut_corners(r: Rect, cut: f32) -> Vec<Pos2> {
     vec![

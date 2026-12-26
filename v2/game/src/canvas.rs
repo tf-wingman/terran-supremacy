@@ -272,18 +272,6 @@ fn hull(kind: Kind) -> bool {
     )
 }
 
-/// Leave the hull silhouette open between the four real resize corners.
-fn reticle(p: &Painter, rect: Rect, tint: Color32) {
-    let reach = (rect.size().min_elem() * 0.2).min(14.);
-    for q in [rect.min, rect.max, rect.left_bottom(), rect.right_top()] {
-        let delta = rect.center() - q;
-        let arm = vec2(delta.x.signum(), delta.y.signum()) * reach;
-        let corner = [q + vec2(arm.x, 0.), q, q + vec2(0., arm.y)];
-        p.add(Shape::line(corner.to_vec(), Stroke::new(3.5_f32, DEEP)));
-        p.add(Shape::line(corner.to_vec(), Stroke::new(1.5_f32, tint)));
-    }
-}
-
 fn note(p: &Painter, n: &Node, rect: Rect, scale: f32) {
     conventional(p, n.kind, rect, AMBER, Color32::from_rgb(58, 45, 30));
     let body = rect.shrink2(vec2(8., 5.));
@@ -807,10 +795,13 @@ impl View {
             }
             if sel || hot {
                 let tint = if sel { c } else { c.gamma_multiply(0.65) };
-                if ship {
-                    reticle(p, r, tint);
-                } else {
+                if self.flat {
                     outline(p, r, tint, 4.);
+                } else {
+                    targeting::brackets(p, r, tint);
+                    if ship && sel {
+                        targeting::lock_on(p, r, tint, t);
+                    }
                 }
                 if sel && !locked {
                     for q in [r.min, r.max, r.right_top(), r.left_bottom()] {
@@ -822,6 +813,9 @@ impl View {
                 if !d.locked {
                     for q in self.ports(n) {
                         p.circle(q, 4.0, PANEL, Stroke::new(1.6_f32, c));
+                        if !self.flat {
+                            p.circle_filled(q, 1.25, if sel { FG } else { c });
+                        }
                     }
                 }
             }
