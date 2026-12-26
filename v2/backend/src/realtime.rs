@@ -1,6 +1,8 @@
 //! Local duplex protocol for native and browser clients. Neither the bearer
 //! credential nor raw OpenAI events leave the server.
 mod dialogue;
+#[cfg(test)]
+mod live;
 mod settings;
 mod transcripts;
 
