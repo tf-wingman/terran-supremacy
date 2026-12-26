@@ -209,3 +209,33 @@ fn typing_keeps_text_focus_and_cannot_escape_into_canvas_shortcuts() {
     assert!(pad.actions.is_empty());
     assert!(ctx.memory(|m| m.has_focus(field)));
 }
+
+#[test]
+fn a_frame_stall_preserves_an_adjacent_controller_tap_but_not_a_hold() {
+    for held in [false, true] {
+        let mut device = Gamepad::default();
+        let mut pad = Pad::default();
+        let ctx = egui::Context::default();
+        let timeout = ctx.options(|o| o.input_options.max_click_duration);
+        let mut tick = |at: f64, pressed: bool| {
+            if pressed {
+                device.digital_mut().press(South)
+            } else {
+                device.digital_mut().release(South)
+            }
+            let mut raw = input();
+            raw.time = Some(at);
+            pad.update(&ctx, &mut raw, Some((Entity::PLACEHOLDER, &device)), 0.066);
+            device.digital_mut().clear();
+            let _ = ctx.run(raw, |_| {});
+        };
+        tick(1., true);
+        if held {
+            tick(1.2, true);
+        }
+        tick(3., false);
+        assert_eq!(ctx.input(|i| i.pointer.primary_clicked()), !held);
+        tick(3.1, false);
+        assert_eq!(ctx.options(|o| o.input_options.max_click_duration), timeout);
+    }
+}

@@ -51,6 +51,7 @@ pub struct Pad {
     held: Option<(Button, PointerButton)>,
     nudge: Repeat,
     restore_cursor: bool,
+    restore_click_timeout: Option<f64>,
     keyboard: Option<keyboard::Keyboard>,
 }
 
@@ -203,6 +204,9 @@ impl Pad {
         dt: f32,
     ) {
         use Button::*;
+        if let Some(timeout) = self.restore_click_timeout.take() {
+            ctx.options_mut(|o| o.input_options.max_click_duration = timeout);
+        }
         let Some((id, p)) = device.filter(|_| input.focused) else {
             self.relinquish(input);
             return;
@@ -253,6 +257,23 @@ impl Pad {
         if self.cursor != Some(pos) {
             self.cursor = Some(pos);
             input.events.push(Event::PointerMoved(pos));
+        }
+        // The browser polls a gamepad once per frame. A slow frame can take
+        // longer than egui's click timeout even on the first poll after press.
+        // Allow that single release, keeping normal hold and drag semantics.
+        if let Some((button, pointer)) = self.held
+            && p.just_released(button)
+            && let Some(now) = input.time
+            && ctx.input(|i| i.pointer.button_pressed(pointer))
+        {
+            let gap = now - ctx.input(|i| i.time);
+            ctx.options_mut(|o| {
+                let timeout = &mut o.input_options.max_click_duration;
+                if gap > *timeout {
+                    self.restore_click_timeout = Some(*timeout);
+                    *timeout = gap;
+                }
+            });
         }
         self.pointer(id, p, input, pos);
         self.shortcuts(p, input, pos, dt);
