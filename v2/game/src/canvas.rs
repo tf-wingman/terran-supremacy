@@ -73,6 +73,20 @@ fn crosses(rect: Rect, path: &[Pos2]) -> bool {
     })
 }
 
+fn obstruction(candidate: Rect, occupied: &[Rect], routes: &[Vec<Pos2>], gap: f32) -> f32 {
+    let mut overlap = 0.;
+    for rect in occupied {
+        let shared = rect.intersect(candidate);
+        if shared.is_positive() {
+            overlap += shared.area();
+        }
+    }
+    if routes.iter().any(|run| crosses(candidate.expand(gap), run)) {
+        overlap += candidate.area() * 0.25;
+    }
+    overlap
+}
+
 /// Prefer the midpoint beside the run, then try both sides closer to each
 /// endpoint. In a crowded drawing retain the least obstructed label.
 fn link_caption(
@@ -94,19 +108,7 @@ fn link_caption(
             let offset = normal * (gap + extra + normal.abs().dot(size) * 0.5);
             for pos in [center + offset, center - offset] {
                 let candidate = Rect::from_center_size(pos, size);
-                let mut overlap = 0.;
-                for rect in occupied {
-                    let shared = rect.intersect(candidate);
-                    if shared.is_positive() {
-                        overlap += shared.area();
-                    }
-                }
-                if routes
-                    .iter()
-                    .any(|run| crosses(candidate.expand(gap * 0.55), run))
-                {
-                    overlap += candidate.area() * 0.25;
-                }
+                let overlap = obstruction(candidate, occupied, routes, gap * 0.55);
                 if overlap == 0. {
                     return Some(candidate);
                 }
@@ -115,6 +117,32 @@ fn link_caption(
                     least_overlap = overlap;
                 }
             }
+        }
+    }
+    best
+}
+
+fn preview_rect(pt: Pos2, size: Vec2, area: Rect, occupied: &[Rect], routes: &[Vec<Pos2>]) -> Rect {
+    let mut best = Rect::NOTHING;
+    let mut score = f32::MAX;
+    for align in [
+        Align2::LEFT_BOTTOM,
+        Align2::LEFT_TOP,
+        Align2::RIGHT_BOTTOM,
+        Align2::RIGHT_TOP,
+    ] {
+        let outer = align.anchor_size(pt, size + Vec2::splat(36.));
+        let pos = (outer.min + Vec2::splat(18.))
+            .min(area.max - size)
+            .max(area.min);
+        let candidate = Rect::from_min_size(pos, size);
+        let mut cost = obstruction(candidate, occupied, routes, 6.);
+        if candidate.expand(10.).contains(pt) {
+            cost += candidate.area() * 3.;
+        }
+        if cost < score {
+            best = candidate;
+            score = cost;
         }
     }
     best
@@ -437,7 +465,15 @@ impl View {
         tag.rect.set_center(center);
         Some(tag)
     }
-    fn preview(&self, p: &Painter, d: &Diagram, id: Key, pt: Pos2) {
+    fn preview(
+        &self,
+        p: &Painter,
+        d: &Diagram,
+        id: Key,
+        pt: Pos2,
+        occupied: &[Rect],
+        routes: &[Vec<Pos2>],
+    ) {
         let (label, stack, note, limit) = if let Some(n) = d.node(id) {
             (&n.label, n.stack.trim(), n.note.trim(), 26)
         } else if let Some(e) = d.link(id) {
@@ -467,12 +503,7 @@ impl View {
         }
         let g = p.layout_job(job);
         let size = g.size() + vec2(42., 17.);
-        let mut pos = pt + vec2(17., 21.);
-        if pos.y + size.y > self.area.bottom() - 6. {
-            pos.y = pt.y - size.y - 13.;
-        }
-        let area = self.area.shrink(6.);
-        let tip = Rect::from_min_size(pos.min(area.max - size).max(area.min), size);
+        let tip = preview_rect(pt, size, self.area.shrink(6.), occupied, routes);
         p.rect_filled(tip, 5., PANEL);
         outline(p, tip, LINE, 5.);
         glyph(p, Icon::Note, tip.min + vec2(16., 17.), 15., BLUE);
@@ -742,7 +773,7 @@ impl View {
                 .layer_id_at(pt)
                 .is_none_or(|layer| layer.order <= p.layer_id().order)
         {
-            self.preview(p, d, id, pt);
+            self.preview(p, d, id, pt, &occupied, paths);
         }
     }
 }
@@ -879,5 +910,16 @@ mod tests {
         };
         assert_eq!(frame(1.8, vec![down]), None);
         assert_eq!(frame(2.6, vec![]), None);
+    }
+
+    #[test]
+    fn a_preview_near_the_canvas_edge_clears_the_connectors_and_stays_inside() {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(792., 576.));
+        let pt = pos2(710., 166.);
+        let routes = [vec![pos2(512., 186.), pos2(760., 186.)]];
+        let tip = preview_rect(pt, vec2(238., 52.), area, &[], &routes);
+        assert!(area.contains_rect(tip));
+        assert!(!tip.expand(10.).contains(pt));
+        assert!(tip.bottom() < pt.y);
     }
 }
