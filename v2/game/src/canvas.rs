@@ -544,6 +544,21 @@ impl View {
     pub fn link_handle(&self, d: &Diagram, edge: &Link) -> Option<Pos2> {
         self.handle(edge, &self.route(d, edge))
     }
+    /// Visible area of node and link captions covered by a proposed overlay,
+    /// in square screen points. Call after drawing the diagram.
+    pub fn labels_in(&self, zone: Rect) -> f32 {
+        let zone = self.area.intersect(zone);
+        self.cache
+            .0
+            .borrow()
+            .tags
+            .iter()
+            .map(|(_, tag)| tag.intersect(zone))
+            .filter(|r| r.is_positive())
+            .map(|r| r.area())
+            .sum()
+    }
+
     pub fn hit(&self, d: &Diagram, pt: Pos2) -> Option<Key> {
         // Resize and connection handles have priority over nearby labels.
         for n in d.nodes.iter().rev() {
@@ -1030,6 +1045,32 @@ mod tests {
         d.links[0].bend = None;
         let point = view.link_handle(&d, &d.links[0]).unwrap();
         assert_eq!(view.hit(&d, point), Some(d.links[0].id));
+    }
+
+    #[test]
+    fn overlay_cost_counts_only_visible_label_intersections() {
+        let view = View {
+            area: Rect::from_min_size(Pos2::ZERO, vec2(200., 100.)),
+            ..Default::default()
+        };
+        let zone = Rect::from_min_size(pos2(50., 10.), vec2(180., 80.));
+        assert_eq!(view.labels_in(zone), 0.);
+        view.cache.0.borrow_mut().tags.extend([
+            (
+                Key::now_v7(),
+                Rect::from_min_size(pos2(20., 25.), vec2(60., 20.)),
+            ),
+            (
+                Key::now_v7(),
+                Rect::from_min_size(pos2(175., 80.), vec2(40., 20.)),
+            ),
+            (
+                Key::now_v7(),
+                Rect::from_min_size(pos2(260., 130.), vec2(10., 10.)),
+            ),
+        ]);
+        assert_eq!(view.labels_in(zone), 30. * 20. + 25. * 10.);
+        assert_eq!(view.labels_in(Rect::NOTHING), 0.);
     }
 
     #[test]
