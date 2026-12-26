@@ -45,6 +45,7 @@ enum Command {
     },
     Context {
         text: String,
+        turn_stamp: Option<String>,
     },
     Result {
         call_id: String,
@@ -171,7 +172,7 @@ impl Bridge {
                     return Ok(());
                 };
                 match command {
-                    Command::Context { text } => d.context(text),
+                    Command::Context { text, turn_stamp } => d.context(text, turn_stamp),
                     Command::Say { text, text_only } if !text.trim().is_empty() => {
                         d.say(text.trim(), text_only, out)
                     }
@@ -189,19 +190,18 @@ impl Bridge {
         let item = event["item_id"].as_str().unwrap_or_default();
         match event["type"].as_str().unwrap_or_default() {
             "input_audio_buffer.speech_started" => {
-                let start = event["audio_start_ms"]
-                    .as_u64()
-                    .filter(|_| self.dialogue.is_none());
-                self.turns.started(item, start);
+                let start = event["audio_start_ms"].as_u64();
+                self.turns
+                    .started(item, start.filter(|_| self.dialogue.is_none()));
                 if let Some(d) = &mut self.dialogue {
-                    d.speech_started(out);
+                    d.speech_started(item, start, out);
                 }
                 out.push(Editor(json!({"type":"status","text":"Listening"})));
             }
             "input_audio_buffer.committed" => {
                 self.turns.commit(item);
                 if let Some(d) = &mut self.dialogue {
-                    d.respond(out)
+                    d.speech_committed(item, out)
                 } else {
                     out.push(Editor(json!({"type":"status","text":"Transcribing"})));
                 }

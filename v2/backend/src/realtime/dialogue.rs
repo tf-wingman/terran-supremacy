@@ -28,6 +28,12 @@ pub struct Dialogue {
     names: HashSet<String>,
     context: Option<String>,
     context_id: u64,
+    // A tool result may update the model's view of the graph. Only the next
+    // operator turn can change the binding returned with a tool invocation.
+    context_stamp: Option<String>,
+    turn_stamp: Option<String>,
+    speech_start_ms: Option<u64>,
+    speech_item: Option<String>,
     active: bool,
     discard: bool,
     requested: bool,
@@ -54,7 +60,8 @@ impl Dialogue {
         }
     }
 
-    pub fn context(&mut self, text: String) {
+    pub fn context(&mut self, text: String, stamp: Option<String>) {
+        self.context_stamp = stamp.filter(|s| !s.trim().is_empty() && s.len() <= 256);
         self.context = Some(text);
     }
 
@@ -80,6 +87,9 @@ impl Dialogue {
         if self.active || self.playback.is_some() || !self.pending.is_empty() {
             self.interrupt(false, None, out);
         }
+        self.turn_stamp = self.context_stamp.clone();
+        self.speech_start_ms = None;
+        self.speech_item = None;
         self.publish_context(out);
         self.rounds = 0;
         self.silent = silent;
@@ -89,13 +99,29 @@ impl Dialogue {
         self.respond(out);
     }
 
-    pub fn speech_started(&mut self, out: &mut Vec<SendTo>) {
+    pub fn speech_started(&mut self, item: &str, start_ms: Option<u64>, out: &mut Vec<SendTo>) {
         self.interrupt(true, None, out);
+        if !item.is_empty() && start_ms.is_some() {
+            self.speech_item = Some(item.to_owned());
+            self.speech_start_ms = start_ms;
+            self.turn_stamp = self.context_stamp.clone();
+        }
         self.silent = false;
         self.publish_context(out);
     }
 
+    pub fn speech_committed(&mut self, item: &str, out: &mut Vec<SendTo>) {
+        if self.speech_item.take().as_deref() != Some(item) {
+            self.turn_stamp = None;
+            self.speech_start_ms = None;
+        }
+        self.respond(out);
+    }
+
     pub fn interrupt(&mut self, vad: bool, played_ms: Option<u64>, out: &mut Vec<SendTo>) {
+        self.turn_stamp = None;
+        self.speech_item = None;
+        self.speech_start_ms = None;
         out.push(Editor(json!({"type":"interrupt"})));
         if self.active && !self.discard && !vad {
             out.push(OpenAi(json!({"type":"response.cancel"})));
@@ -119,7 +145,7 @@ impl Dialogue {
         self.tool_deadline = None;
     }
 
-    pub fn respond(&mut self, out: &mut Vec<SendTo>) {
+    fn respond(&mut self, out: &mut Vec<SendTo>) {
         if self.active {
             self.requested = true;
             return;
@@ -189,9 +215,10 @@ impl Dialogue {
                 && let Some(args) = args
             {
                 self.pending.insert(id.into());
-                out.push(Editor(
-                    json!({"type":"call","call_id":id,"name":name,"arguments":args}),
-                ));
+                out.push(Editor(json!({
+                    "type":"call","call_id":id,"name":name,"arguments":args,
+                    "turn_stamp":self.turn_stamp,"speech_start_ms":self.speech_start_ms,
+                })));
             } else {
                 out.push(tool_output(
                     id,
@@ -291,6 +318,65 @@ mod tests {
     }
 
     #[test]
+    fn tool_chains_keep_the_original_typed_or_spoken_turn() {
+        for speech in [false, true] {
+            let mut d = Dialogue::new(&[json!({"name":"focus"})]);
+            let mut out = vec![];
+            d.context("page A".into(), Some("local-a".into()));
+            if speech {
+                d.speech_started("item", Some(142), &mut out);
+                d.context("page B".into(), Some("local-b".into()));
+                d.speech_committed("item", &mut out);
+            } else {
+                d.say("Select Auth", true, &mut out);
+            }
+            d.context("page C".into(), Some("local-c".into()));
+            d.event(&completed(vec![call("1", "focus")]), &mut out)
+                .unwrap();
+            d.result("1", "ok", &mut out);
+            d.event(&completed(vec![call("2", "focus")]), &mut out)
+                .unwrap();
+            d.result("2", "ok", &mut out);
+            d.event(&completed(vec![]), &mut out).unwrap();
+            d.say("A fresh request", true, &mut out);
+            d.event(&completed(vec![call("3", "focus")]), &mut out)
+                .unwrap();
+            let calls = out
+                .iter()
+                .filter_map(|event| match event {
+                    Editor(v) if v["type"] == "call" => Some(v),
+                    OpenAi(v) => {
+                        assert!(!v.to_string().contains("local-"));
+                        None
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(calls.len(), 3);
+            for call in &calls[..2] {
+                assert_eq!(call["turn_stamp"], "local-a");
+                assert_eq!(call["speech_start_ms"].as_u64(), speech.then_some(142));
+            }
+            assert_eq!(calls[2]["turn_stamp"], "local-c");
+            assert!(calls[2]["speech_start_ms"].is_null());
+        }
+    }
+
+    #[test]
+    fn mismatched_voice_items_cannot_inherit_the_previous_binding() {
+        let mut d = Dialogue::new(&[json!({"name":"focus"})]);
+        let mut out = vec![];
+        d.context("graph".into(), Some("stamp".into()));
+        d.speech_started("item", Some(0), &mut out);
+        d.speech_committed("another", &mut out);
+        d.event(&completed(vec![call("1", "focus")]), &mut out)
+            .unwrap();
+        assert!(
+            matches!(out.last(), Some(Editor(v)) if v["type"]=="call" && v["turn_stamp"].is_null())
+        );
+    }
+
+    #[test]
     fn two_results_in_reverse_order_resume_only_once() {
         let mut d = open();
         let mut out = vec![];
@@ -352,15 +438,15 @@ mod tests {
     fn replace_context_without_accumulating_obsolete_edits() {
         let mut d = Dialogue::default();
         let mut out = vec![];
-        d.context("old".into());
-        d.context("new".into());
-        d.speech_started(&mut out);
+        d.context("old".into(), None);
+        d.context("new".into(), None);
+        d.speech_started("a", Some(0), &mut out);
         assert!(
             matches!(&out[1],OpenAi(v) if v["item"]["role"]=="user" && v["item"]["content"][0]["text"].as_str().unwrap().ends_with("new"))
         );
         out.clear();
-        d.context("newest".into());
-        d.speech_started(&mut out);
+        d.context("newest".into(), None);
+        d.speech_started("b", Some(1200), &mut out);
         assert!(
             matches!(&out[1], OpenAi(v) if v["type"]=="conversation.item.delete" && v["item_id"]=="item_ts1")
         );
