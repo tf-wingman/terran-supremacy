@@ -64,7 +64,12 @@ impl Desk {
         let mut close = false;
         let mut action = None;
         let screen = ctx.content_rect();
-        let resp = Modal::new(Id::new(("dialog", dialog.title())))
+        let title = if dialog == Dialog::Plan && self.revising() {
+            "Revise plan"
+        } else {
+            dialog.title()
+        };
+        let resp = Modal::new(Id::new(("dialog", title)))
             .frame(Frame::window(&ctx.style()).inner_margin(16))
             .show(ctx, |ui| {
                 ui.set_width((screen.width() - 54.).clamp(208.,455.));
@@ -76,7 +81,7 @@ impl Desk {
                         close = icon_button(ui, r, Icon::Close, "Close  ·  Esc", false, true).clicked();
                         self.dialog_mic(ui, matches!(dialog, Dialog::Name(_) | Dialog::Plan | Dialog::Inventory));
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add(Label::new(RichText::new(dialog.title()).font(font(20.))).truncate());
+                            ui.add(Label::new(RichText::new(title).font(font(20.))).truncate());
                         });
                     });
                 });

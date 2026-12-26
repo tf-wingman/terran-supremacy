@@ -9,6 +9,7 @@ use station::{
 };
 
 pub(super) struct Review {
+    previous: Option<Previous>,
     pub provider: Provider,
     pub all: bool,
     pub direction: String,
@@ -16,6 +17,7 @@ pub(super) struct Review {
 impl Default for Review {
     fn default() -> Self {
         Self {
+            previous: None,
             provider: Provider::Codex,
             all: true,
             direction: String::new(),
@@ -83,8 +85,122 @@ fn assignment(
     })
 }
 
+/// A retry binds the original IDs. A connector created later between the
+/// same two nodes belongs to the operator until explicitly assigned.
+#[derive(Clone, Copy)]
+struct Previous {
+    id: KeyId,
+    phase: Phase,
+}
+
+fn resume_request(
+    book: &mut Book,
+    run: &Run,
+    provider: Provider,
+    instruction: String,
+) -> Result<RequestPlan, String> {
+    if instruction.len() > 8192 || instruction.contains('\0') {
+        return Err("Shorten the direction to 8,192 bytes or fewer.".into());
+    }
+    let d = book.page();
+    let ids = &run.brief.selection;
+    if d.id != run.brief.diagram.id
+        || book.project().id != run.brief.project_id
+        || ids
+            .iter()
+            .any(|&id| d.node(id).is_none() && d.link(id).is_none())
+    {
+        return Err("The original selection is no longer available. Create a new plan.".into());
+    }
+    if d.nodes.is_empty() {
+        return Err("Add a node to this diagram first.".into());
+    }
+    if run.phase == Phase::Review {
+        if !run.brief.protected(&book.data) {
+            return Err("The locked scope changed. Open Fleet to check the assignment.".into());
+        }
+    } else {
+        if run.phase.active() || book.protected.iter().any(|b| b.overlaps(&run.brief)) {
+            return Err("This scope has an active assignment. Review it in Fleet.".into());
+        }
+        if !d.locked {
+            book.edit(|book| book.page_mut().set_lock(ids, true))?;
+        }
+    }
+    Ok(RequestPlan {
+        revision: book.data.revision,
+        diagram: run.brief.diagram.id,
+        selection: ids.clone(),
+        provider,
+        instruction,
+    })
+}
+
 impl Desk {
+    pub(super) fn revising(&self) -> bool {
+        self.review
+            .previous
+            .is_some_and(|prior| prior.phase == Phase::Review)
+    }
+
+    pub(super) fn plan_again(&mut self, run: &Run) -> Result<(), String> {
+        let Some((project, d)) = self.book.data.diagram(run.brief.diagram.id) else {
+            return Err("This diagram no longer exists.".into());
+        };
+        if project.id != run.brief.project_id
+            || run
+                .brief
+                .selection
+                .iter()
+                .any(|&id| d.node(id).is_none() && d.link(id).is_none())
+        {
+            return Err("Some original items were removed. Create a new plan.".into());
+        }
+        self.open(run.brief.diagram.id);
+        self.book.selection.clone_from(&run.brief.selection);
+        self.review.previous = Some(Previous {
+            id: run.id,
+            phase: run.phase,
+        });
+        self.review.provider = run.provider;
+        self.review.direction.clone_from(&run.instruction);
+        self.review.all = run.brief.selection.is_empty();
+        self.dialog(Dialog::Plan);
+        Ok(())
+    }
+
+    fn submit_form(&mut self) -> Result<(), String> {
+        let provider = self.review.provider;
+        let instruction = self.review.direction.trim().to_owned();
+        let Some(previous) = self.review.previous else {
+            return self.start_plan(provider, self.review.all, instruction);
+        };
+        if self.net.submitting() || !self.net.synced(&self.book) {
+            return Err("Wait for the host to save the diagram before continuing.".into());
+        }
+        let run = self
+            .net
+            .runs
+            .iter()
+            .find(|r| r.id == previous.id && r.phase == previous.phase)
+            .ok_or("The original assignment changed. Review it in Fleet.")?;
+        let request = resume_request(&mut self.book, run, provider, instruction)?;
+        if previous.phase == Phase::Review {
+            self.net.replan(previous.id, request);
+        } else {
+            self.net.plan(&self.book, request)?;
+        }
+        self.inspect(Panel::Fleet);
+        self.audio.cue(Cue::Launch);
+        Ok(())
+    }
+
+    pub(super) fn repeating(&self) -> bool {
+        self.review.previous.is_some()
+    }
+
     pub(super) fn new_plan(&mut self) {
+        self.review.previous = None;
         self.review.all = self.book.selection.is_empty() || self.book.page().locked;
         self.review.direction.clear();
         self.dialog(Dialog::Plan)
@@ -129,18 +245,33 @@ impl Desk {
                 ui.selectable_value(&mut self.review.provider, provider, format!("{provider:?}"));
             }
         });
-        let scope = d.scope(&self.book.selection);
-        ui.horizontal_wrapped(|ui| {
-            caption(ui, "Scope");
-            ui.selectable_value(&mut self.review.all, true, "Whole diagram");
-            ui.add_enabled_ui(!scope.is_empty(), |ui| {
-                ui.selectable_value(
-                    &mut self.review.all,
-                    false,
-                    format!("Selection ({})", scope.len()),
-                );
+        let scope = if let Some(previous) = self.review.previous {
+            let Some(run) = self.net.runs.iter().find(|r| {
+                r.id == previous.id && r.phase == previous.phase && r.brief.diagram.id == d.id
+            }) else {
+                ui.colored_label(AMBER, "The assignment changed. Reopen it in Fleet.");
+                return false;
+            };
+            ui.horizontal_wrapped(|ui| {
+                caption(ui, "Original scope");
+                ui.label(summary(run));
             });
-        });
+            run.brief.selection.clone()
+        } else {
+            let scope = d.scope(&self.book.selection);
+            ui.horizontal_wrapped(|ui| {
+                caption(ui, "Scope");
+                ui.selectable_value(&mut self.review.all, true, "Whole diagram");
+                ui.add_enabled_ui(!scope.is_empty(), |ui| {
+                    ui.selectable_value(
+                        &mut self.review.all,
+                        false,
+                        format!("Selection ({})", scope.len()),
+                    );
+                });
+            });
+            scope
+        };
         let names = d
             .nodes
             .iter()
@@ -163,20 +294,44 @@ impl Desk {
                     ui.label(shorten(&names.join(", "), 116));
                 }
             });
+        if d.nodes
+            .iter()
+            .any(|n| n.detail.is_some() && (self.review.all || scope.contains(&n.id)))
+        {
+            caption(
+                ui,
+                "Only this diagram is included. Request a separate plan for linked details.",
+            );
+        }
         caption(ui, "What should the agent deliver?");
-        let editor=ui.add(TextEdit::multiline(&mut self.review.direction).id(Id::new("direction")).desired_width(f32::INFINITY)
-            .desired_rows(4).margin(vec2(10.,9.)).hint_text("Use the diagram and notes. Include features, constraints or acceptance criteria here."));
+        let editor = ScrollArea::vertical().id_salt("instructions").max_height(128.)
+            .show(ui, |ui| {
+                ui.add(TextEdit::multiline(&mut self.review.direction)
+                    .id(Id::new("direction"))
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(4)
+                    .margin(vec2(10.,9.))
+                    .hint_text("Use the diagram and notes. Add features, constraints or acceptance criteria here."))
+            }).inner;
         if self.need_focus {
             editor.request_focus();
             self.need_focus = false;
         }
-        ui.label(RichText::new("The scope stays locked until you unlock it. Review the plan, specification, directives and checks before any implementation.").size(13.).color(MUTED));
-        if wide(ui, "Lock scope and request plan", Icon::Plan, Some(AMBER)).clicked() {
-            match self.start_plan(
-                self.review.provider,
-                self.review.all,
-                self.review.direction.trim().to_string(),
-            ) {
+        let button = if self.revising() {
+            caption(
+                ui,
+                "A new plan on the latest code replaces this review and needs fresh approval. The same items stay locked.",
+            );
+            "Request revised plan"
+        } else {
+            caption(
+                ui,
+                "The scope stays locked until you unlock it. Review all five sections before approving implementation.",
+            );
+            "Lock scope and request plan"
+        };
+        if wide(ui, button, Icon::Plan, Some(AMBER)).clicked() {
+            match self.submit_form() {
                 Ok(()) => return true,
                 Err(e) => self.form_error = e,
             }
@@ -322,5 +477,46 @@ mod tests {
         assert!(!b.page().locked);
         let r = assignment(&mut b, Provider::Codex, true, "Make an app".into()).unwrap();
         assert!(b.page().locked && r.selection.is_empty());
+    }
+    #[test]
+    fn revising_a_selection_excludes_links_added_after_planning() {
+        let mut book = book();
+        let first = book.page().links[0].clone();
+        book.selection = vec![first.from, first.to];
+        let original = assignment(&mut book, Provider::Codex, false, String::new()).unwrap();
+        let mut run = Run {
+            id: KeyId::now_v7(),
+            provider: Provider::Codex,
+            phase: Phase::Review,
+            brief: Brief::capture(&book.data, original.diagram, &original.selection).unwrap(),
+            instruction: "Keep the schema".into(),
+            documents: None,
+            progress: String::new(),
+            files: vec![],
+            baseline: None,
+            approved_at: None,
+            created_at: String::new(),
+            directory: None,
+            preview: None,
+        };
+        book.protected.push(run.brief.clone());
+        let added = station::Link::new(first.from, first.to);
+        let id = added.id;
+        book.edit(|b| b.page_mut().links.push(added)).unwrap();
+        let request = resume_request(&mut book, &run, Provider::OpenCode, "Change".into()).unwrap();
+        assert_eq!(request.selection, original.selection);
+        assert!(!request.selection.contains(&id));
+        assert!(!book.page().locked(id));
+        run.phase = Phase::Complete;
+        assert!(resume_request(&mut book, &run, Provider::Codex, String::new()).is_err());
+        book.protected.clear();
+        book.edit(|b| b.page_mut().set_lock(&original.selection, false))
+            .unwrap();
+        let request = resume_request(&mut book, &run, Provider::Codex, String::new()).unwrap();
+        assert_eq!(request.selection, original.selection);
+        assert!(book.page().locked(first.id));
+        assert!(!book.page().locked(id));
+        book.adjacent(1);
+        assert!(resume_request(&mut book, &run, Provider::Codex, String::new()).is_err());
     }
 }

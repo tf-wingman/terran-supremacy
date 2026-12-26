@@ -180,16 +180,11 @@ impl Desk {
         self.audio.cue(Cue::Servo);
     }
     fn show(&mut self, ui: &mut Ui, pad: &mut Pad) {
-        for event in self.net.poll(
-            &mut self.book,
-            self.time,
-            self.gesture.active()
-                || self.menu.is_some()
-                || matches!(
-                    self.dialog,
-                    Some(Dialog::Name(_) | Dialog::Delete(_) | Dialog::Plan)
-                ),
-        ) {
+        let editing = self.gesture.active()
+            || self.menu.is_some()
+            || matches!(self.dialog, Some(Dialog::Name(_) | Dialog::Delete(_)))
+            || self.dialog == Some(Dialog::Plan) && !self.repeating();
+        for event in self.net.poll(&mut self.book, self.time, editing) {
             match event {
                 editor::net::Event::Loaded => self.comms.reloaded(),
                 editor::net::Event::Notice(s) => {

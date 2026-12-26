@@ -286,6 +286,7 @@ impl Desk {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(29.), Sense::hover());
                 close = icon_button(ui, r, Icon::Close, "Back to editor", false, true).clicked();
+                self.dialog_mic(ui, false);
                 ui.colored_label(c, state);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let title = format!("{:?}  /  {}", run.provider, run.brief.diagram.name);
@@ -380,6 +381,19 @@ impl Desk {
                 self.audio.cue(Cue::Cancel);
                 return;
             }
+            let repeat = match run.phase {
+                Phase::Review => Some("Revise plan"),
+                Phase::Complete | Phase::Cancelled | Phase::Failed => Some("New plan from this"),
+                _ => None,
+            };
+            if let Some(label) = repeat
+                && ui.button(label).clicked()
+            {
+                if let Err(error) = self.plan_again(run) {
+                    self.form_error = error;
+                }
+                return;
+            }
             if run.phase == Phase::Review && blocked.is_none() {
                 let (r, _) = ui.allocate_exact_size(vec2(208., 36.), Sense::hover());
                 if action_button(ui, r, "Approve and implement", Icon::Play, Some(AMBER)).clicked()
@@ -463,7 +477,7 @@ impl Desk {
                         close |= self.report_controls(ui, &run);
                     });
             });
-        if close || modal.should_close() {
+        if self.dialog == Some(Dialog::Report(id)) && (close || modal.should_close()) {
             self.dialog = None;
             self.report.source = None
         }
