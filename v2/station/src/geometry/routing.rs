@@ -463,6 +463,26 @@ mod tests {
     }
 
     #[test]
+    fn a_direct_dogleg_past_an_obscured_side_preserves_the_free_diagonal() {
+        let mut d = pair();
+        d.nodes[1].y = 54.;
+        let mut e = d.links[0].clone();
+        e.from_port = Some(Port::Right);
+        e.to_port = Some(Port::Bottom);
+        let points = path(&d, &e);
+        assert!(
+            points
+                .windows(2)
+                .any(|w| w[0][0] != w[1][0] && w[0][1] != w[1][1])
+        );
+        for w in points.windows(2) {
+            for n in &d.nodes {
+                assert!(radius(n, mix(w[0], w[1], 0.5)) > 1.);
+            }
+        }
+    }
+
+    #[test]
     fn reciprocal_links_and_coincident_centers_are_visible() {
         let mut d = pair();
         d.links.push(Link::new(d.nodes[1].id, d.nodes[0].id));

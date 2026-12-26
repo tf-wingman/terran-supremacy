@@ -123,7 +123,7 @@ fn leg(
         let backtracks = retraces(prev, a, run[1])
             || retraces(run[run.len() - 2], b, next)
             || run.windows(3).any(|w| retraces(w[0], w[1], w[2]));
-        let hits = |rects: &[Bounds]| rects.iter().filter(|r| r.crosses(&run)).count();
+        let hits = |rects: &[Bounds]| rects.iter().filter(|&&r| crosses(r, &run)).count();
         // Respect the chosen sides first, then skirt unrelated obstructions.
         let score = (
             backtracks,
@@ -140,6 +140,17 @@ fn leg(
     let pad = (12. + lane * 0.5).max(2.);
     let xs = [x, span.left - pad, span.right + pad];
     let ys = [y, span.top - pad, span.bottom + pad];
+    // A straight line to a distant side can clip a single padded corner.
+    // Keep the free diagonal on each side of that corner when possible.
+    if straight {
+        for r in &obstacles[..2] {
+            for x in [r.left, r.right] {
+                for y in [r.top, r.bottom] {
+                    consider(vec![a, [x, y], b]);
+                }
+            }
+        }
+    }
     consider(vec![a, [a[0], b[1]], b]);
     consider(vec![a, [b[0], a[1]], b]);
     for x in xs {
