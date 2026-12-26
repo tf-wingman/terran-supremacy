@@ -521,7 +521,7 @@ impl Desk {
                 &p,
                 area.right_bottom() + vec2(-15., 20.),
                 A::RIGHT_CENTER,
-                format!("{} nodes    ·    {} links", d.nodes.len(), d.links.len()),
+                counts(d.nodes.len(), d.links.len()),
                 12.,
                 MUTED,
             )

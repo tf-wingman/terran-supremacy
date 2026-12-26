@@ -37,11 +37,7 @@ pub(super) fn summary(run: &Run) -> String {
     if run.brief.selection.is_empty() {
         "Whole diagram".into()
     } else {
-        format!(
-            "{} nodes · {} links",
-            run.brief.diagram.nodes.len(),
-            run.brief.diagram.links.len()
-        )
+        counts(run.brief.diagram.nodes.len(), run.brief.diagram.links.len())
     }
 }
 
@@ -162,10 +158,7 @@ impl Desk {
             .corner_radius(5)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                caption(
-                    ui,
-                    &format!("{} nodes  ·  {} connections", names.len(), links),
-                );
+                caption(ui, &counts(names.len(), links));
                 if !names.is_empty() {
                     ui.label(shorten(&names.join(", "), 116));
                 }

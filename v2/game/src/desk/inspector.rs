@@ -207,7 +207,10 @@ impl Desk {
                 let scope = self.book.page().scope(&self.book.selection);
                 let extra = scope.len() - count;
                 if extra > 0 {
-                    ui.label(format!("Locks include {extra} internal links."));
+                    ui.label(format!(
+                        "Locks include {}.",
+                        quantity(extra, "internal link")
+                    ));
                 }
                 if wide(ui, "Align and distribute", Icon::Align, None).clicked() {
                     self.toggle_menu(Menu::Arrange, ui.cursor().left_top())
@@ -220,14 +223,7 @@ impl Desk {
             }
             let page = self.book.page();
             ui.label(RichText::new(&page.name).size(18.).strong());
-            caption(
-                ui,
-                &format!(
-                    "{} nodes     {} connections",
-                    page.nodes.len(),
-                    page.links.len()
-                ),
-            );
+            caption(ui, &counts(page.nodes.len(), page.links.len()));
             if wide(ui, "Rename diagram", Icon::Pen, None).clicked() {
                 self.act(Act::RenamePage)
             }

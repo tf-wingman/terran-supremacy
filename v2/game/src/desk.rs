@@ -119,6 +119,16 @@ pub fn frame(
         .show(ctx, |ui| desk.show(ui, &mut pad));
     Ok(())
 }
+fn quantity(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+}
+fn counts(nodes: usize, links: usize) -> String {
+    format!(
+        "{}  ·  {}",
+        quantity(nodes, "node"),
+        quantity(links, "link")
+    )
+}
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w, h))
 }

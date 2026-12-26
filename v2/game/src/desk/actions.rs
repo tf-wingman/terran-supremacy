@@ -336,7 +336,7 @@ impl Desk {
                             ui.label(RichText::new(&project.name).font(font(17.)).color(AMBER));
                             for (i,d) in project.diagrams.iter().enumerate(){
                                 if !all&&!d.name.to_lowercase().contains(&q){continue}
-                                let label=format!("{}{}    ·    {} nodes",d.name,if i==0{"   /   Master"}else{""},d.nodes.len());
+                                let label=format!("{}{}    ·    {}",d.name,if i==0{"   /   Master"}else{""},quantity(d.nodes.len(),"node"));
                                 if ui.selectable_label(d.id==self.book.page().id,label).clicked(){action=Some(Act::Open(d.id))}
                             }
                             ui.separator();

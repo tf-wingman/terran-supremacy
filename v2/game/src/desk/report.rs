@@ -280,7 +280,10 @@ impl Desk {
                     ui.colored_label(c,state);
                 });
             });
-            caption(ui,&format!("{}    ·    {}    ·    {}",run.brief.project,review::summary(&run),run.created_at));
+            let when=if run.created_at.ends_with("+00:00")||run.created_at.ends_with('Z'){
+                format!("{} UTC",run.created_at.get(..16).unwrap_or(&run.created_at).replace('T'," "))
+            }else{run.created_at.clone()};
+            caption(ui,&format!("{}    ·    {}    ·    {}",run.brief.project,review::summary(&run),when));
             ui.horizontal_wrapped(|ui|{
                 ui.spacing_mut().item_spacing.x=3.;
                 ui.selectable_value(&mut self.report.tab,Tab::All,"Overview");
