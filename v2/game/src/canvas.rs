@@ -240,6 +240,18 @@ fn chevron(p: &Painter, tip: Pos2, dir: Vec2, size: f32, tint: Color32) {
     p.add(Shape::line(marks.to_vec(), Stroke::new(3. * size, tint)));
 }
 
+/// Leave the hull silhouette open between the four real resize corners.
+fn reticle(p: &Painter, rect: Rect, tint: Color32) {
+    let reach = (rect.size().min_elem() * 0.2).min(14.);
+    for q in [rect.min, rect.max, rect.left_bottom(), rect.right_top()] {
+        let delta = rect.center() - q;
+        let arm = vec2(delta.x.signum(), delta.y.signum()) * reach;
+        let corner = [q + vec2(arm.x, 0.), q, q + vec2(0., arm.y)];
+        p.add(Shape::line(corner.to_vec(), Stroke::new(3.5_f32, DEEP)));
+        p.add(Shape::line(corner.to_vec(), Stroke::new(1.5_f32, tint)));
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Sky {
     #[default]
@@ -596,14 +608,22 @@ impl View {
             if !self.area.intersects(r.expand(68.)) {
                 continue;
             }
-            if hulls.contains_key(&n.id) {
+            let ship = hulls.contains_key(&n.id);
+            if ship {
                 let offset = if self.motion {
-                    (t * 1.34 + i as f32 * 2.7).sin() * 2.0
+                    (t * 1.34 + i as f32 * 2.7).sin() * (r.height() * 0.025).min(2.)
                 } else {
                     0.
                 };
-                halo(p, r.center(), r.height() * 0.83, c);
-                art.ship(p, n.kind, r.translate(vec2(0., offset)));
+                let span = r.size().min_elem();
+                let frame = r.expand((span * 0.065).min(5. * size));
+                halo(
+                    p,
+                    r.center(),
+                    span * 0.84,
+                    if sel || hot { c } else { c.gamma_multiply(0.7) },
+                );
+                art.ship(p, n.kind, frame.translate(vec2(0., offset)));
             } else if n.kind == Kind::Note {
                 conventional(p, n.kind, r, AMBER, Color32::from_rgb(58, 45, 30));
                 let p = p.with_clip_rect(r.shrink(6.));
@@ -639,7 +659,12 @@ impl View {
                 tag.paint(p, FG, if sel { c } else { LINE });
             }
             if sel || hot {
-                outline(p, r, if sel { c } else { c.gamma_multiply(0.65) }, 4.);
+                let tint = if sel { c } else { c.gamma_multiply(0.65) };
+                if ship {
+                    reticle(p, r, tint);
+                } else {
+                    outline(p, r, tint, 4.);
+                }
                 if sel && !locked {
                     for q in [r.min, r.max, r.right_top(), r.left_bottom()] {
                         let handle = Rect::from_center_size(q, Vec2::splat(7.));
