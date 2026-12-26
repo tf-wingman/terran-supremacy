@@ -1,5 +1,6 @@
 //! Manual diagram views survive navigation, even when it was Emma or undo
 //! that switched pages. Auto framing keeps room to draw on sparse pages.
+mod destinations;
 use super::*;
 use std::collections::{HashMap, HashSet};
 
@@ -22,6 +23,7 @@ struct Flight {
     last: Pose,
     start: f64,
     duration: f64,
+    route: Vec<Pos2>,
 }
 
 impl Flight {
@@ -41,7 +43,9 @@ impl Flight {
         } else {
             (scale - near) / (far - near) * (far / scale)
         };
-        Pose(a.lerp(b, pan), scale)
+        let center = editor::canvas::along(&self.route, pan.clamp(0., 1.))
+            .map_or_else(|| a.lerp(b, pan), |(q, _)| q);
+        Pose(center, scale)
     }
 }
 
@@ -73,6 +77,7 @@ impl Cameras {
             last: from,
             start: now,
             duration: 0.315 + 0.04 * f64::from(octaves),
+            route: Vec::new(),
         });
     }
 }
