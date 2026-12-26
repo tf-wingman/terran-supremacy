@@ -84,6 +84,7 @@ impl Desk {
             self.inspector(ui, r);
         }
         self.captain(ui, full, s);
+        self.destinations(ui, full, s);
     }
 
     pub(super) fn recovery_needed(&self) -> bool {
