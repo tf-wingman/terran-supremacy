@@ -142,6 +142,24 @@ fn elbow(d: &Diagram, a: &Node, b: &Node, bend: Option<Point>, lane: f32) -> Vec
         // never a path that immediately doubles back on itself.
         let between_x = (x - s[0]) * (x - t[0]) <= 0.;
         let between_y = (y - s[1]) * (y - t[1]) <= 0.;
+        // Dragging a bend straight past a port would trace the same line
+        // twice. Bring the farther endpoint around the outside instead.
+        if !between_x && s[1] == y && t[1] == y {
+            let top = y - a.h.max(b.h) * 0.5 - 24.;
+            return if (a.x - x).abs() > (b.x - x).abs() {
+                vec![s, [s[0], top], [x, top], [x, y], t]
+            } else {
+                vec![s, [x, y], [x, top], [t[0], top], t]
+            };
+        }
+        if !between_y && s[0] == x && t[0] == x {
+            let left = x - a.w.max(b.w) * 0.5 - 24.;
+            return if (a.y - y).abs() > (b.y - y).abs() {
+                vec![s, [left, s[1]], [left, y], [x, y], t]
+            } else {
+                vec![s, [x, y], [left, y], [left, t[1]], t]
+            };
+        }
         let mut result = match (between_x, between_y) {
             (true, false) => vec![s, [s[0], y], [x, y], [t[0], y], t],
             (false, true) => vec![s, [x, s[1]], [x, y], [x, t[1]], t],
@@ -432,5 +450,23 @@ mod tests {
         let manual = path(&d, &d.links[0]);
         assert!(manual.contains(&anchor));
         check(&d, &d.links[0]);
+    }
+
+    #[test]
+    fn a_bend_past_an_aligned_port_keeps_the_return_leg_visible() {
+        let mut d = pair();
+        d.links[0].route = Route::Orthogonal;
+        for [x, y] in [[300., 0.], [0., 300.]] {
+            d.nodes[1].x = x;
+            d.nodes[1].y = y;
+            for factor in [-0.5, 1.5] {
+                let bend = [x * factor, y * factor];
+                d.links[0].bend = Some(bend);
+                let p = path(&d, &d.links[0]);
+                assert!(p.contains(&bend));
+                assert_eq!(p.len(), 5);
+                check(&d, &d.links[0]);
+            }
+        }
     }
 }
