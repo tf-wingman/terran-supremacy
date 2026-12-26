@@ -23,13 +23,17 @@ fn facing(node: &Node, toward: Point) -> Port {
     }
 }
 
-fn dock(node: &Node, port: Port, other: &Node) -> [Point; 2] {
-    let (axis, sign) = match port {
+fn normal(port: Port) -> (usize, f32) {
+    match port {
         Port::Left => (0, -1.),
         Port::Top => (1, -1.),
         Port::Right => (0, 1.),
         Port::Bottom => (1, 1.),
-    };
+    }
+}
+
+fn dock(node: &Node, port: Port, other: &Node) -> [Point; 2] {
+    let (axis, sign) = normal(port);
     let mut anchor = [node.x, node.y];
     anchor[axis] += sign * [node.w, node.h][axis] * 0.5;
     let mut lead = if port == Port::Bottom { 72. } else { 30. };
@@ -251,6 +255,19 @@ pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> 
         );
     }
     let [s, t] = [start[1], end[1]];
+    // Same-facing ports can usually share one straight exterior channel.
+    // Place both lanes outwards so an offset never folds back into a lead.
+    if pa == pb && link.route == Route::Orthogonal && link.bend.is_none() {
+        let (axis, sign) = normal(pa);
+        let spacing = lane.abs() + if lane > 0. { 15. } else { 0. };
+        let outer = (s[axis] * sign).max(t[axis] * sign) + spacing;
+        let [mut u, mut v] = [s, t];
+        u[axis] = outer * sign;
+        v[axis] = outer * sign;
+        if u != v && !obstacles.iter().any(|r| r.crosses(&[s, u, v, t])) {
+            return vec![start[0], u, v, end[0]];
+        }
+    }
     let mid = mix(s, t, 0.5);
     let [dx, dy] = delta(s, t);
     let distance = dx.hypot(dy).max(0.001);

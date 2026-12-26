@@ -582,6 +582,26 @@ mod tests {
     }
 
     #[test]
+    fn parallel_top_ports_use_separate_exterior_channels_without_extra_elbows() {
+        let mut d = pair();
+        d.nodes[1].h = 110.;
+        d.links.push(Link::new(d.nodes[1].id, d.nodes[0].id));
+        for e in &mut d.links {
+            e.route = Route::Orthogonal;
+            e.from_port = Some(Port::Top);
+            e.to_port = Some(Port::Top);
+        }
+        let first = path(&d, &d.links[0]);
+        let second = path(&d, &d.links[1]);
+        assert_ne!(first[1][1], second[1][1]);
+        for run in [first, second] {
+            assert_eq!(run.len(), 4);
+            assert_eq!(run[1][1], run[2][1]);
+            assert!(run[1][1] < -55.);
+        }
+    }
+
+    #[test]
     fn elbow_bypasses_horizontal_and_vertical_obstacles_and_their_captions() {
         let mut d = pair();
         d.links.push(Link::new(d.nodes[1].id, d.nodes[0].id));
