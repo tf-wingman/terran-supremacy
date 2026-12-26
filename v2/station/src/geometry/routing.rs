@@ -1,4 +1,5 @@
 use crate::{Diagram, Kind, Link, Node, Route};
+mod ports;
 
 type Point = [f32; 2];
 
@@ -81,10 +82,11 @@ fn curve(a: Point, through: Point, b: Point) -> Vec<Point> {
     (0..=32)
         .map(|i| {
             let t = i as f32 / 32.;
-            if i == 16 {
-                through
-            } else {
-                mix(mix(a, c, t), mix(c, b, t), t)
+            match i {
+                0 => a,
+                16 => through,
+                32 => b,
+                _ => mix(mix(a, c, t), mix(c, b, t), t),
             }
         })
         .collect()
@@ -282,9 +284,16 @@ pub fn path(diagram: &Diagram, edge: &Link) -> Vec<[f32; 2]> {
     // reversing an arrow keeps its existing trajectory.
     let reverse = from.id > to.id;
     let (a, b) = if reverse { (to, from) } else { (from, to) };
+    let lane = lane(diagram, edge);
+    if edge.from_port.is_some() || edge.to_port.is_some() {
+        let mut points = ports::route(diagram, edge, a, b, lane);
+        if reverse {
+            points.reverse();
+        }
+        return points;
+    }
     let s = [a.x, a.y];
     let t = [b.x, b.y];
-    let lane = lane(diagram, edge);
     let dx = t[0] - s[0];
     let dy = t[1] - s[1];
     let distance = dx.hypot(dy);
@@ -335,6 +344,7 @@ pub fn path(diagram: &Diagram, edge: &Link) -> Vec<[f32; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Port;
     fn pair() -> Diagram {
         let mut d = Diagram::new("Pair");
         d.nodes.push(Node::new(Kind::App, 0., 0.));
@@ -385,6 +395,70 @@ mod tests {
             let points = path(&d, &d.links[0]);
             assert!(points.contains(&[150., -120.]));
             assert!(points.windows(3).all(|w| w[0] != w[2]));
+        }
+    }
+
+    fn check_port(n: &Node, port: Port, p: Point, q: Point) {
+        let [x, y] = [p[0] - n.x, p[1] - n.y];
+        let [u, v] = [q[0] - p[0], q[1] - p[1]];
+        match port {
+            Port::Left => assert!(x == -n.w * 0.5 && y == 0. && u < 0. && v == 0.),
+            Port::Right => assert!(x == n.w * 0.5 && y == 0. && u > 0. && v == 0.),
+            Port::Top => assert!(x == 0. && y == -n.h * 0.5 && u == 0. && v < 0.),
+            Port::Bottom => assert!(x == 0. && y == n.h * 0.5 && u == 0. && v > 0.),
+        }
+    }
+
+    #[test]
+    fn side_pins_keep_exact_normals_and_bends_after_moving_or_resizing() {
+        let mut d = pair();
+        d.nodes[1].w = 184.;
+        for [x, y] in [[300., 0.], [-145., 219.], [0., 0.]] {
+            d.nodes[1].x = x;
+            d.nodes[1].y = y;
+            for route in [Route::Direct, Route::Curve, Route::Orthogonal] {
+                for a in Port::ALL {
+                    for b in Port::ALL {
+                        for bend in [None, Some([140., -145.])] {
+                            let mut e = d.links[0].clone();
+                            e.from_port = Some(a);
+                            e.to_port = Some(b);
+                            e.route = route;
+                            e.bend = bend;
+                            check(&d, &e);
+                            let mut p = path(&d, &e);
+                            check_port(&d.nodes[0], a, p[0], p[1]);
+                            p.reverse();
+                            check_port(&d.nodes[1], b, p[0], p[1]);
+                            if let Some(q) = bend {
+                                assert!(p.contains(&q));
+                            }
+                            std::mem::swap(&mut e.from, &mut e.to);
+                            std::mem::swap(&mut e.from_port, &mut e.to_port);
+                            assert_eq!(path(&d, &e), p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_pinned_side_leaves_the_other_free_and_skirts_blockers() {
+        let mut d = pair();
+        d.nodes[1].x = 600.;
+        d.nodes.push(Node::new(Kind::Server, 300., 0.));
+        let mut e = d.links[0].clone();
+        e.route = Route::Orthogonal;
+        e.from_port = Some(Port::Right);
+        for sign in [1., -1.] {
+            d.nodes[1].x = sign * 600.;
+            d.nodes[2].x = sign * 300.;
+            let p = path(&d, &e);
+            check_port(&d.nodes[0], Port::Right, p[0], p[1]);
+            let toward = if sign > 0. { Port::Left } else { Port::Right };
+            check_port(&d.nodes[1], toward, p[p.len() - 1], p[p.len() - 2]);
+            assert!(!Bounds::around(&d.nodes[2]).crosses(&p), "{p:?}");
         }
     }
 

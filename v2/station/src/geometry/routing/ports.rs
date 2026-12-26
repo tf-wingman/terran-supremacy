@@ -1,0 +1,218 @@
+//! Ported links leave and enter on the chosen surface normals. The short
+//! straight sections remain independent of the route between them.
+use super::{Bounds, Diagram, Link, Node, Point, Route, curve, mix};
+use crate::Port;
+
+fn delta(a: Point, b: Point) -> Point {
+    [b[0] - a[0], b[1] - a[1]]
+}
+
+fn length([x, y]: Point) -> f32 {
+    x.hypot(y)
+}
+
+fn facing(node: &Node, toward: Point) -> Port {
+    let x = (toward[0] - node.x) / node.w;
+    let y = (toward[1] - node.y) / node.h;
+    if x.abs() >= y.abs() {
+        if x < 0. { Port::Left } else { Port::Right }
+    } else if y < 0. {
+        Port::Top
+    } else {
+        Port::Bottom
+    }
+}
+
+fn dock(node: &Node, port: Port, other: &Node) -> [Point; 2] {
+    let (axis, sign) = match port {
+        Port::Left => (0, -1.),
+        Port::Top => (1, -1.),
+        Port::Right => (0, 1.),
+        Port::Bottom => (1, 1.),
+    };
+    let mut anchor = [node.x, node.y];
+    anchor[axis] += sign * [node.w, node.h][axis] * 0.5;
+    let mut lead = if port == Port::Bottom { 72. } else { 30. };
+    let center = [other.x, other.y];
+    let half = [other.w * 0.5, other.h * 0.5];
+    if (anchor[1 - axis] - center[1 - axis]).abs() <= half[1 - axis] {
+        let distance = (center[axis] - anchor[axis]) * sign;
+        let gap = distance - half[axis];
+        if gap > 0. {
+            // Leave room for the opposing port when the nodes are close.
+            lead = f32::min(lead, gap * 0.4);
+        } else if distance + half[axis] > 0. {
+            // A buried port must reach outside both overlapping shapes.
+            lead += distance + half[axis];
+        }
+    }
+    let mut exit = anchor;
+    exit[axis] += sign * lead;
+    [anchor, exit]
+}
+
+// The box axes reject most segments. For a diagonal, test the segment's
+// normal too so a line just outside a corner remains unobstructed.
+fn crosses(b: Bounds, run: &[Point]) -> bool {
+    run.windows(2).any(|w| {
+        if !b.crosses(w) {
+            return false;
+        }
+        let [dx, dy] = delta(w[0], w[1]);
+        let distance =
+            (b.left + b.right - 2. * w[0][0]) * dy - (b.top + b.bottom - 2. * w[0][1]) * dx;
+        distance.abs() < (b.right - b.left) * dy.abs() + (b.bottom - b.top) * dx.abs()
+    })
+}
+
+fn retraces(a: Point, b: Point, c: Point) -> bool {
+    let [x, y] = delta(a, b);
+    let [u, v] = delta(b, c);
+    x * u + y * v < 0. && (x * v - y * u).abs() < 0.01
+}
+
+/// A bounded set of routing channels keeps interactive dragging predictable.
+/// Try a direct leg, the two elbows, then the inner and exterior channels.
+fn leg(
+    [prev, a]: [Point; 2],
+    [next, b]: [Point; 2],
+    obstacles: &[Bounds],
+    straight: bool,
+    lane: f32,
+) -> Vec<Point> {
+    if a == b {
+        if !retraces(prev, a, next) {
+            return vec![a];
+        }
+        // Collinear, overlapping sides can have a common exit. Keep a
+        // short loop outside the hull instead of retracing the lead.
+        let [dx, dy] = delta(prev, a);
+        let k = 32. / dx.hypot(dy);
+        let [x, y] = [dx * k, dy * k];
+        return vec![
+            a,
+            [a[0] + y, a[1] - x],
+            [a[0] + x + y, a[1] + y - x],
+            [a[0] + x, a[1] + y],
+            b,
+        ];
+    }
+    let aligned = a[0] == b[0] || a[1] == b[1];
+    if (straight || aligned)
+        && !retraces(prev, a, b)
+        && !retraces(a, b, next)
+        && !obstacles.iter().any(|&r| crosses(r, &[a, b]))
+    {
+        return vec![a, b];
+    }
+    let mut span = obstacles[0];
+    span.include(obstacles[1]);
+    for &r in &obstacles[2..] {
+        if r.crosses(&[a, b]) {
+            span.include(r);
+        }
+    }
+    let mut best = Vec::new();
+    let mut cost = (true, usize::MAX, usize::MAX, f32::INFINITY);
+    let mut consider = |mut run: Vec<Point>| {
+        run.dedup();
+        if run.len() < 2 {
+            return;
+        }
+        let distance: f32 = run.windows(2).map(|w| length(delta(w[0], w[1]))).sum();
+        let backtracks = retraces(prev, a, run[1])
+            || retraces(run[run.len() - 2], b, next)
+            || run.windows(3).any(|w| retraces(w[0], w[1], w[2]));
+        let hits = |rects: &[Bounds]| rects.iter().filter(|r| r.crosses(&run)).count();
+        // Respect the chosen sides first, then skirt unrelated obstructions.
+        let score = (
+            backtracks,
+            hits(&obstacles[..2]),
+            hits(&obstacles[2..]),
+            distance + 12. * run.len() as f32,
+        );
+        if score < cost {
+            cost = score;
+            best = run;
+        }
+    };
+    let [x, y] = mix(a, b, 0.5);
+    let pad = (12. + lane * 0.5).max(2.);
+    let xs = [x, span.left - pad, span.right + pad];
+    let ys = [y, span.top - pad, span.bottom + pad];
+    consider(vec![a, [a[0], b[1]], b]);
+    consider(vec![a, [b[0], a[1]], b]);
+    for x in xs {
+        consider(vec![a, [x, a[1]], [x, b[1]], b]);
+    }
+    for y in ys {
+        consider(vec![a, [a[0], y], [b[0], y], b]);
+    }
+    for x in xs {
+        for y in ys {
+            consider(vec![a, [x, a[1]], [x, y], [b[0], y], b]);
+            consider(vec![a, [a[0], y], [x, y], [x, b[1]], b]);
+        }
+    }
+    best
+}
+
+pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> Vec<Point> {
+    let (pa, pb) = if a.id == link.from {
+        (link.from_port, link.to_port)
+    } else {
+        (link.to_port, link.from_port)
+    };
+    let pa = pa.unwrap_or_else(|| facing(a, link.bend.unwrap_or([b.x, b.y])));
+    let pb = pb.unwrap_or_else(|| facing(b, link.bend.unwrap_or([a.x, a.y])));
+    let start = dock(a, pa, b);
+    let end = dock(b, pb, a);
+    let mut obstacles = vec![Bounds::around(a), Bounds::around(b)];
+    if link.route == Route::Orthogonal {
+        obstacles.extend(
+            d.nodes
+                .iter()
+                .filter(|n| n.id != a.id && n.id != b.id)
+                .map(Bounds::around),
+        );
+    }
+    let [s, t] = [start[1], end[1]];
+    let mid = mix(s, t, 0.5);
+    let [dx, dy] = delta(s, t);
+    let distance = dx.hypot(dy).max(0.001);
+    let offset = |amount| {
+        [
+            mid[0] - amount * dy / distance,
+            mid[1] + amount * dx / distance,
+        ]
+    };
+    let through = link.bend.or_else(|| (lane != 0.).then(|| offset(lane)));
+    let mut points = vec![start[0]];
+    if link.route == Route::Curve {
+        let bend = link
+            .bend
+            .unwrap_or_else(|| offset(lane + (distance * 0.18).clamp(20., 90.)));
+        let arc = curve(s, bend, t);
+        if s != t
+            && !obstacles.iter().any(|&r| crosses(r, &arc))
+            && !arc.windows(3).any(|w| retraces(w[0], w[1], w[2]))
+            && !retraces(start[0], s, arc[1])
+            && !retraces(arc[arc.len() - 2], t, end[0])
+        {
+            points.extend(arc);
+        }
+    }
+    if points.len() == 1 {
+        let straight = link.route != Route::Orthogonal;
+        if let Some(p) = through {
+            points.extend(leg(start, [p, p], &obstacles, straight, lane));
+            let prev = points[points.len() - 2];
+            points.extend(leg([prev, p], end, &obstacles, straight, lane));
+        } else {
+            points.extend(leg(start, end, &obstacles, straight, lane));
+        }
+    }
+    points.push(end[0]);
+    points.dedup();
+    points
+}
