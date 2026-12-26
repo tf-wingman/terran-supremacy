@@ -1,7 +1,7 @@
 //! Run with a scratch PostgreSQL 18 DATABASE_URL and
 //! cargo test -p terran-server store::tests:: -- --ignored
 use super::*;
-use station::{Arrows, Diagram, Kind, Link, Node, Project, Route};
+use station::{Arrows, Diagram, Kind, Link, Node, Port, Project, Route};
 
 fn example() -> Library {
     let mut project = Project::new("Orbital cargo");
@@ -71,6 +71,56 @@ async fn round_trip_reorder_move_rewire_and_delete(pool: PgPool) -> Result<()> {
     library.projects[0].diagrams.truncate(1);
     library.revision = save(&mut db, &library).await?;
     assert_eq!(load(&mut db).await?, library);
+    Ok(())
+}
+
+#[sqlx::test]
+#[ignore = "requires PostgreSQL 18 DATABASE_URL with CREATEDB"]
+async fn link_endpoints_can_be_fixed_and_released_independently(pool: PgPool) -> Result<()> {
+    let mut library = example();
+    let link = &mut library.projects[0].diagrams[0].links[1];
+    link.from_port = Some(Port::Top);
+    link.to_port = Some(Port::Right);
+    let id = link.id;
+    seed(&pool, &library).await?;
+    let mut db = pool.acquire().await?;
+    let sides: (String, String) =
+        sqlx::query_as("SELECT from_port, to_port FROM design.link WHERE id = $1")
+            .bind(id)
+            .fetch_one(&mut *db)
+            .await?;
+    assert_eq!(sides, ("Top".into(), "Right".into()));
+    assert_eq!(load(&mut db).await?, library);
+
+    // A single endpoint change must trigger MERGE even when the route stays put.
+    for port in Port::ALL {
+        for sides in [
+            (Some(port), None),
+            (Some(port), Some(port)),
+            (None, Some(port)),
+            (None, None),
+        ] {
+            let link = &mut library.projects[0].diagrams[0].links[1];
+            (link.from_port, link.to_port) = sides;
+            library.revision = save(&mut db, &library).await?;
+            assert_eq!(load(&mut db).await?, library);
+        }
+    }
+    for sql in [
+        "UPDATE design.link SET from_port = 'Center' WHERE id = $1",
+        "UPDATE design.link SET to_port = 'Center' WHERE id = $1",
+    ] {
+        let error = sqlx::query(sql)
+            .bind(id)
+            .execute(&mut *db)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .as_database_error()
+                .is_some_and(|e| e.is_check_violation())
+        );
+    }
     Ok(())
 }
 

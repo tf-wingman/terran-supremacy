@@ -29,6 +29,7 @@ pub async fn load(connection: &mut PgConnection) -> Result<Library> {
         ), links AS (
             SELECT diagram_id, json_agg(json_build_object(
                 'id', id, 'from', source_node_id, 'to', target_node_id,
+                'from_port', from_port, 'to_port', to_port,
                 'label', label, 'note', note, 'route', route, 'arrows', arrows,
                 'color', color, 'locked', locked,
                 'bend', CASE WHEN bend_x IS NOT NULL THEN json_build_array(bend_x, bend_y) END
@@ -204,23 +205,25 @@ async fn persist(db: &mut PgConnection, id: Id, library: &Library) -> Result<()>
         r#"MERGE INTO design.link l
          USING jsonb_to_recordset($1) AS r(
             id uuid, diagram_id uuid, "from" uuid, "to" uuid, ordinal integer, label text,
-            note text, route text, arrows text, bend real[], locked boolean, color smallint
+            note text, route text, arrows text, bend real[], locked boolean, color smallint,
+            from_port text, to_port text
          ) ON l.id = r.id
          WHEN MATCHED AND
             (l.diagram_id, l.source_node_id, l.target_node_id, l.ordinal, l.label, l.note,
-             l.route, l.arrows, l.bend_x, l.bend_y, l.locked, l.color)
+             l.route, l.arrows, l.bend_x, l.bend_y, l.locked, l.color, l.from_port, l.to_port)
             IS DISTINCT FROM
             (r.diagram_id, r."from", r."to", r.ordinal, r.label, r.note,
-             r.route, r.arrows, r.bend[1], r.bend[2], r.locked, r.color)
+             r.route, r.arrows, r.bend[1], r.bend[2], r.locked, r.color, r.from_port, r.to_port)
             THEN UPDATE SET diagram_id = r.diagram_id, source_node_id = r."from",
                 target_node_id = r."to", ordinal = r.ordinal, label = r.label, note = r.note,
                 route = r.route, arrows = r.arrows, bend_x = r.bend[1], bend_y = r.bend[2],
+                from_port = r.from_port, to_port = r.to_port,
                 locked = r.locked, color = r.color, updated_at = now()
          WHEN NOT MATCHED THEN INSERT
             (id, diagram_id, source_node_id, target_node_id, ordinal, label, note,
-             route, arrows, bend_x, bend_y, locked, color)
+             route, arrows, bend_x, bend_y, locked, color, from_port, to_port)
             VALUES (r.id, r.diagram_id, r."from", r."to", r.ordinal, r.label, r.note,
-                    r.route, r.arrows, r.bend[1], r.bend[2], r.locked, r.color)"#,
+                    r.route, r.arrows, r.bend[1], r.bend[2], r.locked, r.color, r.from_port, r.to_port)"#,
     )
     .bind(Json(&links))
     .execute(&mut *db)
