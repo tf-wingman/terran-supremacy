@@ -8,7 +8,9 @@ use crate::{
 use bevy_egui::egui::{CursorIcon, Key, Painter, PointerButton, Pos2, Rect, Sense, Ui, Vec2, pos2};
 use station::{Id, Kind, Link, Node, geometry};
 
+mod guides;
 mod handles;
+use guides::Translation;
 use handles::{Corner, EdgeHandles, Endpoint, Handle};
 
 #[cfg(test)]
@@ -65,7 +67,7 @@ enum Action {
 }
 
 enum Transform {
-    Move { anchor: Pos2, applied: Vec2 },
+    Move(Translation),
     Resize(Corner),
     Bend { edge: Id, anchor: Pos2 },
 }
@@ -322,21 +324,18 @@ impl Gesture {
         if book.page().locked(id) {
             return Err("Unlock this item before moving it.".into());
         }
+        let before = book.before();
+        if !book.selection.contains(&id) {
+            book.select(id, additive);
+        }
         let transform = if let Some(node) = book.page().node(id) {
-            Transform::Move {
-                anchor: pos2(node.x, node.y),
-                applied: Vec2::ZERO,
-            }
+            Transform::Move(Translation::new(view, book, node))
         } else {
             Transform::Bend {
                 edge: id,
                 anchor: view.world(start),
             }
         };
-        let before = book.before();
-        if !book.selection.contains(&id) {
-            book.select(id, additive);
-        }
         Ok(Some(Action::Edit { before, transform }))
     }
 }
@@ -364,13 +363,8 @@ impl Drag {
                 CursorIcon::Crosshair
             }
             Action::Edit { transform, .. } => match transform {
-                Transform::Move { anchor, applied } => {
-                    let target = snap_drag(view, *anchor, delta) - *anchor;
-                    let step = target - *applied;
-                    if step != Vec2::ZERO {
-                        book.move_selection(step.x, step.y);
-                        *applied = target;
-                    }
+                Transform::Move(translation) => {
+                    translation.apply(p, view, book, delta);
                     CursorIcon::Grabbing
                 }
                 Transform::Resize(corner) => corner.resize(view, book, delta),

@@ -362,3 +362,33 @@ fn edge_label_double_click_and_locked_bend() {
     assert_eq!(c.book.page().links[0].bend, None);
     assert_eq!(c.book.serial, 0);
 }
+
+#[test]
+fn nearby_center_and_top_alignment_override_grid_but_leave_locked_nodes_fixed() {
+    let mut c = Canvas::new();
+    c.book.page_mut().nodes[1].y = 137.;
+    c.book.page_mut().nodes[1].locked = true;
+    c.view.snap = true;
+    let fixed = c.rect(1);
+    c.drag(c.rect(0).center(), c.view.at(pos2(-210., 139.)));
+    assert_eq!(c.rect(0).center().y, fixed.center().y);
+    assert_eq!(c.book.page().nodes[0].x, -208.);
+    c.drag(c.rect(0).center(), c.view.at(pos2(-182., 127.)));
+    assert_eq!(c.rect(0).top(), fixed.top());
+    assert_eq!(c.rect(1), fixed);
+    c.view.snap = false;
+    c.drag(c.rect(0).center(), c.view.at(pos2(-210., 139.)));
+    assert_eq!(c.book.page().nodes[0].y, 139.);
+}
+
+#[test]
+fn group_snap_preserves_offsets_and_off_grid_axis() {
+    let mut c = Canvas::new();
+    c.view.snap = true;
+    c.book.page_mut().nodes[0].y = 3.;
+    c.book.selection = vec![c.id(0), c.id(1)];
+    let old = c.rect(1).center() - c.rect(0).center();
+    c.drag(c.rect(0).center(), c.rect(0).center() + vec2(35., 0.));
+    assert_eq!(c.book.page().nodes[0].y, 3.);
+    assert_eq!(c.rect(1).center() - c.rect(0).center(), old);
+}
