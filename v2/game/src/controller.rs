@@ -9,6 +9,7 @@ use bevy_egui::{
     EguiContext, EguiInput, EguiPreUpdateSet, EguiPrimaryContextPass, PrimaryEguiContext,
     egui::{self, Color32, Event, Key, PointerButton, Pos2, RawInput, Rect, Stroke, vec2},
 };
+mod keyboard;
 
 pub struct ControllerPlugin;
 
@@ -50,6 +51,7 @@ pub struct Pad {
     held: Option<(Button, PointerButton)>,
     nudge: Repeat,
     restore_cursor: bool,
+    keyboard: Option<keyboard::Keyboard>,
 }
 
 /// One exact step on a tap, followed by typematic repeats when held down.
@@ -166,6 +168,10 @@ fn read(
 }
 
 impl Pad {
+    pub fn keyboard_open(&self) -> bool {
+        self.keyboard.is_some()
+    }
+
     fn relinquish(&mut self, input: &mut RawInput) {
         if let Some(pos) = self.cursor.take() {
             let mut cancel = Vec::new();
@@ -184,6 +190,7 @@ impl Pad {
             input.events.splice(0..0, cancel);
         }
         self.capture = None;
+        self.keyboard = None;
         self.active = false;
         self.nudge = Repeat::default();
     }
@@ -206,6 +213,12 @@ impl Pad {
                 Event::PointerButton { .. } | Event::MouseWheel { .. } | Event::Touch { .. }
             ) || (self.held.is_none() && matches!(event, Event::PointerMoved(_)))
         }) {
+            if self.keyboard_open() {
+                // Never pass a click through a closing keyboard to the editor.
+                input
+                    .events
+                    .retain(|event| !matches!(event, Event::PointerButton { .. }));
+            }
             self.relinquish(input);
             return;
         }
@@ -226,6 +239,9 @@ impl Pad {
             return;
         }
         self.active = true;
+        if self.held.is_none() && self.type_with_controller(ctx, id, p, input, dt) {
+            return;
+        }
         let bounds = input.screen_rect.unwrap_or_else(|| ctx.content_rect());
         let start = self
             .cursor
@@ -240,6 +256,38 @@ impl Pad {
         }
         self.pointer(id, p, input, pos);
         self.shortcuts(p, input, pos, dt);
+    }
+
+    fn type_with_controller(
+        &mut self,
+        ctx: &egui::Context,
+        id: Entity,
+        p: &Gamepad,
+        input: &mut RawInput,
+        dt: f32,
+    ) -> bool {
+        if let Some(keyboard) = &mut self.keyboard {
+            if !keyboard.update(ctx, p, input, dt) {
+                self.keyboard = None;
+                self.capture = None;
+            }
+            if p.just_pressed(Button::RightThumb) {
+                self.actions.push(PadAction::Dictate);
+            }
+            if p.just_pressed(Button::Select) {
+                self.actions.push(PadAction::Emma);
+            }
+            return true;
+        }
+        if p.just_pressed(Button::North)
+            && let Some(keyboard) = keyboard::Keyboard::open(ctx)
+        {
+            self.keyboard = Some(keyboard);
+            self.capture = Some(id);
+            self.nudge = Repeat::default();
+            return true;
+        }
+        false
     }
 
     fn pointer(&mut self, id: Entity, p: &Gamepad, input: &mut RawInput, pos: Pos2) {
@@ -314,10 +362,15 @@ impl Pad {
 }
 
 fn overlay(pad: Res<Pad>, mut contexts: Query<&mut EguiContext, With<PrimaryEguiContext>>) {
-    let (Some(pos), Ok(mut context)) = (pad.cursor, contexts.single_mut()) else {
+    let Ok(mut context) = contexts.single_mut() else {
         return;
     };
     let ctx = context.get_mut();
+    if let Some(keyboard) = &pad.keyboard {
+        keyboard.draw(ctx);
+        return;
+    }
+    let Some(pos) = pad.cursor else { return };
     let p = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Tooltip,
         egui::Id::new("pad.cursor"),

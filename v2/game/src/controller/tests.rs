@@ -157,3 +157,55 @@ fn plugin_injects_before_egui_and_restores_the_window_cursor() {
             .input(|i| i.pointer.any_down() || i.pointer.any_click())
     );
 }
+
+#[test]
+fn typing_keeps_text_focus_and_cannot_escape_into_canvas_shortcuts() {
+    let ctx = egui::Context::default();
+    let field = egui::Id::new("notes");
+    let mut pad = Pad::default();
+    let mut value = String::new();
+    let show = |pad: &Pad, value: &mut String, raw: RawInput, focus: bool| {
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let response = ui.add(egui::TextEdit::singleline(value).id(field));
+                if focus {
+                    response.request_focus();
+                }
+            });
+            if let Some(keyboard) = &pad.keyboard {
+                keyboard.draw(ctx);
+            }
+        });
+    };
+    show(&pad, &mut value, input(), true);
+    let mut press = |button: Button| {
+        let mut device = Gamepad::default();
+        device.digital_mut().press(button);
+        for _ in 0..2 {
+            let mut raw = input();
+            pad.update(&ctx, &mut raw, Some((Entity::PLACEHOLDER, &device)), 0.01);
+            show(&pad, &mut value, raw, false);
+            device.digital_mut().reset_all();
+        }
+    };
+    for b in [
+        North,
+        LeftTrigger,
+        South,
+        DPadRight,
+        South,
+        West,
+        LeftTrigger,
+        South,
+        LeftTrigger2,
+        RightTrigger,
+        South,
+        East,
+    ] {
+        press(b);
+    }
+    assert_eq!(value, "Q]w");
+    assert!(!pad.keyboard_open());
+    assert!(pad.actions.is_empty());
+    assert!(ctx.memory(|m| m.has_focus(field)));
+}
