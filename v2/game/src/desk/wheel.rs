@@ -435,16 +435,27 @@ impl Desk {
                 DialInput::Hop(direction) if !self.wheel.open() => {
                     let point = pad.reticle().unwrap_or(self.view.area.center());
                     if let Some(mut target) = nearest(&self.book, &self.view, point, direction) {
-                        if !self.view.area.contains(target) {
-                            self.view.center = self.view.world(target);
-                            target = self.view.area.center();
+                        // A Cross press after a hop must hit the ship even if
+                        // its current projection is behind a floating panel.
+                        if !self.view.area.contains(target) || self.panels.blocks(target) {
+                            let center = self.view.area.center();
+                            let focus = if self.panels.blocks(center) {
+                                point
+                            } else {
+                                center
+                            };
+                            if self.panels.blocks(focus) {
+                                continue;
+                            }
+                            self.view.center += (target - focus) / self.view.scale;
+                            target = focus;
                         }
                         pad.warp(target);
                         self.audio.cue_at(Cue::Step, direction.x);
                         ctx.request_repaint();
                     }
                 }
-                DialInput::Wheel { quick, point } => {
+                DialInput::Wheel { quick, point } if !self.panels.blocks(point) => {
                     if !quick {
                         self.tool = Tool::Select;
                         match self.view.hit(self.book.page(), point) {
@@ -599,6 +610,25 @@ mod tests {
         pad.dial.push(DialInput::CommitWheel { held: false });
         frame(&ctx, &mut desk, &mut pad, vec![]);
         assert!(!pad.wheel && desk.dialog == Some(Dialog::Plan));
+    }
+
+    #[test]
+    fn hop_reveals_a_ship_under_the_hud_without_changing_zoom() {
+        let (ctx, mut desk, mut pad) = scene();
+        let target = Node::new(Kind::Database, 134., 0.);
+        let id = target.id;
+        let q = desk.view.area.center();
+        desk.view.scale = 2.;
+        desk.panels.claim(desk.view.rect(&target));
+        desk.book.page_mut().nodes.push(target);
+        pad.warp(q);
+        pad.dial.push(DialInput::Hop(Vec2::RIGHT));
+        frame(&ctx, &mut desk, &mut pad, vec![]);
+        let point = pad.reticle().unwrap();
+        assert!(!desk.panels.blocks(point));
+        assert_eq!(desk.view.hit(desk.book.page(), point), Some(id));
+        assert_eq!(desk.view.scale, 2.);
+        assert!(desk.book.selection.is_empty());
     }
 
     #[test]
