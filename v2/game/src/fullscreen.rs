@@ -1,4 +1,8 @@
 use bevy::prelude::*;
+#[cfg(target_os = "linux")]
+use bevy::render::{renderer::RenderAdapterInfo, settings::Backends};
+#[cfg(target_os = "linux")]
+use bevy::window::PresentMode;
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowMode};
 
 const FULLSCREEN: WindowMode = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
@@ -14,7 +18,30 @@ fn enabled(name: &str) -> bool {
         .is_ok_and(|s| matches!(s.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
-fn launch(mut window: Single<&mut Window, With<PrimaryWindow>>) {
+#[cfg(target_os = "linux")]
+fn present_mode(wayland: bool, backend: Backends) -> PresentMode {
+    // VK_KHR_wayland_surface requires Mailbox. Replacing a queued frame keeps
+    // presentation tear-free without waiting for the compositor to drain FIFO.
+    // This can drop intermediate frames, so retain FIFO on other displays.
+    if wayland && backend == Backends::VULKAN {
+        PresentMode::Mailbox
+    } else {
+        PresentMode::default()
+    }
+}
+
+fn launch(
+    mut window: Single<&mut Window, With<PrimaryWindow>>,
+    #[cfg(target_os = "linux")] adapter: Option<Res<RenderAdapterInfo>>,
+) {
+    #[cfg(target_os = "linux")]
+    if let Some(adapter) = adapter {
+        // Match winit's Linux backend selection, including inherited sockets.
+        let wayland = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .any(|name| std::env::var(name).is_ok_and(|s| !s.is_empty()));
+        window.present_mode = present_mode(wayland, adapter.backend.into());
+    }
     if enabled("TERRAN_MAXIMIZED") {
         window.set_maximized(true);
     } else if !enabled("TERRAN_WINDOWED") {
@@ -34,6 +61,14 @@ fn toggle(keys: Res<ButtonInput<KeyCode>>, mut window: Single<&mut Window, With<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_wayland_vulkan_uses_mailbox() {
+        assert_eq!(present_mode(true, Backends::VULKAN), PresentMode::Mailbox);
+        assert_eq!(present_mode(false, Backends::VULKAN), PresentMode::Fifo);
+        assert_eq!(present_mode(true, Backends::GL), PresentMode::Fifo);
+    }
 
     #[test]
     fn f11_toggles_once_per_press_and_only_for_the_primary_window() {
