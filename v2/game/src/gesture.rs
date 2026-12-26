@@ -11,6 +11,7 @@ use bevy_egui::egui::{
 };
 use station::{Id, Kind, Node, geometry};
 
+mod camera;
 mod connection;
 mod guides;
 mod handles;
@@ -46,6 +47,7 @@ pub struct Gesture {
     drag: Option<Drag>,
     pending: Option<Connection>,
     last_click: Option<Id>,
+    wheel: Option<camera::Wheel>,
 }
 
 struct Drag {
@@ -88,6 +90,7 @@ impl Gesture {
         }
         self.pending = None;
         self.last_click = None;
+        self.wheel = None;
     }
 
     /// Run after the scene is drawn. Let egui arbitrate pointer capture, in
@@ -100,6 +103,8 @@ impl Gesture {
         tool: &mut Tool,
     ) -> Vec<Event> {
         let mut events = Vec::new();
+        // Early returns (lost focus, overlays and drags) interrupt camera motion.
+        let wheel = self.wheel.take();
         let response = ui.interact(
             view.area,
             ui.make_persistent_id("canvas"),
@@ -218,11 +223,7 @@ impl Gesture {
         if !inside || !response.hovered() {
             return events;
         }
-        let zoom = ui.input(|i| (i.smooth_scroll_delta.y * 0.004).exp() * i.zoom_delta());
-        if zoom != 1. {
-            view.zoom(zoom, point);
-            ui.ctx().request_repaint();
-        }
+        self.wheel = camera::scroll(ui, view, point, wheel);
         let hit = view.hit(book.page(), point);
         let handle = Handle::at(view, book, point, hit, edge.as_ref());
         let hit = match handle {

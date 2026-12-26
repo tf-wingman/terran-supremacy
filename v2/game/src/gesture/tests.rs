@@ -224,6 +224,73 @@ fn middle_pan_and_wheel_zoom_preserve_scene_under_pointer() {
     assert_eq!(c.book.serial, 0);
 }
 
+fn wheel(points: f32) -> Input {
+    Input::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0., points),
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn wheel_eases_at_the_original_anchor_then_stops() {
+    let mut c = Canvas::new();
+    let p = c.rect(0).center();
+    let target = (236_f32 * 0.0018).exp();
+    c.frame(vec![Input::PointerMoved(p), wheel(236.)]);
+    assert!(1. < c.view.scale && c.view.scale < target);
+    for _ in 0..18 {
+        c.frame(vec![Input::PointerMoved(pos2(500., 100.))]);
+        assert!(c.rect(0).center().distance(p) < 0.001);
+    }
+    assert!((c.view.scale - target).abs() < 0.0001);
+    assert!(c.input.wheel.is_none());
+    assert_eq!(c.book.serial, 0);
+}
+
+#[test]
+fn pinch_and_reduced_motion_zoom_immediately() {
+    let mut c = Canvas::new();
+    let p = c.rect(0).center();
+    c.frame(vec![Input::PointerMoved(p), wheel(120.)]);
+    let scale = c.view.scale;
+    c.frame(vec![Input::Zoom(1.2)]);
+    assert_eq!(c.view.scale, scale * 1.2);
+    c.frame(vec![]);
+    assert_eq!(c.view.scale, scale * 1.2);
+    c.view.motion = false;
+    c.frame(vec![wheel(-120.)]);
+    assert_eq!(c.view.scale, scale * 1.2 * (-120_f32 * 0.0018).exp());
+    assert!(c.rect(0).center().distance(p) < 0.001);
+    assert!(c.input.wheel.is_none());
+}
+
+#[test]
+fn wheel_momentum_cannot_cross_a_dialog_or_an_edit() {
+    let mut c = Canvas::new();
+    let p = c.rect(0).center();
+    c.frame(vec![Input::PointerMoved(p), wheel(120.)]);
+    let scale = c.view.scale;
+    let _ = c.ctx.run(
+        RawInput {
+            events: vec![wheel(240.)],
+            ..Default::default()
+        },
+        |_| {}, // A modal now owns the pointer, so the canvas does not run.
+    );
+    c.frame(vec![]);
+    assert_eq!(c.view.scale, scale);
+    c.frame(vec![wheel(120.)]);
+    let scale = c.view.scale;
+    let start = c.rect(0).right_center();
+    let end = c.rect(1).left_center();
+    c.button(start, Primary, true);
+    c.frame(vec![Input::PointerMoved(end), wheel(-120.)]);
+    assert_eq!(c.button(end, Primary, false), [Event::Connected]);
+    c.frame(vec![]);
+    assert_eq!(c.view.scale, scale);
+}
+
 #[test]
 fn right_drag_pans_over_ports_without_losing_a_pending_connection() {
     let mut c = Canvas::new();
