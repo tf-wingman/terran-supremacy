@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Run the native editor or serve either browser renderer from localhost.
+set -euo pipefail
+cd -P -- "$(dirname -- "$0")/.."
+# shellcheck source=lib/postgres.sh
+source scripts/lib/postgres.sh
+
+terran_fail() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+usage='Usage: scripts/play [--web | --server]'
+(( $# <= 1 )) || terran_fail "$usage"
+case ${1:-} in
+    '') mode=native ;;
+    --web) mode=web ;;
+    --server) mode=server ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) terran_fail "$usage" ;;
+esac
+
+export TERRAN_PORT=${TERRAN_PORT:-7420}
+export TERRAN_PREVIEW_PORT=${TERRAN_PREVIEW_PORT:-7820}
+for port in "$TERRAN_PORT" "$TERRAN_PREVIEW_PORT"; do
+    if [[ ! $port =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
+        terran_fail "Invalid port: $port"
+    fi
+done
+[[ $TERRAN_PORT != "$TERRAN_PREVIEW_PORT" ]] || terran_fail 'Choose distinct editor and preview ports.'
+url=http://127.0.0.1:$TERRAN_PORT
+version=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
+state=${XDG_STATE_HOME:-$HOME/.local/state}/terran-supremacy-v2
+export TERRAN_PROJECTS=${TERRAN_PROJECTS:-$state/projects}
+database_url=${TERRAN_DATABASE_URL:-}
+unset TERRAN_DATABASE_URL
+
+web_files=(web/pkg/launcher{.js,_bg.wasm} web/pkg/{webgpu,webgl}/editor{.js,_bg.wasm})
+terran_web_stale() {
+    local file oldest=${web_files[0]}
+    for file in "${web_files[@]}"; do
+        [[ -s $file ]] || return 0
+        if [[ $file -ot $oldest ]]; then oldest=$file; fi
+    done
+    [[ -n $(find game station launcher Cargo.toml Cargo.lock scripts/web -type f -newer "$oldest" -print -quit) ]]
+}
+
+bin=${TERRAN_BIN_DIR:-}
+if [[ -z $bin ]]; then
+    packages=(-p terran-server)
+    if [[ $mode == native ]]; then packages+=(-p editor); fi
+    cargo build --locked "${packages[@]}"
+    bin=${CARGO_TARGET_DIR:-target}/debug
+    if [[ $mode == web ]]; then
+        mkdir -p web/pkg
+        (
+            flock 7
+            if terran_web_stale; then scripts/web; fi
+        ) 7>>web/pkg/.build.lock
+    fi
+fi
+if [[ $mode == web ]]; then
+    for file in "${web_files[@]}"; do
+        [[ -s $file ]] || terran_fail "Missing $file. Build the web client with scripts/web."
+    done
+elif [[ $mode == native ]]; then
+    [[ -x $bin/editor ]] || terran_fail "Missing native editor at $bin/editor."
+fi
+
+terran_ready() {
+    local body
+    body=$(curl -q --noproxy '*' --silent --max-time 1 --max-filesize 4096 \
+        --write-out '%{http_code}' "$url/api/health") || return 1
+    [[ $body == *200 && ${body//[[:space:]]/} == *\"version\":\"$version\"* ]] \
+        || terran_fail "Incompatible service on $url/. Choose a different TERRAN_PORT."
+}
+
+terran_stop_process() {
+    local pid=$1
+    [[ -n $pid ]] && kill -TERM "$pid" 2>/dev/null || return 0
+    for _ in {1..50}; do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid" 2>/dev/null || true
+            return 0
+        fi
+        sleep 0.1
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+}
+
+server=
+editor=
+terran_owned_socket=
+terran_cleanup() {
+    trap '' INT TERM HUP
+    set +e
+    terran_stop_process "$editor"
+    terran_stop_process "$server"
+    terran_stop_database "$state"
+}
+trap terran_cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+umask 077
+[[ $state == /* && ! -L $state ]] || terran_fail 'Use an absolute, private XDG_STATE_HOME.'
+mkdir -p -- "$state"
+[[ -O $state ]] || terran_fail "You must own $state."
+chmod 700 -- "$state"
+
+# The owner holds 9 for the service lifetime and 7 only for managed Postgres.
+# Each native client holds a shared lease on 8 so closing the first editor
+# does not disconnect a second editor. Child processes never inherit locks.
+exec 8>>"$state/clients.$TERRAN_PORT" 9>>"$state/server.$TERRAN_PORT"
+flock -s 8
+deadline=$((SECONDS + 90))
+while ! terran_ready; do
+    if [[ -z $server ]] && flock -n 9; then
+        terran_ready && break
+        [[ -x $bin/terran-server ]] || terran_fail "Missing server at $bin/terran-server."
+        if [[ -n $database_url ]]; then
+            export TERRAN_DATABASE_URL=$database_url
+        else
+            exec 7>>"$state/cluster.lock"
+            flock -n 7 || terran_fail 'This private database is busy. Use a different XDG_STATE_HOME for an independent service.'
+            terran_start_database "$state" 7>&- 8>&- 9>&-
+        fi
+        "$bin/terran-server" 7>&- 8>&- 9>&- &
+        server=$!
+        unset TERRAN_DATABASE_URL
+        deadline=$((SECONDS + 45))
+    elif [[ -n $server ]] && ! kill -0 "$server" 2>/dev/null; then
+        wait "$server" || true
+        server=
+        terran_fail "The Terran server exited before $url/ was ready."
+    fi
+    ((SECONDS < deadline)) || terran_fail "Timed out waiting for $url/."
+    sleep 0.1
+done
+if [[ -z $server ]]; then printf 'Using Terran Supremacy at %s/\n' "$url"; fi
+
+if [[ $mode == native ]]; then
+    env -u OPENAI_API_KEY "$bin/editor" 7>&- 8>&- 9>&- &
+    editor=$!
+    result=0
+    wait "$editor" || result=$?
+    editor=
+    if [[ -n $server ]]; then
+        while ! flock -x -w 0.3 8; do kill -0 "$server" 2>/dev/null || break; done
+    fi
+    exit "$result"
+elif [[ -n $server ]]; then
+    result=0
+    wait "$server" || result=$?
+    server=
+    exit "$result"
+fi
