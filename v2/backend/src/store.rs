@@ -1,6 +1,6 @@
 //! PostgreSQL persistence for the shared diagram library.
 //! The wire format is nested. The database keeps typed rows with stable IDs.
-use anyhow::{Context, Result};
+use anyhow::{Result, bail};
 use serde::Serialize;
 use sqlx::{Connection, PgConnection, PgPool, types::Json};
 use station::{Id, Library};
@@ -82,14 +82,19 @@ pub async fn seed(pool: &PgPool, initial: &Library) -> Result<()> {
 pub async fn save(connection: &mut PgConnection, library: &Library) -> Result<i64> {
     library.validate().map_err(anyhow::Error::msg)?;
     let mut tx = connection.begin().await?;
-    let (id, revision) = sqlx::query_as::<_, (Id, i64)>(
+    let Some((id, revision)) = sqlx::query_as::<_, (Id, i64)>(
         "UPDATE design.library SET revision = revision + 1, updated_at = now()
          WHERE revision = $1 RETURNING id, revision",
     )
     .bind(library.revision)
     .fetch_optional(&mut *tx)
     .await?
-    .context("The diagram library has changed. Reload before saving.")?;
+    else {
+        // Dropping a SQLx transaction queues ROLLBACK until the next query.
+        // A losing writer must release its lock even if the caller goes idle.
+        tx.rollback().await?;
+        bail!("The diagram library has changed. Reload before saving.");
+    };
     persist(&mut tx, id, library).await?;
     tx.commit().await?;
     Ok(revision)

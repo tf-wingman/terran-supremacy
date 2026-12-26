@@ -89,7 +89,17 @@ async fn concurrent_snapshots_and_nested_rollback(pool: PgPool) -> Result<()> {
     right.projects[0].name = "Second".into();
     let (x, y) = tokio::join!(save(&mut a, &left), save(&mut b, &right));
     assert_ne!(x.is_ok(), y.is_ok());
-    let mut winner = if x.is_ok() { left } else { right };
+    // Inspect the losing session from the winner before any subsequent use
+    // of the losing connection could implicitly flush a pending rollback.
+    let (mut winner, mut check) = if x.is_ok() {
+        (left, a.begin().await?)
+    } else {
+        (right, b.begin().await?)
+    };
+    sqlx::query("LOCK TABLE design.library IN SHARE MODE NOWAIT")
+        .execute(&mut *check)
+        .await?;
+    check.rollback().await?;
     winner.revision += 1;
     assert_eq!(load(&mut a).await?, winner);
 
