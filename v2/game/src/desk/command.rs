@@ -249,6 +249,33 @@ mod tests {
     }
 
     #[test]
+    fn row_navigation_wraps_and_consumes_activation_before_the_new_dialog() {
+        let ctx = context();
+        let mut d = Desk::default();
+        d.toggle_menu(Menu::Command, Pos2::ZERO);
+        let mut press = |key| {
+            // The gamepad sends a press and release in the same input pass.
+            let events = [true, false].map(|pressed| Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+            let _ = ctx.run(input(events.to_vec()), |ctx| {
+                d.popup(ctx);
+                assert!(!ctx.input(|i| i.key_pressed(Key::Enter)));
+            });
+            d.panels.command
+        };
+        assert_eq!(press(Key::ArrowUp), CHOICES.len() - 1);
+        assert_eq!(press(Key::ArrowDown), 0);
+        assert_eq!(press(Key::ArrowDown), 1);
+        press(Key::Enter);
+        assert!(d.menu.is_none() && d.dialog == Some(Dialog::Inventory));
+    }
+
+    #[test]
     fn escape_opens_the_deck_for_a_full_frame_and_then_resumes() {
         let ctx = context();
         let mut d = Desk::default();
