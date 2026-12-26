@@ -1,0 +1,3 @@
+# Local provider credentials (the example may contain a real key).
+.env
+.env.*
