@@ -1,4 +1,6 @@
 //! Diagram-space operations shared by the orbital and conventional renderers.
+mod layout;
+pub use layout::layout;
 mod routing;
 pub use routing::path;
 
