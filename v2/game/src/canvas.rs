@@ -869,6 +869,14 @@ fn path_length(path: &[Pos2]) -> f32 {
     path.windows(2).map(|ab| ab[0].distance(ab[1])).sum()
 }
 pub fn along(path: &[Pos2], fraction: f32) -> Option<(Pos2, Vec2)> {
+    // At the final dock, subtracting many rounded segment lengths can
+    // leave a positive residual and make the last shuttle sample vanish.
+    if fraction == 1. {
+        return path.windows(2).rev().find_map(|w| {
+            let delta = w[1] - w[0];
+            (delta.length() > 0.001).then(|| (w[1], delta.normalized()))
+        });
+    }
     let mut left = fraction * path_length(path);
     for w in path.windows(2) {
         let delta = w[1] - w[0];
@@ -884,6 +892,17 @@ pub fn along(path: &[Pos2], fraction: f32) -> Option<(Pos2, Vec2)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_bridge_sample_lands_exactly_on_the_last_dock() {
+        let end = pos2(3., 5.);
+        let path = [Pos2::ZERO, pos2(1., 1.), pos2(2., 4.), end, end];
+        let (q, dir) = along(&path, 1.).unwrap();
+        assert_eq!(q, end);
+        assert_eq!(dir, vec2(1., 1.).normalized());
+        assert_eq!(along(&[end, end], 1.), None);
+    }
+
     #[test]
     fn zoom_keeps_cursor_anchored_and_labels_clickable() {
         let mut view = View {
