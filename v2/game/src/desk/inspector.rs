@@ -20,20 +20,17 @@ fn reverse(edge: &mut Link) {
 }
 
 pub(super) fn connection_label(edge: &Link, from: &str, to: &str, ports: bool) -> String {
-    let join = match edge.arrows {
-        Arrows::Forward => "→",
-        Arrows::Both => "↔",
-        Arrows::None => "—",
-    };
     let end = |name: &str, port: Option<Port>| match port {
         Some(_) if ports => format!("{name} ({})", port_name(port)),
         _ => name.to_string(),
     };
-    format!(
-        "{}  {join}  {}",
-        end(from, edge.from_port),
-        end(to, edge.to_port)
-    )
+    let a = end(from, edge.from_port);
+    let b = end(to, edge.to_port);
+    match edge.arrows {
+        Arrows::Forward => format!("{a} to {b}"),
+        Arrows::Both => format!("{a} and {b}  ·  Both ways"),
+        Arrows::None => format!("{a} and {b}  ·  No arrows"),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -482,7 +479,7 @@ mod tests {
         assert_eq!(link.to, original.from);
         assert_eq!(
             connection_label(&link, "B", "A", true),
-            "B (Top)  ↔  A (Right)"
+            "B (Top) and A (Right)  ·  Both ways"
         );
         reverse(&mut link);
         assert_eq!(link, original);
