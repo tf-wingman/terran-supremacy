@@ -355,3 +355,10 @@ mod tests {
         );
     }
 }
+
+/// Each assignment uses one fresh session with the operator's chosen provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Provider {
+    Codex,
+    OpenCode,
+}
