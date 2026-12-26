@@ -141,7 +141,11 @@ impl Art {
             .expect("embedded portrait")
             .into_rgb8();
         let side = 576 / divisor;
-        let face = thumbnail(&face, side, side);
+        let face = if divisor == 1 {
+            face
+        } else {
+            thumbnail(&face, side, side)
+        };
         let mut features =
             image::load_from_memory(include_bytes!("../assets/expression/atlas.png"))
                 .expect("embedded expression atlas")
@@ -158,7 +162,11 @@ impl Art {
             pixel[3] = pixel[3].min((edge * 32).min(255) as u8);
         }
         let (w, h) = (384 / divisor, 124 / divisor);
-        let features = thumbnail(&features, w, h);
+        let features = if divisor == 1 {
+            features
+        } else {
+            thumbnail(&features, w, h)
+        };
         Self {
             portrait: ctx.load_texture(
                 "Captain Emma",
