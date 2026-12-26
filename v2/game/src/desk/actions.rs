@@ -33,6 +33,7 @@ pub(super) enum Dialog {
     Name(Name),
     Delete(bool),
     Discard,
+    Plan,
     Inventory,
     Help,
     Settings,
@@ -97,6 +98,7 @@ pub(super) enum Act {
 }
 impl Desk {
     pub(super) fn dialog(&mut self, dlg: Dialog) {
+        self.gesture.cancel(&mut self.book);
         self.menu = None;
         self.field = match dlg {
             Dialog::Name(Name::NewProject) => String::new(),
@@ -297,7 +299,7 @@ impl Desk {
             let name=match dialog{
                 Dialog::Name(n)=>n.title(), Dialog::Delete(project)=>if project{"Delete project?"}else{"Delete diagram?"},
                 Dialog::Inventory=>"Projects and diagrams",Dialog::Help=>"Editor controls",Dialog::Settings=>"View and sound",
-                Dialog::Discard=>"Reload saved diagrams?",
+                Dialog::Discard=>"Reload saved diagrams?",Dialog::Plan=>"Create plan",
             };
             ui.horizontal(|ui|{
                 ui.label(RichText::new(name).font(font(21.)));
@@ -305,6 +307,7 @@ impl Desk {
             });
             ui.separator();
             match dialog{
+                Dialog::Plan=>close|=self.plan_dialog(ui),
                 Dialog::Name(n)=>{
                     let response=ui.add(TextEdit::singleline(&mut self.field).desired_width(f32::INFINITY).hint_text("Name").margin(vec2(10.,9.)));
                     if self.need_focus{

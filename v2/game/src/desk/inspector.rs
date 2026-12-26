@@ -122,19 +122,48 @@ impl Desk {
         p.rect_filled(r, 0., PANEL);
         line(&p, r.left_top(), r.left_bottom(), LINE, 1.);
         let head = rect(r.left(), r.top(), r.width(), 42.);
-        title(
-            &p,
-            head.left_center() + vec2(17., 0.),
-            A::LEFT_CENTER,
-            "Properties",
-            17.,
-            FG,
-        );
         line(&p, head.left_bottom(), head.right_bottom(), LINE, 1.);
+        let tabs = [
+            (Panel::Properties, "Properties", Icon::Inspector),
+            (Panel::Fleet, "Fleet", Icon::Fleet),
+        ];
+        let width = head.width() / tabs.len() as f32;
+        for (i, (panel, label, icon)) in tabs.into_iter().enumerate() {
+            let r = rect(
+                head.left() + width * i as f32,
+                head.top(),
+                width,
+                head.height(),
+            );
+            let resp = ui
+                .interact(r, ui.make_persistent_id(("panel", panel)), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if resp.clicked() {
+                self.panel = panel;
+                self.audio.cue(Cue::Servo)
+            }
+            let on = panel == self.panel;
+            if resp.hovered() {
+                p.rect_filled(r.shrink(1.), 2., RAISED);
+            }
+            if on {
+                line(&p, r.left_bottom(), r.right_bottom(), BLUE, 2.)
+            }
+            let c = if on { BLUE } else { MUTED };
+            let g = p.layout_no_wrap(label.into(), FontId::proportional(14.), c);
+            let half = g.size() * 0.5;
+            glyph(&p, icon, r.center() - vec2(half.x + 3., 0.), 16., c);
+            p.galley(r.center() - half + vec2(11., 0.), g, c);
+        }
         let foot = rect(r.left(), r.bottom() - 114., r.width(), 114.);
         let body = Rect::from_min_max(head.left_bottom(), foot.right_top());
         let id = self.book.single().unwrap_or(self.book.page().id);
-        scroll(ui, body, ("properties", id), |ui| self.properties(ui));
+        match self.panel {
+            Panel::Properties => scroll(ui, body, ("properties", id), |ui| self.properties(ui)),
+            Panel::Fleet => scroll(ui, body, ("fleet", self.book.project().id), |ui| {
+                self.fleet_panel(ui)
+            }),
+        }
         self.captain(ui, foot)
     }
 

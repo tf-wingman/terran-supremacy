@@ -133,14 +133,25 @@ impl Desk {
     fn header_actions(&mut self, ui: &mut Ui, w: f32) {
         if w >= 680. {
             let r = rect(w - 151., 12., 135., 36.);
-            if action_button(ui, r, "New diagram", Icon::Plus, Some(AMBER)).clicked() {
-                self.act(Act::NewPage)
+            if action_button(ui, r, "Create plan", Icon::Plan, Some(AMBER)).clicked() {
+                self.new_plan()
             }
         }
         if w >= 860. {
             let r = rect(w - 260., 12., 100., 36.);
-            if action_button(ui, r, "Export", Icon::Export, None).clicked() {
-                self.toggle_menu(Menu::Export, r.left_bottom())
+            let active = self
+                .net
+                .runs
+                .iter()
+                .filter(|r| r.phase.active() && r.brief.project_id == self.book.project().id)
+                .count();
+            let label = if active == 0 {
+                "Fleet".to_string()
+            } else {
+                format!("Fleet  {active}")
+            };
+            if action_button(ui, r, &label, Icon::Fleet, None).clicked() {
+                self.inspect(Panel::Fleet)
             }
         }
         if w >= 1010. {

@@ -3,6 +3,7 @@ mod chrome;
 mod inspector;
 mod keys;
 mod menus;
+mod review;
 use crate::transfer::{Format, Transfer};
 use crate::{
     audio::{Audio, Cue},
@@ -19,7 +20,16 @@ use editor::gesture::{Event as DragEvent, Gesture, Tool};
 use editor::{art::*, book::Book, canvas::View};
 use station::{Id as KeyId, Kind, Node};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+enum Panel {
+    #[default]
+    Properties,
+    Fleet,
+}
+
 pub struct Desk {
+    panel: Panel,
+    review: review::Review,
     art: Option<Art>,
     book: Book,
     net: editor::net::Net,
@@ -52,6 +62,8 @@ impl Default for Desk {
         book.selection = vec![book.page().nodes[2].id];
         Self {
             book,
+            panel: Panel::Properties,
+            review: Default::default(),
             net: Default::default(),
             art: None,
             view: View::default(),
@@ -126,6 +138,10 @@ fn button(ui: &mut Ui, r: Rect, label: &str, on: bool) -> bool {
 }
 
 impl Desk {
+    fn inspect(&mut self, panel: Panel) {
+        self.panel = panel;
+        self.inspector_open = true;
+    }
     fn done(&mut self, result: Result<(), String>) {
         if let Err(e) = result {
             self.show_notice(e)
@@ -149,11 +165,22 @@ impl Desk {
             self.time,
             self.gesture.active()
                 || self.menu.is_some()
-                || matches!(self.dialog, Some(Dialog::Name(_) | Dialog::Delete(_))),
+                || matches!(
+                    self.dialog,
+                    Some(Dialog::Name(_) | Dialog::Delete(_) | Dialog::Plan)
+                ),
         ) {
             match event {
                 editor::net::Event::Loaded => self.fit = true,
-                editor::net::Event::Notice(s) | editor::net::Event::Error(s) => self.show_notice(s),
+                editor::net::Event::Notice(s) => {
+                    self.audio.cue(Cue::Confirm);
+                    self.show_notice(s)
+                }
+                editor::net::Event::Error(s) => {
+                    self.audio.cue(Cue::Cancel);
+                    self.show_notice(s)
+                }
+                editor::net::Event::Run(_) => self.audio.cue(Cue::Confirm),
                 _ => {}
             }
         }
