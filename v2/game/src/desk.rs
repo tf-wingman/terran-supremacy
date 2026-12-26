@@ -1,19 +1,19 @@
+mod actions;
+use crate::transfer::{Format, Transfer};
 use crate::{
     audio::{Audio, Cue},
     avatar::Avatar,
     controller::{Pad, PadAction},
 };
+use actions::{Act, Dialog, Menu, Name};
 use bevy::prelude::{NonSendMut, ResMut};
 use bevy_egui::{
     EguiContexts,
     egui::{self, Align2 as A, Color32 as C, *},
 };
-use editor::{
-    art::*,
-    book::{Book, Snapshot},
-    canvas::View,
-};
-use station::{Id as KeyId, Kind, Link, Node};
+use editor::gesture::{Event as DragEvent, Gesture, Tool};
+use editor::{art::*, book::Book, canvas::View};
+use station::{Id as KeyId, Kind, Node};
 
 pub struct Desk {
     art: Option<Art>,
@@ -23,22 +23,23 @@ pub struct Desk {
     audio: Audio,
     avatar: Avatar,
     tool: Tool,
-    link: Option<KeyId>,
-    drag: Option<Snapshot>,
+    gesture: Gesture,
+    transfer: Transfer,
+    dialog: Option<Dialog>,
+    menu: Option<(Menu, Pos2)>,
+    field: String,
+    need_focus: bool,
+    form_error: String,
+    music: f32,
+    effects: f32,
+    library_open: bool,
+    inspector_open: bool,
     fit: bool,
     search: String,
     notice: String,
     until: f64,
     time: f64,
     mute: bool,
-}
-#[derive(Default, Debug, Clone, Copy, PartialEq)]
-enum Tool {
-    #[default]
-    Select,
-    Hand,
-    Connect,
-    Place(Kind),
 }
 impl Default for Desk {
     fn default() -> Self {
@@ -52,8 +53,17 @@ impl Default for Desk {
             audio: Default::default(),
             avatar: Default::default(),
             tool: Tool::Select,
-            link: None,
-            drag: None,
+            gesture: Default::default(),
+            transfer: Default::default(),
+            dialog: None,
+            menu: None,
+            field: String::new(),
+            need_focus: false,
+            form_error: String::new(),
+            music: 0.24,
+            effects: 0.55,
+            library_open: true,
+            inspector_open: true,
             fit: true,
             search: String::new(),
             notice: String::new(),
@@ -120,16 +130,17 @@ impl Desk {
         self.until = self.time + 3.5;
     }
     fn open(&mut self, id: KeyId) {
+        self.gesture.cancel(&mut self.book);
         self.book.open(id);
         self.fit = true;
-        self.link = None;
+
         self.tool = Tool::Select;
         self.audio.cue(Cue::Servo);
     }
     fn show(&mut self, ui: &mut Ui, pad: &mut Pad) {
         for event in self
             .net
-            .poll(&mut self.book, self.time, self.drag.is_some())
+            .poll(&mut self.book, self.time, self.gesture.active())
         {
             match event {
                 editor::net::Event::Loaded => self.fit = true,
@@ -137,11 +148,34 @@ impl Desk {
                 _ => {}
             }
         }
+        for outcome in self.transfer.poll() {
+            match outcome {
+                Ok(crate::transfer::Event::Imported(project)) => {
+                    let r = self.book.add_project(project);
+                    self.done(r);
+                    self.fit = true
+                }
+                Ok(crate::transfer::Event::Saved(name)) => {
+                    self.show_notice(format!("Exported {name}"))
+                }
+                Err(e) => self.show_notice(e),
+            }
+        }
         let full = ui.max_rect();
         let w = full.width();
         let h = full.height();
-        let left = if w >= 1000. { 210. } else { 144. };
-        let right = if w >= 910. { 278. } else { 0. };
+        let left = if !self.library_open || w < 580. {
+            0.
+        } else if w >= 1000. {
+            210.
+        } else {
+            155.
+        };
+        let right = if self.inspector_open && w >= 910. {
+            278.
+        } else {
+            0.
+        };
         let area = Rect::from_min_max(pos2(left, 104.), pos2(w - right, h - 40.));
         pad.canvas = Some(area);
         if area.size() != self.view.area.size() {
@@ -152,18 +186,26 @@ impl Desk {
             self.view.fit(self.book.page());
             self.fit = false;
         }
+        if self.dialog.is_some() {
+            pad.canvas = Some(Rect::NOTHING)
+        }
         for action in pad.actions.drain(..) {
             match action {
                 PadAction::Fit => self.fit = true,
                 PadAction::Zoom(k) => self.view.zoom(k, area.center()),
                 PadAction::Pan(x, y) => self.view.center += vec2(x, y) / self.view.scale,
                 PadAction::Previous | PadAction::Next => {
+                    self.gesture.cancel(&mut self.book);
                     self.book.adjacent(if matches!(action, PadAction::Next) {
                         1
                     } else {
                         -1
                     });
                     self.fit = true;
+                }
+                PadAction::Help => self.act(Act::Help),
+                PadAction::Quick => {
+                    self.menu = Some((Menu::Quick, area.center() - vec2(110., 150.)))
                 }
                 _ => {}
             }
@@ -261,7 +303,7 @@ impl Desk {
                 t == self.tool,
             ) {
                 self.tool = t;
-                self.link = None
+                self.gesture.cancel(&mut self.book)
             }
         }
         for (i, name) in ["Undo", "Redo", "Delete", "Fit view"]
@@ -292,7 +334,9 @@ impl Desk {
         ) {
             self.view.flat = false
         }
-        self.palette(ui, rect(0., 104., left, h - 104.));
+        if left > 0. {
+            self.palette(ui, rect(0., 104., left, h - 104.));
+        }
         if right > 0. {
             self.inspector(ui, rect(w - right, 104., right, h - 104.));
         }
@@ -343,6 +387,7 @@ impl Desk {
                 AMBER,
             );
         }
+        self.dialogs(ui.ctx());
         if ui.input(|i| i.pointer.any_click()) {
             self.audio.cue(Cue::Select)
         }
@@ -590,90 +635,11 @@ impl Desk {
         self.audio.cue(Cue::Dock);
     }
     fn canvas(&mut self, ui: &mut Ui, area: Rect) {
-        let resp = ui.interact(
-            area,
-            ui.make_persistent_id("surface"),
-            Sense::click_and_drag(),
-        );
-        let pos = ui
+        let hover = ui
             .ctx()
             .pointer_latest_pos()
-            .filter(|pt| area.contains(*pt));
-        let hover = pos.and_then(|pt| self.view.hit(self.book.page(), pt));
-        if let Some(pt) = pos {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll != 0. {
-                self.view.zoom((scroll * 0.004).exp(), pt);
-            }
-            if resp.clicked() {
-                match self.tool {
-                    Tool::Place(k) => self.place(k, pt),
-                    Tool::Connect => {
-                        if let Some(id) = hover
-                            && self.book.page().node(id).is_some()
-                        {
-                            if let Some(from) = self.link.take() {
-                                let result = self.book.connect(Link::new(from, id));
-                                self.done(result);
-                                self.tool = Tool::Select;
-                            } else {
-                                self.link = Some(id)
-                            }
-                        }
-                    }
-                    _ => {
-                        if let Some(id) = hover {
-                            self.book
-                                .select(id, ui.input(|i| i.modifiers.shift || i.modifiers.command));
-                        } else {
-                            self.book.selection.clear()
-                        }
-                    }
-                }
-            }
-        }
-        if resp.drag_started() {
-            let target = ui
-                .input(|i| i.pointer.press_origin())
-                .and_then(|pt| self.view.hit(self.book.page(), pt));
-            if let Some(id) = target
-                && self.tool != Tool::Hand
-            {
-                if !self.book.selection.contains(&id) {
-                    self.book.select(id, false)
-                }
-                self.drag = Some(self.book.before())
-            }
-        }
-        if resp.dragged() {
-            let delta = resp.drag_delta() / self.view.scale;
-            if self.drag.is_some() {
-                self.book.move_selection(delta.x, delta.y)
-            } else {
-                self.view.center -= delta;
-            }
-        }
-        if resp.drag_stopped()
-            && let Some(before) = self.drag.take()
-        {
-            let r = self.book.commit(before);
-            self.done(r);
-        }
-        if !ui.ctx().wants_keyboard_input() {
-            if ui.input(|i| i.key_pressed(Key::Escape)) {
-                self.tool = Tool::Select;
-                self.link = None;
-                self.book.selection.clear()
-            }
-            if ui.input(|i| i.key_pressed(Key::Delete)) {
-                let r = self.book.delete();
-                self.done(r)
-            }
-            if ui.input(|i| i.modifiers.command && i.key_pressed(Key::Z)) {
-                let r = self.book.undo(ui.input(|i| i.modifiers.shift));
-                self.done(r)
-            }
-        }
+            .filter(|q| area.contains(*q))
+            .and_then(|pt| self.view.hit(self.book.page(), pt));
         let p = ui.painter().with_clip_rect(area);
         self.view.draw(
             &p,
@@ -683,11 +649,35 @@ impl Desk {
             hover,
             self.time as f32,
         );
-        if let Some(id) = self.link
-            && let Some(n) = self.book.page().node(id)
-            && let Some(pt) = pos
+        if self.dialog.is_some() || self.menu.is_some() {
+            return;
+        }
+        for event in self
+            .gesture
+            .frame(ui, &mut self.view, &mut self.book, &mut self.tool)
         {
-            line(&p, self.view.rect(n).center(), pt, AMBER, 2.)
+            match event {
+                DragEvent::Error(e) => self.show_notice(e),
+                DragEvent::Context(pt) => self.menu = Some((Menu::Context, pt)),
+                DragEvent::Rename(id) => self.dialog(Dialog::Name(Name::Item(id))),
+                DragEvent::Placed | DragEvent::Connected => self.audio.cue(Cue::Dock),
+                DragEvent::Selected => self.audio.cue(Cue::Select),
+                DragEvent::Moved => self.audio.cue(Cue::Servo),
+            }
+        }
+    }
+}
+
+pub fn drops(
+    mut events: bevy::prelude::MessageReader<bevy::window::FileDragAndDrop>,
+    mut desk: NonSendMut<Desk>,
+) {
+    for event in events.read() {
+        if let bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } = event {
+            #[cfg(not(target_arch = "wasm32"))]
+            desk.transfer.dropped(path_buf.clone());
+            #[cfg(target_arch = "wasm32")]
+            let _ = (&mut desk, path_buf);
         }
     }
 }

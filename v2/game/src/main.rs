@@ -2,6 +2,7 @@ mod audio;
 mod avatar;
 mod controller;
 mod desk;
+mod transfer;
 use bevy::prelude::*;
 use bevy::winit::{UpdateMode, WinitSettings};
 use bevy_egui::{EguiContextSettings, EguiPlugin};
@@ -24,6 +25,7 @@ fn main() {
         }))
         .add_plugins(EguiPlugin::default())
         .add_plugins(controller::ControllerPlugin)
+        .add_systems(Update, desk::drops)
         .insert_resource(WinitSettings {
             focused_mode: UpdateMode::reactive(Duration::from_millis(16)),
             unfocused_mode: UpdateMode::reactive_low_power(Duration::from_millis(120)),
