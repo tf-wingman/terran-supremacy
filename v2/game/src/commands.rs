@@ -634,6 +634,19 @@ fn summary(run: &Run) -> Value {
 
 fn report(run: &Run) -> Value {
     let mut out = summary(run);
+    // The live diagram may have changed since planning. Report the original
+    // names and IDs from the assignment, including any internal connectors.
+    let scope = &run.brief.diagram;
+    let nodes = scope
+        .nodes
+        .iter()
+        .map(|n| json!({"id":n.id, "label":n.label, "kind":n.kind}));
+    let links = scope
+        .links
+        .iter()
+        .map(|e| json!({"id":e.id, "label":e.label, "from":e.from, "to":e.to}));
+    out["items"] = rows(nodes.chain(links), 3072);
+    out["item_count"] = json!(scope.nodes.len() + scope.links.len());
     out["instruction"] = json!(short(&run.instruction, 1024));
     out["files"] = rows(run.files.iter().map(|path| json!(path)), 4096);
     out["file_count"] = json!(run.files.len());
@@ -839,6 +852,18 @@ mod tests {
         let mut run = release(&b, &b.selection);
         run.phase = Phase::Planning;
         let runs = [run];
+        let Effect::Reply(report) = apply(
+            &mut b,
+            &runs,
+            "agent",
+            json!({"action":"report","run":runs[0].id}),
+        )
+        .unwrap() else {
+            panic!()
+        };
+        assert_eq!(report["item_count"], 1);
+        assert_eq!(report["items"][0]["label"], "SQL");
+        assert_eq!(report["items"][0]["id"], json!(b.selection[0]));
         let mut plan = json!({"scope":"diagram","provider":"Codex","instruction":"Draft a spec"});
         assert!(apply(&mut b, &runs, "plan", plan.clone()).is_err());
         plan["scope"] = json!("selection");
