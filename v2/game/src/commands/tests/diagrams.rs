@@ -1,6 +1,23 @@
 use super::*;
 
 #[test]
+fn stale_ids_never_resolve_to_a_matching_label_or_page_name() {
+    let mut b = pair();
+    let stale = Id::now_v7();
+    let api = b.page().nodes[0].id;
+    b.page_mut().nodes[1].label = stale.to_string();
+    reject(&mut b, "update", json!({"target":stale,"note":"wrong"}));
+    b.page_mut().nodes[1].label = api.to_string();
+    call(&mut b, "update", json!({"target":api,"note":"right"}));
+    assert_eq!(b.page().nodes[0].note, "right");
+    assert!(b.page().nodes[1].note.is_empty());
+    call(&mut b, "create", json!({"kind":"diagram","name":stale}));
+    call(&mut b, "navigate", json!({"target":"master"}));
+    reject(&mut b, "update", json!({"target":api,"detail":stale}));
+    reject(&mut b, "navigate", json!({"target":"diagram","name":stale}));
+}
+
+#[test]
 fn create_detail_links_and_opens_it_in_one_undo_step() {
     let mut b = pair();
     let master = b.page().id;

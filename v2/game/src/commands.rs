@@ -467,7 +467,8 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
     Ok(Effect::Reply(result))
 }
 
-// IDs take precedence. A spoken label must identify exactly one item.
+// Never reinterpret a stale or out-of-scope ID as somebody else's label.
+// A spoken label must identify exactly one item.
 fn resolve<'a>(name: &str, choices: impl Iterator<Item = (Id, &'a str)>) -> Result<Id, String> {
     let id = name.parse::<Id>().ok();
     let mut found = None;
@@ -476,7 +477,7 @@ fn resolve<'a>(name: &str, choices: impl Iterator<Item = (Id, &'a str)>) -> Resu
         if Some(key) == id {
             return Ok(key);
         }
-        if !name.trim().is_empty() && label == name {
+        if id.is_none() && !name.trim().is_empty() && label == name {
             ambiguous |= found.replace(key).is_some();
         }
     }
