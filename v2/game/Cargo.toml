@@ -1,0 +1,41 @@
+[package]
+name = "editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["webgpu"]
+webgpu = ["bevy/webgpu"]
+webgl = ["bevy/webgl2", "bevy/bevy_anti_alias"]
+
+[dependencies]
+station.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+bevy = { version = "0.17.3", default-features = false, features = [
+    "std", "async_executor", "bevy_asset", "bevy_camera", "bevy_color",
+    "bevy_core_pipeline", "bevy_gilrs", "bevy_image", "bevy_log", "bevy_mesh",
+    "bevy_render", "bevy_shader", "bevy_window", "bevy_winit", "multi_threaded", "wayland", "x11",
+] }
+bevy_egui = { version = "0.38", default-features = false, features = ["render", "default_fonts", "manage_clipboard", "open_url"] }
+ehttp = "0.6"
+ewebsock = "0.8"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+lewton = "0.10"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpal = "0.18.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { version = "0.17.3", default-features = false, features = ["web"] }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window", "Document", "Location", "Navigator", "Storage", "MediaDevices",
+    "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MediaTrackConstraints",
+    "MediaStreamAudioSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode",
+    "AudioNode", "AudioBuffer", "AudioBufferSourceNode", "AudioScheduledSourceNode",
+    "AudioParam", "GainNode", "AnalyserNode", "AudioProcessingEvent", "ScriptProcessorNode",
+] }

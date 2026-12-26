@@ -1,5 +1,5 @@
 [workspace]
-members = ["station", "backend"]
+members = ["station", "backend", "game", "launcher"]
 resolver = "3"
 
 [workspace.package]
