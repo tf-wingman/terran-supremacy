@@ -126,10 +126,20 @@ pub fn frame(
     let ctx = contexts.ctx_mut()?;
     if desk.art.is_none() {
         desk.art = Some(Art::init(ctx));
+        // Start the native score on arrival. Browsers resume their audio
+        // context on the first gesture. Neither path opens a microphone.
+        #[cfg(not(target_arch = "wasm32"))]
+        desk.audio.unlock();
         return Ok(());
     }
     desk.time = ctx.input(|i| i.time);
-    if ctx.input(|i| i.pointer.any_pressed() || i.keys_down.len() == 1) {
+    if ctx.input(|i| {
+        i.pointer.any_pressed()
+            || i.events
+                .iter()
+                .any(|e| matches!(e, Event::Key { pressed: true, .. }))
+    }) || !pad.actions.is_empty()
+    {
         desk.audio.unlock();
     }
     egui::CentralPanel::default()
