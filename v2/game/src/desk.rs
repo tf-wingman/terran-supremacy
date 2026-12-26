@@ -1,4 +1,5 @@
 mod actions;
+mod chrome;
 mod keys;
 mod menus;
 use crate::transfer::{Format, Transfer};
@@ -156,6 +157,8 @@ impl Desk {
         for outcome in self.transfer.poll() {
             match outcome {
                 Ok(crate::transfer::Event::Imported(project)) => {
+                    self.gesture.cancel(&mut self.book);
+                    self.dialog = None;
                     let r = self.book.add_project(project);
                     self.done(r);
                     self.fit = true
@@ -192,7 +195,7 @@ impl Desk {
             self.view.fit(self.book.page());
             self.fit = false;
         }
-        if self.dialog.is_some() {
+        if self.dialog.is_some() || self.menu.is_some() {
             pad.canvas = Some(Rect::NOTHING)
         }
         for action in pad.actions.drain(..) {
@@ -217,129 +220,8 @@ impl Desk {
             }
         }
         let p = ui.painter().clone();
-        p.rect_filled(rect(0., 0., w, 60.), 0., PANEL);
-        logo(&p, rect(17., 8., 43., 43.));
-        title(&p, pos2(70., 20.), A::LEFT_CENTER, "TERRAN", 20., FG);
-        title(&p, pos2(71., 40.), A::LEFT_CENTER, "SUPREMACY", 13., AMBER);
-        line(&p, pos2(left, 10.), pos2(left, 50.), LINE, 1.);
-        let project = self.book.project().name.clone();
-        text(
-            &p,
-            pos2(w - 300., 30.),
-            A::RIGHT_CENTER,
-            self.net.status(),
-            14.,
-            MINT,
-        );
-        if button(
-            ui,
-            rect(left + 8., 10., 183., 40.),
-            &format!("{}   ▾", shorten(&project, 20)),
-            false,
-        ) {
-            let ix = self
-                .book
-                .data
-                .projects
-                .iter()
-                .position(|p| p.id == self.book.project().id)
-                .unwrap();
-            self.open(
-                self.book.data.projects[(ix + 1) % self.book.data.projects.len()].diagrams[0].id,
-            );
-        }
-        if button(
-            ui,
-            rect(left + 192., 12., 123., 36.),
-            "+  New diagram",
-            false,
-        ) {
-            let r = self.book.add_page(
-                station::Diagram::new(format!(
-                    "Diagram {}",
-                    self.book.project().diagrams.len() + 1
-                )),
-                None,
-            );
-            self.done(r);
-            self.fit = true;
-        }
-        if button(
-            ui,
-            rect(w - 266., 13., 100., 34.),
-            if self.mute { "Sound off" } else { "Sound on" },
-            false,
-        ) {
-            self.mute = !self.mute;
-            if self.mute {
-                self.audio.volume(0., 0.)
-            } else {
-                self.audio.volume(0.24, 0.55)
-            }
-        }
-        let locked = self.book.page().locked;
-        if button(
-            ui,
-            rect(w - 155., 12., 138., 36.),
-            if locked {
-                "Unlock diagram"
-            } else {
-                "Lock diagram"
-            },
-            locked,
-        ) {
-            let r = self.book.lock(true, !locked);
-            self.done(r);
-        }
-        p.rect_filled(rect(0., 60., w, 44.), 0., RAISED);
-        for (i, (t, s)) in [
-            (Tool::Select, "Select"),
-            (Tool::Hand, "Pan"),
-            (Tool::Connect, "Connect"),
-            (Tool::Place(Kind::Text), "Text"),
-            (Tool::Place(Kind::Note), "Note"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if button(
-                ui,
-                rect(10. + i as f32 * 78., 66., 76., 32.),
-                s,
-                t == self.tool,
-            ) {
-                self.tool = t;
-                self.gesture.cancel(&mut self.book)
-            }
-        }
-        for (i, name) in ["Undo", "Redo", "Delete", "Fit view"]
-            .into_iter()
-            .enumerate()
-        {
-            if button(ui, rect(416. + 70. * i as f32, 66., 68., 32.), name, false) {
-                let result = match i {
-                    0 => self.book.undo(false),
-                    1 => self.book.undo(true),
-                    2 => self.book.delete(),
-                    _ => {
-                        self.fit = true;
-                        Ok(())
-                    }
-                };
-                self.done(result)
-            }
-        }
-        if button(ui, rect(w - 213., 66., 95., 32.), "Diagram", self.view.flat) {
-            self.view.flat = true
-        }
-        if button(
-            ui,
-            rect(w - 115., 66., 100., 32.),
-            "Orbit view",
-            !self.view.flat,
-        ) {
-            self.view.flat = false
-        }
+        self.header(ui, w);
+        self.toolbar(ui, w);
         if left > 0. {
             self.palette(ui, rect(0., 104., left, h - 104.));
         }
@@ -347,36 +229,7 @@ impl Desk {
             self.inspector(ui, rect(w - right, 104., right, h - 104.));
         }
         self.canvas(ui, area);
-        let mut x = area.left() + 6.;
-        for (id, s) in self
-            .book
-            .project()
-            .diagrams
-            .iter()
-            .map(|d| (d.id, d.name.clone()))
-            .collect::<Vec<_>>()
-        {
-            let width = (s.len() as f32 * 7. + 30.).clamp(94., 170.);
-            if x + width > area.right() - 130. {
-                break;
-            }
-            let active = self.book.page().id == id;
-            if active {
-                line(&p, pos2(x, h - 39.), pos2(x + width, h - 39.), BLUE, 2.)
-            }
-            if button(ui, rect(x, h - 36., width, 33.), &shorten(&s, 20), active) {
-                self.open(id)
-            }
-            x += width + 2.;
-        }
-        text(
-            &p,
-            pos2(area.right() - 56., h - 20.),
-            A::CENTER_CENTER,
-            format!("{:.0}%", self.view.scale * 100.),
-            13.,
-            MUTED,
-        );
+        self.tabs(ui, area);
         if self.until > self.time {
             let toast = Rect::from_center_size(
                 area.center_bottom() - vec2(0., 32.),
