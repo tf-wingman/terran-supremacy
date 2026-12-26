@@ -257,3 +257,57 @@ fn stale_revisions_and_active_scope_changes_are_never_rebased() {
         assert_conflict(&mut state, &mut b, host);
     }
 }
+
+#[test]
+fn different_diagrams_can_change_while_another_is_assigned() {
+    let mut lib = examples::library();
+    let assigned = &mut lib.projects[0].diagrams[2];
+    assigned.locked = true;
+    let id = assigned.id;
+    let (mut state, mut b) = load(lib.clone());
+    b.protected
+        .push(station::fleet::Brief::capture(&lib, id, &[]).unwrap());
+    let mut host = lib;
+    host.revision += 1;
+    host.projects[0].diagrams[1].locked = true;
+    rename(&mut b, "Local");
+    state.reconcile(&mut b, host.clone(), &mut vec![]);
+    assert_eq!(b.page().name, "Local");
+    assert!(b.project().diagrams[1].locked);
+    assert!(b.protected[0].protected(&b.data));
+    b.undo(false).unwrap();
+    assert_eq!(b.data, host);
+    b.undo(true).unwrap();
+    assert!(b.project().diagrams[1].locked);
+}
+
+#[test]
+fn project_renames_master_changes_and_same_diagram_edits_still_conflict() {
+    let (mut state, mut b) = load(examples::library());
+    rename(&mut b, "Local");
+    let edits: [fn(&mut Project); 3] = [
+        |p| p.name = "Remote".into(),
+        |p| p.diagrams.swap(0, 1),
+        |p| p.diagrams[0].nodes[0].note = "Remote".into(),
+    ];
+    for edit in edits {
+        let mut host = state.confirmed.clone().unwrap();
+        host.revision += 1;
+        edit(&mut host.projects[0]);
+        assert_conflict(&mut state, &mut b, host);
+    }
+}
+
+#[test]
+fn deletion_cannot_orphan_a_new_detail_reference() {
+    let (mut state, mut b) = load(examples::library());
+    let mut host = b.data.clone();
+    host.revision += 1;
+    let removed = host.projects[0].diagrams.pop().unwrap();
+    host.projects[0].diagrams[0].nodes[4].detail = None;
+    host.validate().unwrap();
+    b.adjacent(1);
+    b.edit(|b| b.page_mut().nodes[0].detail = Some(removed.id))
+        .unwrap();
+    assert_conflict(&mut state, &mut b, host);
+}

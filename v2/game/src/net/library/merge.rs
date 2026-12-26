@@ -18,7 +18,8 @@ pub(super) fn projects(base: &Library, local: &[Project], remote: &Library) -> O
         match edits.remove(&host.id) {
             None => projects.push(host.clone()),
             Some((before, change)) if before == host => projects.extend(change.cloned()),
-            _ => return None,
+            Some((before, Some(changed))) => projects.push(diagrams(before, changed, host)?),
+            Some((_, None)) => return None,
         }
     }
     if !edits.is_empty() {
@@ -33,4 +34,29 @@ pub(super) fn projects(base: &Library, local: &[Project], remote: &Library) -> O
     };
     merged.validate().ok()?;
     Some(merged)
+}
+
+// Inside one project, require an unchanged master, page order and membership.
+// Copy only whole diagrams so a lock, node or route never changes under an edit.
+fn diagrams(base: &Project, local: &Project, host: &Project) -> Option<Project> {
+    let stable = |p: &Project| {
+        p.name == base.name
+            && p.diagrams
+                .iter()
+                .map(|d| d.id)
+                .eq(base.diagrams.iter().map(|d| d.id))
+    };
+    if !stable(local) || !stable(host) {
+        return None;
+    }
+    let mut result = host.clone();
+    for (index, (before, edited)) in base.diagrams.iter().zip(&local.diagrams).enumerate() {
+        if edited != before {
+            if &host.diagrams[index] != before {
+                return None;
+            }
+            result.diagrams[index].clone_from(edited);
+        }
+    }
+    Some(result)
 }
