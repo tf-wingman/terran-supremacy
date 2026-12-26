@@ -92,22 +92,32 @@ impl Connection {
     ) {
         let fixed = self.fixed();
         let page = book.page();
+        let moving_source = self.moving.is_some_and(|e| e.source);
         if let Some(target) = Self::target(view, book, end, inside)
             && let Some(node) = page.node(target.node)
         {
-            if target.node == fixed.node {
-                if let Some(pin) = fixed.position(view, book) {
+            if target.node == fixed.node || (!view.flat && page.locked) {
+                if !view.flat {
+                    view.draft_source(p, node, page.locked);
+                }
+                if !page.locked
+                    && let Some(pin) = fixed.position(view, book)
+                {
                     p.circle(pin, 5., DEEP, Stroke::new(2_f32, BLUE));
                 }
                 return;
             }
             self.attach(target);
-            outline(p, view.rect(node).expand(4.), MINT, 4.);
-            let points = geometry::path(page, &self.draft)
+            let points: Vec<_> = geometry::path(page, &self.draft)
                 .into_iter()
                 .map(|q| view.at(q.into()))
                 .collect();
-            paint(p, points, MINT, self.draft.arrows);
+            if view.flat {
+                outline(p, view.rect(node).expand(4.), MINT, 4.);
+                paint(p, points, MINT, self.draft.arrows);
+            } else {
+                view.draft_link(p, &points, &self.draft, Some(node), moving_source);
+            }
             return;
         }
         let Some(node) = page.node(fixed.node) else {
@@ -122,12 +132,16 @@ impl Connection {
                     .min_by(|a, b| a.distance_sq(end).total_cmp(&b.distance_sq(end)))
                     .unwrap()
             });
-        let points = if self.moving.is_some_and(|e| e.source) {
+        let points = if moving_source {
             vec![end, port]
         } else {
             vec![port, end]
         };
-        paint(p, points, BLUE, self.draft.arrows);
+        if view.flat {
+            paint(p, points, BLUE, self.draft.arrows);
+        } else {
+            view.draft_link(p, &points, &self.draft, None, moving_source);
+        }
     }
 }
 

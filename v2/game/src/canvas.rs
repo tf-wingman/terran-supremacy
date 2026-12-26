@@ -1,6 +1,7 @@
 mod conduits;
 mod construction;
 mod docks;
+mod draft;
 mod operations;
 mod targeting;
 
@@ -88,9 +89,11 @@ struct Projection {
     world: Vec<Vec<[f32; 2]>>,
     paths: Vec<Vec<Pos2>>,
     tags: Vec<(Key, Rect)>,
+    hulls: HashMap<Key, (Kind, Rect)>,
     placements: HashMap<Key, Option<Rect>>,
     pixels_per_point: f32,
     preview: Option<Rect>,
+    draft: Option<draft::Underlay>,
     feedback: targeting::Feedback,
     resizing: Option<(Key, usize)>,
 }
@@ -535,6 +538,7 @@ impl View {
                 .map(|run| run.iter().map(|&q| self.at(q.into())).collect())
                 .collect();
             view.tags.clear();
+            view.hulls.clear();
             view.placements.clear();
             view.preview = None;
             view.stamp = Some(stamp);
@@ -753,8 +757,10 @@ impl View {
             paths,
             world,
             tags,
+            hulls,
             placements,
             feedback,
+            draft,
             ..
         } = &mut *projection;
         feedback.update(d, selected, (self.motion && !self.flat).then_some(t));
@@ -766,11 +772,12 @@ impl View {
         };
         let mut occupied: Vec<_> = d.nodes.iter().map(|n| self.rect(n).expand(6.)).collect();
         let mut captions = HashMap::new();
-        let mut hulls = HashMap::new();
         for n in &d.nodes {
             let r = self.rect(n);
             if !self.flat && hull(n.kind) {
-                hulls.insert(n.id, (n.kind, self.ship_frame(r)));
+                hulls
+                    .entry(n.id)
+                    .or_insert_with(|| (n.kind, self.ship_frame(r)));
             }
             if let Some(mut tag) = self.node_caption(p, n, d.locked || n.locked, size) {
                 if !self.flat && tag.text.is_some() && !tag.inlay {
@@ -867,6 +874,7 @@ impl View {
                 handles.push(q);
             }
         }
+        *draft = (!self.flat).then(|| draft::Underlay::reserve(p));
         for socket in &sockets {
             socket.cast_shadow(p, art);
         }
@@ -986,7 +994,11 @@ impl View {
                 .layer_id_at(pt)
                 .is_none_or(|layer| layer.order <= p.layer_id().order)
         {
-            self.preview(p, d, id, pt, &occupied, paths)
+            let show = || self.preview(p, d, id, pt, &occupied, paths);
+            match draft {
+                Some(layer) => layer.tooltip(p, show),
+                None => show(),
+            }
         } else {
             None
         };

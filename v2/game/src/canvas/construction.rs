@@ -86,6 +86,7 @@ fn footprint(p: &Painter, r: Rect, tint: Color32) {
 impl View {
     /// Draw at the already-snapped position supplied by both placement tools.
     pub fn placement(&self, p: &Painter, art: &Art, node: &Node, locked: bool) {
+        self.hide_note(p.ctx());
         let p = &p.with_clip_rect(self.area);
         let r = self.rect(node);
         let frame = self.ship_frame(r);
@@ -135,7 +136,14 @@ impl View {
         }
     }
 
-    fn build_tag(&self, p: &Painter, bounds: Rect, icon: Icon, label: &str, tint: Color32) {
+    pub(super) fn build_tag(
+        &self,
+        p: &Painter,
+        bounds: Rect,
+        icon: Icon,
+        label: &str,
+        tint: Color32,
+    ) {
         let text = p.layout_no_wrap(label.into(), FontId::proportional(13.), FG);
         let size = text.size() + vec2(31., 7.);
         let offset = bounds.size() * 0.5 + size * 0.5 + Vec2::splat(10.);

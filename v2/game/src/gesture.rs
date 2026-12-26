@@ -361,6 +361,13 @@ impl Gesture {
         }
         if let Some(connection) = &mut self.pending {
             connection.preview(&painter, view, book, point, inside);
+        } else if *tool == Tool::Connect
+            && !hand
+            && !view.flat
+            && book.page().locked
+            && let Some(node) = hit.and_then(|id| book.page().node(id))
+        {
+            view.draft_source(&painter, node, true);
         }
         if !events.is_empty() {
             ui.ctx().request_repaint();
