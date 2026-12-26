@@ -1,0 +1,139 @@
+//! Run with a scratch PostgreSQL 18 DATABASE_URL and
+//! cargo test -p terran-server store::tests:: -- --ignored
+use super::*;
+use station::{Arrows, Diagram, Kind, Link, Node, Project, Route};
+
+fn example() -> Library {
+    let mut project = Project::new("Orbital cargo");
+    let detail = Diagram::new("Data flow");
+    let d = &mut project.diagrams[0];
+    for (i, kind) in Kind::ALL.into_iter().enumerate() {
+        let mut node = Node::new(kind, i as f32 * 0.01, -310.125);
+        node.stack = "Rust + SQLx".into();
+        node.note = "Expected response\n{ \"ok\": true } — orbital".into();
+        node.color = (i % 7) as u8;
+        node.locked = i == 5;
+        d.nodes.push(node);
+    }
+    d.nodes[1].detail = Some(detail.id);
+    for (i, route) in [Route::Direct, Route::Curve, Route::Orthogonal]
+        .into_iter()
+        .enumerate()
+    {
+        let mut link = Link::new(d.nodes[i].id, d.nodes[i + 1].id);
+        link.route = route;
+        link.arrows = [Arrows::None, Arrows::Both, Arrows::Forward][i];
+        link.color = 6;
+        link.locked = i == 0;
+        link.bend = (i > 0).then_some([-2.25, 725.125]);
+        link.label = "HTTPS".into();
+        link.note = "Client → Service".into();
+        d.links.push(link);
+    }
+    project.diagrams.push(detail);
+    Library {
+        revision: 27,
+        projects: vec![project, Project::new("Blank")],
+    }
+}
+
+#[sqlx::test]
+#[ignore = "requires PostgreSQL 18 DATABASE_URL with CREATEDB"]
+async fn round_trip_reorder_move_rewire_and_delete(pool: PgPool) -> Result<()> {
+    let mut library = example();
+    seed(&pool, &library).await?;
+    seed(&pool, &example()).await?;
+    let mut db = pool.acquire().await?;
+    assert_eq!(load(&mut db).await?, library);
+
+    let project = &mut library.projects[0];
+    let d = &mut project.diagrams[0];
+    d.links[0].from = d.nodes[4].id;
+    d.links[1].bend = None;
+    d.nodes[2].note.push_str(" + retry");
+    d.nodes.remove(0);
+    d.nodes.reverse();
+    d.links.reverse();
+    project.diagrams.reverse();
+    project.diagrams[0].locked = true;
+    library.projects.reverse();
+    library.revision = save(&mut db, &library).await?;
+    assert_eq!(library.revision, 28);
+    assert_eq!(load(&mut db).await?, library);
+
+    // The destination of a move can outlive the original project. Its nodes
+    // and links retain their IDs, even when their first parent disappears.
+    let mut moved = library.projects.pop().unwrap().diagrams.pop().unwrap();
+    moved.nodes.iter_mut().for_each(|n| n.detail = None);
+    library.projects[0].diagrams.push(moved);
+    library.revision = save(&mut db, &library).await?;
+    assert_eq!(load(&mut db).await?, library);
+    library.projects[0].diagrams.truncate(1);
+    library.revision = save(&mut db, &library).await?;
+    assert_eq!(load(&mut db).await?, library);
+    Ok(())
+}
+
+#[sqlx::test]
+#[ignore = "requires PostgreSQL 18 DATABASE_URL with CREATEDB"]
+async fn concurrent_snapshots_and_nested_rollback(pool: PgPool) -> Result<()> {
+    let initial = example();
+    let other = example();
+    tokio::try_join!(seed(&pool, &initial), seed(&pool, &other))?;
+    let mut a = pool.acquire().await?;
+    let mut b = pool.acquire().await?;
+    let mut left = load(&mut a).await?;
+    assert!(left == initial || left == other);
+    let mut right = left.clone();
+    left.projects[0].name = "First".into();
+    right.projects[0].name = "Second".into();
+    let (x, y) = tokio::join!(save(&mut a, &left), save(&mut b, &right));
+    assert_ne!(x.is_ok(), y.is_ok());
+    let mut winner = if x.is_ok() { left } else { right };
+    winner.revision += 1;
+    assert_eq!(load(&mut a).await?, winner);
+
+    let mut tx = a.begin().await?;
+    lock(&mut tx).await?;
+    let mut changed = winner.clone();
+    changed.projects[0].name = "Discard me".into();
+    changed.revision = save(&mut tx, &changed).await?;
+    assert_eq!(load(&mut tx).await?, changed);
+    assert_eq!(load(&mut b).await?, winner);
+    tx.rollback().await?;
+    assert_eq!(load(&mut b).await?, winner);
+    Ok(())
+}
+
+#[sqlx::test]
+#[ignore = "requires PostgreSQL 18 DATABASE_URL with CREATEDB"]
+async fn database_rejects_invalid_references(pool: PgPool) -> Result<()> {
+    let library = example();
+    seed(&pool, &library).await?;
+    let mut db = pool.acquire().await?;
+    let project = &library.projects[0];
+    let elsewhere = library.projects[1].diagrams[0].id;
+    let node = project.diagrams[0].nodes[0].id;
+    let link = project.diagrams[0].links[0].id;
+    for (sql, id) in [
+        (
+            "UPDATE design.node SET detail_diagram_id = $1 WHERE id = $2",
+            node,
+        ),
+        ("UPDATE design.link SET diagram_id = $1 WHERE id = $2", link),
+    ] {
+        let error = sqlx::query(sql)
+            .bind(elsewhere)
+            .bind(id)
+            .execute(&mut *db)
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .as_database_error()
+                .is_some_and(|e| e.is_foreign_key_violation())
+        );
+    }
+    assert_eq!(load(&mut db).await?, library);
+    Ok(())
+}
