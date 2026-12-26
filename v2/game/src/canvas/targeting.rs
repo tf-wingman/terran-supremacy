@@ -1,5 +1,5 @@
 //! Orbit overlays in screen space. The ship and its editable bounds stay put.
-use crate::art::{AMBER, FG, font, line};
+use crate::art::{AMBER, DEEP, FG, font, line, title};
 use crate::icons::{Icon, glyph};
 use bevy_egui::egui::*;
 use station::Node;
@@ -30,6 +30,55 @@ pub(super) fn field_tag(p: &Painter, r: Rect, accent: Option<Color32>, protocol:
             Stroke::new(4.0_f32, c.gamma_multiply(0.16)),
         ));
         p.add(Shape::line(rail.to_vec(), Stroke::new(1.25_f32, c)));
+    }
+}
+
+/// In normalized diamond coordinates, the far corner of the text rectangle
+/// must stay inside the inner bevel, including any lock glyph.
+pub(super) fn fits_decision(r: Rect, text: Vec2) -> bool {
+    r.is_positive() && text.x / r.width() + text.y / r.height() <= 0.76
+}
+
+pub(super) fn decision(p: &Painter, r: Rect, tint: Color32, inlay: bool) {
+    let q = r.center();
+    let size = r.size().min_elem();
+    let corners = [
+        r.center_top(),
+        r.right_center(),
+        r.center_bottom(),
+        r.left_center(),
+    ];
+    let bevel = corners.map(|pt| pt.lerp(q, 0.16));
+    bloom(p, q, r.size() * 0.76, tint.gamma_multiply(0.35));
+    p.add(Shape::convex_polygon(
+        corners.to_vec(),
+        DEEP,
+        Stroke::new(3.0_f32, DEEP),
+    ));
+    for (i, light) in [0.50, 0.21, 0.33, 0.82].into_iter().enumerate() {
+        let j = (i + 1) % 4;
+        let (a, b) = (corners[i], corners[j]);
+        p.add(Shape::convex_polygon(
+            vec![a, b, bevel[j], bevel[i]],
+            tint.gamma_multiply(light),
+            Stroke::NONE,
+        ));
+        line(p, a, b, tint, 1.15);
+        if size > 46. {
+            line(p, a.lerp(b, 0.29), a.lerp(b, 0.71), FG, 1.25);
+            for t in [0.16, 0.84] {
+                line(p, a.lerp(b, t), bevel[i].lerp(bevel[j], t), DEEP, 1.5);
+            }
+        }
+    }
+    p.add(Shape::convex_polygon(
+        bevel.to_vec(),
+        Color32::from_rgb(6, 17, 30),
+        Stroke::new(1.5_f32, DEEP),
+    ));
+    bloom(p, q, r.size() * 0.4, tint.gamma_multiply(0.27));
+    if !inlay && size > 14. {
+        title(p, q, Align2::CENTER_CENTER, "?", (size * 0.42).min(32.), FG);
     }
 }
 
@@ -118,4 +167,19 @@ pub(super) fn bloom(p: &Painter, center: Pos2, radius: Vec2, tint: Color32) {
         mesh.add_triangle(0, i + 1, (i + 1) % STEPS + 1);
     }
     p.add(Shape::mesh(mesh));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decision_text_corners_clear_the_bevel_or_keep_the_external_tag() {
+        let r = Rect::from_center_size(Pos2::ZERO, vec2(128., 94.));
+        assert!(fits_decision(r, vec2(48., 22.)));
+        assert!(fits_decision(r, vec2(64., 22.)));
+        assert!(!fits_decision(r, vec2(96., 22.)));
+        assert!(!fits_decision(r, vec2(48., 44.)));
+        assert!(!fits_decision(Rect::NOTHING, vec2(28., 12.)));
+    }
 }

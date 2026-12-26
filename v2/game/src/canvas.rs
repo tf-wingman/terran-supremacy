@@ -42,6 +42,7 @@ struct Caption {
     rect: Rect,
     text: Option<Arc<Galley>>,
     lock: f32,
+    inlay: bool,
 }
 
 enum TagStyle {
@@ -61,6 +62,7 @@ impl Caption {
             rect: Rect::from_center_size(Pos2::ZERO, size),
             text,
             lock,
+            inlay: false,
         }
     }
 
@@ -76,6 +78,7 @@ impl Caption {
                 );
                 outline(p, self.rect, border, 4.);
             }
+            TagStyle::Name(_) if self.inlay => {}
             TagStyle::Name(accent) => targeting::field_tag(p, self.rect, accent, false),
             TagStyle::Protocol => targeting::field_tag(p, self.rect, None, true),
         }
@@ -506,7 +509,14 @@ impl View {
         let name = show.then(|| p.layout_no_wrap(shorten(&n.label, 26), font(height), FG));
         let mut tag = Caption::new(name, locked, size, padding);
         let r = self.rect(n);
-        let center = if show {
+        tag.inlay = !self.flat
+            && n.kind == Kind::Decision
+            && show
+            && !n.label.trim().is_empty()
+            && targeting::fits_decision(r, tag.rect.size() - padding);
+        let center = if tag.inlay {
+            r.center()
+        } else if show {
             r.center_bottom() + vec2(0., tag.rect.height() * 0.5 + (9. * size).max(7.))
         } else {
             r.right_top() + vec2(-1., 1.) * tag.rect.size() * 0.5
@@ -644,7 +654,7 @@ impl View {
                 hulls.insert(n.id, (r.center(), depth));
             }
             if let Some(mut tag) = self.node_caption(p, n, d.locked || n.locked, size) {
-                if !self.flat && tag.text.is_some() {
+                if !self.flat && tag.text.is_some() && !tag.inlay {
                     let placed = placements
                         .entry(n.id)
                         .or_insert_with(|| Some(place_name(tag.rect, r, field, &occupied, paths)));
@@ -767,6 +777,9 @@ impl View {
                     c.gamma_multiply(if sel || hot { 0.24 } else { 0.145 }),
                 );
                 art.ship(p, n.kind, frame.translate(vec2(0., offset)));
+            } else if n.kind == Kind::Decision && !self.flat {
+                let inlay = captions.get(&n.id).is_some_and(|tag| tag.inlay);
+                targeting::decision(p, r, c, inlay);
             } else if n.kind == Kind::Note && !self.flat {
                 targeting::note(p, n, r, tube_scale, locked);
             } else if n.kind == Kind::Note {
