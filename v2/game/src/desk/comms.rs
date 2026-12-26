@@ -278,6 +278,7 @@ impl Desk {
                 self.comms.tools.insert(token.clone(), (id.into(), path));
                 let action = match path {
                     "/api/file" => "Reading release code",
+                    "/api/manifest" => "Listing release files",
                     "/api/browser" => "Testing the local preview",
                     _ => "Searching public sources",
                 };

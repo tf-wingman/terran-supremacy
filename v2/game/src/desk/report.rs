@@ -18,7 +18,13 @@ enum Tab {
 pub(super) struct Report {
     tab: Tab,
     raw_markdown: bool,
+    manifest: Option<Manifest>,
+    changed_only: bool,
     source: Option<Source>,
+}
+struct Manifest {
+    token: String,
+    paths: Option<Result<Vec<String>, String>>,
 }
 struct Source {
     token: String,
@@ -116,13 +122,17 @@ impl Desk {
     pub(super) fn source_received(&mut self, token: &str, content: Result<String, String>) {
         if let Some(source) = self.report.source.as_mut().filter(|s| s.token == token) {
             source.text = Some(content)
+        } else if let Some(manifest) = self.report.manifest.as_mut().filter(|m| m.token == token) {
+            manifest.paths = Some(content.and_then(|body| {
+                serde_json::from_str(&body).map_err(|_| "Unreadable source file list.".into())
+            }));
         }
     }
 
     fn files(&mut self, ui: &mut Ui, run: &Run) {
         if let Some(dir) = &run.directory {
             ui.horizontal(|ui| {
-                caption(ui, "Release folder");
+                caption(ui, "Read-only release folder");
                 if ui.small_button("Copy path").clicked() {
                     ui.ctx().copy_text(dir.clone());
                 }
@@ -137,7 +147,7 @@ impl Desk {
         if let Some(source) = &self.report.source {
             let mut back = false;
             ui.horizontal_wrapped(|ui| {
-                if ui.button("Changed files").clicked() {
+                if ui.button("Back to files").clicked() {
                     back = true
                 }
                 ui.label(RichText::new(&source.path).strong());
@@ -168,11 +178,55 @@ impl Desk {
                 self.report.source = None
             }
         } else {
-            for path in &run.files {
-                if ui
-                    .selectable_label(false, RichText::new(path).monospace().color(BLUE))
-                    .clicked()
-                {
+            let Some(manifest) = &self.report.manifest else {
+                let token = format!("source:{}", KeyId::now_v7());
+                self.net
+                    .tool(token.clone(), "/api/manifest", json!({"run":run.id}));
+                self.report.manifest = Some(Manifest { token, paths: None });
+                ui.spinner();
+                return;
+            };
+            let paths = match &manifest.paths {
+                None => {
+                    ui.spinner();
+                    return;
+                }
+                Some(Err(reason)) => {
+                    ui.colored_label(RED, reason);
+                    if ui.button("Retry").clicked() {
+                        self.report.manifest = None;
+                    }
+                    return;
+                }
+                Some(Ok(paths)) => paths,
+            };
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(
+                    &mut self.report.changed_only,
+                    false,
+                    format!("All files ({})", paths.len()),
+                );
+                ui.selectable_value(
+                    &mut self.report.changed_only,
+                    true,
+                    format!("Changed ({})", run.files.len()),
+                );
+            });
+            for path in paths {
+                let changed = run.files.contains(path);
+                if self.report.changed_only && !changed {
+                    continue;
+                }
+                let row = ui.horizontal_wrapped(|ui| {
+                    let clicked = ui
+                        .selectable_label(false, RichText::new(path).monospace().color(BLUE))
+                        .clicked();
+                    if !self.report.changed_only {
+                        caption(ui, if changed { "Changed" } else { "Inherited" });
+                    }
+                    clicked
+                });
+                if row.inner {
                     let token = format!("source:{}", KeyId::now_v7());
                     self.net.tool(
                         token.clone(),
@@ -500,6 +554,22 @@ mod tests {
         );
         assert_eq!(inline("One ` unfinished").text, "One ` unfinished");
         assert_eq!(inline("x ** 2 plus y ** 3").text, "x ** 2 plus y ** 3");
+    }
+
+    #[test]
+    fn delayed_release_list_cannot_populate_the_next_report() {
+        let mut desk = Desk::default();
+        desk.report.manifest = Some(Manifest {
+            token: "source:new".into(),
+            paths: None,
+        });
+        desk.source_received("source:old", Ok("[\"wrong\"]".into()));
+        assert!(desk.report.manifest.as_ref().unwrap().paths.is_none());
+        desk.source_received("source:new", Ok(r#"["style.css","index.html"]"#.into()));
+        assert_eq!(
+            desk.report.manifest.unwrap().paths.unwrap().unwrap(),
+            ["style.css", "index.html"]
+        );
     }
 
     #[test]
