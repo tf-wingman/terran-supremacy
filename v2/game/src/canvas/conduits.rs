@@ -21,6 +21,105 @@ fn section(a: Pos2, b: Pos2, c: Pos2) -> Vec2 {
     bisector.rot90() / bisector.dot(prev).max(bisector.dot(next)).max(0.7)
 }
 
+/// Stitch one transverse strip to its predecessor. Both levels of the
+/// bridge use the same winding, projected normals and beveled corners.
+fn strip(mesh: &mut Mesh, q: Pos2, normal: Vec2, s: f32, profile: &[(f32, Color32)]) {
+    let columns = profile.len() as u32;
+    for (j, &(x, color)) in profile.iter().enumerate() {
+        let k = mesh.vertices.len() as u32;
+        mesh.colored_vertex(q + normal * (x * s), color);
+        if k >= columns && j != 0 {
+            mesh.add_triangle(k - columns - 1, k - columns, k);
+            mesh.add_triangle(k - columns - 1, k, k - 1);
+        }
+    }
+}
+
+/// Fade the lower girder in only after the overview. The outer transparent
+/// bands cast a soft shadow onto any previously painted crossing below.
+fn girder(route: &[Pos2], s: f32, drop: Vec2) -> Mesh {
+    let shade = Color32::from_black_alpha(165);
+    let lip = Color32::from_rgb(112, 133, 147);
+    let web = Color32::from_rgb(22, 32, 45);
+    let profile = [
+        (-11., Color32::TRANSPARENT),
+        (-6.6, shade),
+        (-6.1, DEEP),
+        (-5.55, lip),
+        (-4.95, STEEL),
+        (-4.65, web),
+        (4.65, web),
+        (4.95, STEEL),
+        (5.55, lip),
+        (6.1, DEEP),
+        (6.6, shade),
+        (11., Color32::TRANSPARENT),
+    ];
+    let mut mesh = Mesh::default();
+    mesh.reserve_vertices((route.len() + 2) * profile.len());
+    mesh.reserve_triangles((route.len() + 1) * (profile.len() - 1) * 2);
+    let length = path_length(route);
+    let taper = (9. * s).min(length * 0.45);
+    let mut distance = 0.;
+    let mut prev = Vec2::ZERO;
+    for (i, &q) in route.iter().enumerate() {
+        let a = route[i.saturating_sub(1)];
+        let b = route[(i + 1).min(route.len() - 1)];
+        let normal = section(a, q, b);
+        // Use arc length so even a very short port lead-in can fold into
+        // its socket without flipping the girder back over the next bend.
+        let leg = q.distance(a);
+        for join in [taper, length - taper] {
+            if distance < join && join < distance + leg {
+                let t = (join - distance) / leg;
+                strip(
+                    &mut mesh,
+                    a.lerp(q, t) + drop,
+                    prev + (normal - prev) * t,
+                    s,
+                    &profile,
+                );
+            }
+        }
+        distance += leg;
+        let weight = (distance.min(length - distance) / taper).clamp(0., 1.);
+        strip(&mut mesh, q + drop * weight, normal, s, &profile);
+        prev = normal;
+    }
+    mesh
+}
+
+/// A short pair of diagonal struts under the collar, on its exposed face.
+/// Keep sharp bends and edge-on portions of the deck clear.
+fn struts(p: &Painter, path: &[Pos2], bays: usize, s: f32, drop: Vec2) {
+    let step = 8. * s / path_length(path);
+    for i in (1..bays).step_by(if bays > 5 { 2 } else { 1 }) {
+        let t = i as f32 / bays as f32;
+        let Some((q, dir)) = along(path, t) else {
+            continue;
+        };
+        let side = dir.rot90();
+        let depth = side.dot(drop);
+        if depth.abs() < 2.4 * s || !p.clip_rect().expand(16. * s).contains(q) {
+            continue;
+        }
+        let normal = side * depth.signum();
+        let top = q + normal * (5.75 * s);
+        let foot = |f| {
+            let (point, tangent) = along(path, f)?;
+            (tangent.dot(dir) > 0.98).then_some(point + normal * (5.35 * s + depth.abs()))
+        };
+        let [Some(left), Some(right)] = [t - step, t + step].map(foot) else {
+            continue;
+        };
+        for base in [left, right] {
+            line(p, top, base, DEEP, 2.45 * s);
+            line(p, top, base, STEEL.lerp_to_gamma(FOIL, 0.34), 1.15 * s);
+            p.circle_filled(base, 0.65 * s, FOIL);
+        }
+    }
+}
+
 /// Sweep a cross section along the route in one mesh. Light comes from
 /// upper left, independent of which end of the road is the source.
 fn viaduct(p: &Painter, route: &[Pos2], s: f32, tint: Color32, hot: bool) {
@@ -62,15 +161,7 @@ fn viaduct(p: &Painter, route: &[Pos2], s: f32, tint: Color32, hot: bool) {
             (5.95, IRON),
             (6.45, Color32::TRANSPARENT),
         ];
-        let columns = COLUMNS as u32;
-        for (j, (x, color)) in profile.into_iter().enumerate() {
-            let k = mesh.vertices.len() as u32;
-            mesh.colored_vertex(q + normal * (x * s), color);
-            if i != 0 && j != 0 {
-                mesh.add_triangle(k - columns - 1, k - columns, k);
-                mesh.add_triangle(k - columns - 1, k, k - 1);
-            }
-        }
+        strip(&mut mesh, q, normal, s, &profile);
     }
     p.add(Shape::mesh(mesh));
 }
@@ -293,10 +384,18 @@ pub(super) fn orbit_link(
         stroke(8., IRON);
         stroke(if hot { 4. } else { 2.6 }, tint);
     } else {
+        // Bound the number of detail passes even on long cross-map routes.
+        let bays = (length / (52. * s)).round().clamp(1., 28.) as usize;
+        let zoom = scale * scale;
+        if zoom > 1.35 && length > 24. * s {
+            let mut lower = p.clone();
+            lower.multiply_opacity(((zoom - 1.35) / 0.35).min(1.));
+            let drop = vec2(0.76, 1.) * (5. * s).clamp(6., 10.);
+            lower.add(Shape::mesh(girder(&route, s, drop)));
+            struts(&lower, path, bays, s, drop);
+        }
         viaduct(p, &route, s, tint, hot);
         if length > 38. * s {
-            // Bound the number of detail passes even on long cross-map routes.
-            let bays = (length / (52. * s)).round().clamp(1., 28.) as usize;
             for i in 0..=bays {
                 if let Some((q, dir)) = along(path, i as f32 / bays as f32)
                     && clip.contains(q)
@@ -330,6 +429,31 @@ pub(super) fn chevron(p: &Painter, tip: Pos2, dir: Vec2, size: f32, tint: Color3
 mod tests {
     use super::*;
     use station::Id;
+
+    #[test]
+    fn girder_tapers_into_both_sockets_even_on_subpixel_port_segments() {
+        for dir in [Vec2::LEFT, Vec2::UP, vec2(-0.6, -0.8)] {
+            let path = [0., 0.03, 160., 319.96, 320.].map(|t| Pos2::ZERO + dir * t);
+            let drop = vec2(7.6, 10.);
+            let mesh = girder(&path, 2., drop);
+            assert!(mesh.is_valid());
+            let rows: Vec<_> = mesh
+                .vertices
+                .as_chunks::<12>()
+                .0
+                .iter()
+                .map(|v| {
+                    assert_eq!(v[0].color, Color32::TRANSPARENT);
+                    assert_eq!(v[11].color, Color32::TRANSPARENT);
+                    v[0].pos.lerp(v[11].pos, 0.5)
+                })
+                .collect();
+            assert!(rows[0].distance(path[0]) < 0.001);
+            assert!(rows[rows.len() - 1].distance(path[4]) < 0.001);
+            assert!(rows[3].distance(path[2] + drop) < 0.001);
+            assert!(rows.windows(2).all(|ab| (ab[1] - ab[0]).dot(dir) > 0.));
+        }
+    }
 
     #[test]
     fn traffic_uses_route_distance_identity_and_arrow_direction() {
