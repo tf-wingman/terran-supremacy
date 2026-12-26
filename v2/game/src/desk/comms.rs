@@ -152,16 +152,21 @@ impl Desk {
         }
         let page = self.book.page().id;
         let serial = self.book.serial;
+        let layout = name == "edit" && args["action"] == "layout";
         let effect = commands::apply(&mut self.book, &self.net.runs, name, args)?;
         if page != self.book.page().id {
-            self.fit = true;
             self.tool = Tool::Select;
             self.menu = None;
             self.dialog = None;
             self.audio.cue(Cue::Servo)
         }
         if self.book.serial != serial {
-            self.fit |= matches!(name, "add_node" | "update" | "edit");
+            if name == "add_node"
+                && let Some(n) = self.book.page().nodes.last()
+            {
+                self.reveal(self.view.rect(n));
+            }
+            self.cameras.explicit |= layout;
             self.audio.cue(Cue::Dock)
         }
         let result = match effect {

@@ -153,7 +153,6 @@ impl Desk {
                 })?;
             }
         }
-        self.fit |= matches!(what, Name::NewPage | Name::NewProject | Name::Detail(_));
         self.audio.cue(Cue::Confirm);
         Ok(())
     }
@@ -174,10 +173,7 @@ impl Desk {
             NewPage => self.dialog(Dialog::Name(Name::NewPage)),
             RemoveProject => self.dialog(Dialog::Delete(true)),
             RemovePage => self.dialog(Dialog::Delete(false)),
-            DuplicatePage => {
-                book.duplicate_page()?;
-                self.fit = true
-            }
+            DuplicatePage => book.duplicate_page()?,
             MakeMaster => {
                 let id = book.page().id;
                 book.edit(|b| {
@@ -202,11 +198,7 @@ impl Desk {
                 let id = book.single().ok_or("Select one item.")?;
                 self.dialog(Dialog::Name(Name::Item(id)))
             }
-            Undo | Redo => {
-                let id = book.page().id;
-                book.undo(action == Redo)?;
-                self.fit |= id != book.page().id;
-            }
+            Undo | Redo => book.undo(action == Redo)?,
             Cut => {
                 book.copy()?;
                 book.delete()?
@@ -232,7 +224,7 @@ impl Desk {
                 book.lock(all, !locked)?;
                 self.audio.cue(Cue::Dock);
             }
-            Fit => self.fit = true,
+            Fit => self.cameras.explicit = true,
             Zoom(f) => self.view.zoom(f, self.view.area.center()),
             Grid => self.view.grid = !self.view.grid,
             Snap => self.view.snap = !self.view.snap,
@@ -247,7 +239,7 @@ impl Desk {
             Layout => {
                 book.writable()?;
                 book.edit(|b| geometry::layout(b.page_mut()))?;
-                self.fit = true
+                self.cameras.explicit = true
             }
             Align(mode) => {
                 let ids = book.selection.clone();
@@ -350,7 +342,7 @@ impl Desk {
                     let what=if project{&self.book.project().name}else{&self.book.page().name};
                     ui.label(format!("Remove “{what}” from your library? Completed releases stay on disk."));
                     if ui.button(RichText::new("Delete").color(RED)).clicked(){
-                        match self.book.remove_page(project){Ok(())=>{close=true;self.fit=true;},Err(s)=>self.form_error=s}
+                        match self.book.remove_page(project){Ok(())=>{close=true;},Err(s)=>self.form_error=s}
                     }
                 }
                 Dialog::Discard=>{

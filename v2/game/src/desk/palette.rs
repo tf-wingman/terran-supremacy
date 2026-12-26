@@ -114,7 +114,7 @@ impl Desk {
             self.show_notice(e);
             return;
         }
-        self.fit |= !self.view.area.contains_rect(r);
+        self.reveal(r);
         self.tool = Tool::Select;
         self.audio.cue(Cue::Dock)
     }

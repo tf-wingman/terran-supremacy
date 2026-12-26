@@ -1,4 +1,5 @@
 mod actions;
+mod cameras;
 mod chrome;
 mod comms;
 mod inspector;
@@ -56,7 +57,7 @@ pub struct Desk {
     effects: f32,
     library_open: bool,
     inspector_open: bool,
-    fit: bool,
+    cameras: cameras::Cameras,
     search: String,
     folded: [bool; 3],
     notice: String,
@@ -92,7 +93,7 @@ impl Default for Desk {
             effects: 0.55,
             library_open: true,
             inspector_open: true,
-            fit: true,
+            cameras: Default::default(),
             search: String::new(),
             folded: [false; 3],
             notice: String::new(),
@@ -175,8 +176,6 @@ impl Desk {
     fn open(&mut self, id: KeyId) {
         self.gesture.cancel(&mut self.book);
         self.book.open(id);
-        self.fit = true;
-
         self.tool = Tool::Select;
         self.audio.cue(Cue::Servo);
     }
@@ -192,7 +191,7 @@ impl Desk {
                 ),
         ) {
             match event {
-                editor::net::Event::Loaded => self.fit = true,
+                editor::net::Event::Loaded => {}
                 editor::net::Event::Notice(s) => {
                     self.audio.cue(Cue::Confirm);
                     self.show_notice(s)
@@ -219,7 +218,6 @@ impl Desk {
                     self.dialog = None;
                     let r = self.book.add_project(project);
                     self.done(r);
-                    self.fit = true
                 }
                 Ok(crate::transfer::Event::Saved(name)) => {
                     self.show_notice(format!("Exported {name}"))
@@ -257,14 +255,7 @@ impl Desk {
         };
         let area = Rect::from_min_max(pos2(left, 104.), pos2(w - right, h - 40.));
         pad.canvas = Some(area);
-        if area.size() != self.view.area.size() {
-            self.fit = true;
-        }
-        self.view.area = area;
-        if self.fit {
-            self.view.fit(self.book.page());
-            self.fit = false;
-        }
+        self.frame_page(area);
         if self.dialog.is_some() || self.menu.is_some() {
             pad.canvas = Some(Rect::NOTHING)
         }
@@ -273,7 +264,7 @@ impl Desk {
                 PadAction::Emma => self.toggle_voice(crate::voice::Mode::Emma, ui.ctx()),
                 PadAction::Dictate => self.toggle_voice(crate::voice::Mode::Dictate, ui.ctx()),
                 _ if self.dialog.is_some() => continue,
-                PadAction::Fit => self.fit = true,
+                PadAction::Fit => self.cameras.explicit = true,
                 PadAction::Zoom(k) => self.view.zoom(k, area.center()),
                 PadAction::Pan(x, y) => self.view.center += vec2(x, y) / self.view.scale,
                 PadAction::Previous | PadAction::Next => {
@@ -283,7 +274,6 @@ impl Desk {
                     } else {
                         -1
                     });
-                    self.fit = true;
                 }
                 PadAction::Help => self.act(Act::Help),
                 PadAction::Quick => {
@@ -300,6 +290,7 @@ impl Desk {
         if right > 0. {
             self.inspector(ui, rect(w - right, 104., right, h - 104.));
         }
+        self.frame_page(area);
         self.canvas(ui, area);
         self.tabs(ui, area);
         if self.until > self.time {
