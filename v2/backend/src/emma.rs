@@ -76,6 +76,12 @@ pub fn tools() -> Vec<Value> {
             &["action", "run"],
         ),
         tool(
+            "list_files",
+            "List source paths in a completed run in the active project, including inherited files. Use read_code for a specific file.",
+            json!({"run":text}),
+            &["run"],
+        ),
+        tool(
             "read_code",
             "Read a specific text file from a completed run in the active project. Use its relative path.",
             json!({"run":text,"path":text}),
@@ -156,6 +162,8 @@ mod tests {
         }
         assert!(!seen.contains("approve"));
         assert!(seen.contains("plan"));
+        assert!(seen.contains("list_files"));
+        assert!(!seen.contains("snapshot"));
     }
 
     #[tokio::test]
