@@ -5,6 +5,9 @@ use serde_json::{Value, json};
 use station::Id;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod storage;
+pub use storage::{file, source};
+
 type Tree = BTreeMap<String, String>;
 const MAX_FILES: usize = 256;
 const MAX_FILE: usize = 128 * 1024;
