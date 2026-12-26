@@ -164,6 +164,31 @@ fn clipped_area(tag: Rect, area: Rect) -> f32 {
         }
 }
 
+/// A long protocol on a short, diagonal run can just graze the next ship.
+/// Slide along the shallower overlap axis without drifting far from the run.
+fn clear_protocol(tag: Rect, occupied: &[Rect], limit: f32) -> Rect {
+    let mut result = tag;
+    for block in occupied {
+        // Reserved margins are six points around hulls, three around text.
+        let block = block.shrink(2.5);
+        if !block.intersects(result) {
+            continue;
+        }
+        let d = result.center() - block.center();
+        let overlap = (result.size() + block.size()) * 0.5 - d.abs();
+        let offset = if overlap.x < overlap.y {
+            vec2(overlap.x.copysign(d.x), 0.)
+        } else {
+            vec2(0., overlap.y.copysign(d.y))
+        };
+        let shifted = result.translate(offset);
+        if tag.center().distance(shifted.center()) <= limit {
+            result = shifted;
+        }
+    }
+    result
+}
+
 /// Preserve a centered call sign. An entry port on the lower edge gets a
 /// clear run to its arrow when the opposite side has enough room.
 fn place_name(
@@ -206,7 +231,7 @@ fn link_caption(
         (&[0., size.y + 4.], &[0.5, 0.37, 0.63, 0.23, 0.77])
     } else {
         (
-            &[0., size.y + 4., size.y * 0.75],
+            &[0., size.y + 4., size.y * 0.75, size.y * 1.7],
             &[0.5, 0.37, 0.63, 0.23, 0.77, 0.1, 0.9],
         )
     };
@@ -219,7 +244,10 @@ fn link_caption(
             }
             let offset = normal * (gap + extra + normal.abs().dot(size) * 0.5);
             for pos in [center + offset, center - offset] {
-                let candidate = near_edge(Rect::from_center_size(pos, size), area);
+                let mut candidate = Rect::from_center_size(pos, size);
+                if area != Rect::EVERYTHING {
+                    candidate = clear_protocol(near_edge(candidate, area), occupied, gap * 1.5);
+                }
                 let overlap = obstruction(candidate, occupied, routes, gap * 0.55)
                     + clipped_area(candidate, area) * 2.;
                 if overlap == 0. {
@@ -516,7 +544,8 @@ impl View {
         let (height, padding) = if self.flat {
             (17. * size, vec2(16., 6.))
         } else {
-            ((17.5 * self.scale.sqrt()).clamp(13., 24.), vec2(12., 4.))
+            let padding = vec2(12., 4.) * (self.scale * 1.4).clamp(0.67, 1.);
+            ((17.5 * self.scale.sqrt()).clamp(13., 24.), padding)
         };
         let name = show.then(|| p.layout_no_wrap(shorten(&n.label, 26), font(height), FG));
         let mut tag = Caption::new(name, locked, size, padding);
@@ -728,12 +757,18 @@ impl View {
                     } else {
                         c
                     };
-                    ((13. * tube_scale).clamp(11.5, 13.), vec2(8., 3.), tint)
+                    let padding = vec2(8., 3.) * (self.scale * 1.4).clamp(0.5, 1.);
+                    ((13. * tube_scale).clamp(11., 13.), padding, tint)
                 };
                 let text = show.then(|| {
                     p.layout_no_wrap(shorten(&e.label, 22), FontId::proportional(height), tint)
                 });
-                let mut tag = Caption::new(text, locked, size, padding);
+                let lock_scale = if self.flat || !show {
+                    size
+                } else {
+                    tube_scale.max(0.74)
+                };
+                let mut tag = Caption::new(text, locked, lock_scale, padding);
                 let placed = placements.entry(e.id).or_insert_with(|| {
                     link_caption(path, tag.rect.size(), &occupied, paths, 9. * size, field)
                 });
@@ -1012,6 +1047,16 @@ mod tests {
         assert_eq!(near_edge(side, area).left(), area.left());
         let offscreen = side.translate(vec2(-100., 0.));
         assert_eq!(near_edge(offscreen, area), offscreen);
+    }
+
+    #[test]
+    fn cramped_protocols_shift_away_from_hulls_within_the_offset_limit() {
+        let hull = Rect::from_center_size(pos2(140., 100.), vec2(50., 40.));
+        let tag = Rect::from_center_size(pos2(92., 100.), vec2(44., 15.));
+        let moved = clear_protocol(tag, &[hull.expand(6.)], 10.);
+        assert!(moved.right() < hull.left() - 3.);
+        assert_eq!(moved.center().y, tag.center().y);
+        assert_eq!(clear_protocol(tag, &[hull.expand(6.)], 1.), tag);
     }
 
     #[test]
