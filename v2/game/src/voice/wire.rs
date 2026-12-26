@@ -5,7 +5,7 @@ use bevy::platform::time::Instant;
 use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashSet, time::Duration};
+use std::{collections::HashMap, time::Duration};
 
 const CONTEXT_INTERVAL: Duration = Duration::from_millis(300);
 const FRAME_BYTES: usize = 2_400; // 50 ms of mono PCM16 at 24 kHz.
@@ -33,6 +33,8 @@ enum Notice {
         call_id: String,
         name: String,
         arguments: Value,
+        turn_stamp: Option<String>,
+        speech_start_ms: Option<u64>,
     },
     Interrupt,
     Error {
@@ -42,14 +44,43 @@ enum Notice {
     },
 }
 
+#[derive(Clone, Default, PartialEq)]
+struct Snapshot {
+    text: String,
+    stamp: Option<String>,
+}
+
+impl Snapshot {
+    fn new(context: &str) -> Self {
+        // Extract the local binding before the size limit. It may be the
+        // last property following a long list of selected objects.
+        let mut value = serde_json::from_str::<Value>(context).ok();
+        let stamp = value
+            .as_mut()
+            .and_then(Value::as_object_mut)
+            .and_then(|v| v.remove("turn_stamp"))
+            .and_then(|v| match v {
+                Value::String(s) if !s.trim().is_empty() && s.len() <= 256 => Some(s),
+                _ => None,
+            });
+        let mut text = value.map_or_else(|| context.to_owned(), |v| v.to_string());
+        text.truncate(text.floor_char_boundary(MAX_FRAME / 6 - 512));
+        Self { text, stamp }
+    }
+}
+
 #[derive(Default)]
 struct Outbox {
     context: String,
+    current: Snapshot,
+    sent: Snapshot,
+    submitted: Option<Snapshot>,
     last_update: Option<Instant>,
     text: String,
     results: Vec<(String, String)>,
     pcm: Vec<u8>,
     targets: Targets,
+    speech: Targets<Option<String>>,
 }
 
 fn text(value: Value) -> WsMessage {
@@ -74,7 +105,7 @@ fn result_frame(id: &str, output: &str) -> WsMessage {
 }
 
 impl Outbox {
-    fn capture(&mut self, mode: Mode, bytes: Vec<u8>) {
+    fn capture(&mut self, mode: Mode, bytes: Vec<u8>, context: &str) {
         let len = bytes.len();
         self.pcm.extend(bytes);
         let dropped = self.pcm.len().saturating_sub(MAX_PRE_ROLL);
@@ -83,42 +114,88 @@ impl Outbox {
         }
         if mode == Mode::Dictate {
             self.targets.capture(len, dropped);
+        } else if mode == Mode::Emma {
+            self.observe(context);
+            self.speech.set(self.current.stamp.clone());
+            self.speech.capture(len, dropped);
         }
     }
 
-    fn queue_text(&mut self, message: &str) -> bool {
+    fn binding(&self, stamp: Option<String>, start_ms: Option<u64>) -> Option<String> {
+        // VAD can detect a buffered utterance after the operator has moved
+        // on. The stamp pinned by the gateway must also match its PCM onset.
+        stamp.filter(|s| {
+            !s.trim().is_empty()
+                && s.len() <= 256
+                && start_ms.is_none_or(|ms| self.speech.resolve(ms, 0, false).as_ref() == Some(s))
+        })
+    }
+
+    fn queue_text(&mut self, message: &str, context: Option<&str>) -> Result<(), &'static str> {
         let before = self.text.len();
+        let snapshot = context.map(Snapshot::new);
         if before > 0 {
+            if snapshot.as_ref().map(|s| &s.stamp) != self.submitted.as_ref().map(|s| &s.stamp) {
+                return Err(
+                    "The first request is still connecting. Send the new request again when ready.",
+                );
+            }
             self.text.push('\n');
         }
         self.text.push_str(message);
         // A truncated instruction can reverse the operator's intent.
         if self.text.len() > MAX_FRAME || json!(self.text).to_string().len() > MAX_FRAME - 128 {
             self.text.truncate(before);
-            return false;
+            return Err("Message too long. Send a shorter instruction.");
         }
-        true
+        if before == 0 {
+            self.submitted = snapshot;
+        }
+        Ok(())
+    }
+
+    fn observe(&mut self, ctx: &str) {
+        if ctx != self.context {
+            self.context = ctx.to_owned();
+            self.current = Snapshot::new(ctx);
+        }
+    }
+
+    fn publish(&mut self, submitted: Option<Snapshot>, send: &mut impl FnMut(WsMessage)) {
+        let snapshot = submitted.as_ref().unwrap_or(&self.current);
+        if snapshot != &self.sent {
+            send(text(
+                json!({"type":"context","text":snapshot.text,"turn_stamp":snapshot.stamp}),
+            ));
+            self.sent = snapshot.clone();
+            self.last_update = Some(Instant::now());
+        }
     }
 
     fn flush(&mut self, mode: Mode, ctx: &str, finish: bool, mut send: impl FnMut(WsMessage)) {
         if mode != Mode::Dictate {
-            let due = self
-                .last_update
-                .is_none_or(|t| t.elapsed() >= CONTEXT_INTERVAL);
-            if ctx != self.context && (due || !self.text.is_empty() || !self.results.is_empty()) {
-                let excerpt = &ctx[..ctx.floor_char_boundary(MAX_FRAME / 6 - 128)];
-                send(text(json!({"type":"context","text":excerpt})));
-                self.context = ctx.to_owned();
-                self.last_update = Some(Instant::now());
+            self.observe(ctx);
+            if !self.results.is_empty() {
+                self.publish(None, &mut send);
             }
             for (id, output) in self.results.drain(..) {
                 send(result_frame(&id, &output));
             }
             if !self.text.is_empty() {
+                let submitted = self.submitted.take();
+                self.publish(submitted, &mut send);
                 send(text(
                     json!({"type":"say","text":self.text,"text_only":mode==Mode::Text}),
                 ));
                 self.text.clear();
+            }
+            // Stamp changes must precede any audio sent for that selection.
+            if self.sent.stamp != self.current.stamp
+                || self
+                    .last_update
+                    .is_none_or(|t| t.elapsed() >= CONTEXT_INTERVAL)
+            {
+                self.publish(None, &mut send);
             }
         }
         if mode != Mode::Text && (finish || self.pcm.len() >= FRAME_BYTES) {
@@ -128,6 +205,8 @@ impl Outbox {
             self.pcm.clear();
             if mode == Mode::Dictate {
                 self.targets.flush();
+            } else {
+                self.speech.flush();
             }
         }
         if finish && mode == Mode::Dictate {
@@ -146,7 +225,7 @@ pub struct Link {
     draining: Option<Instant>,
     finish_sent: bool,
     interrupted: bool,
-    calls: HashSet<String>,
+    calls: HashMap<String, Option<String>>,
     outbox: Outbox,
     tx: WsSender,
     rx: WsReceiver,
@@ -184,15 +263,15 @@ impl Link {
             draining: None,
             finish_sent: false,
             interrupted: false,
-            calls: HashSet::new(),
+            calls: HashMap::new(),
             outbox: Outbox::default(),
             tx,
             rx,
         })
     }
 
-    pub fn capture(&mut self, bytes: Vec<u8>) {
-        self.outbox.capture(self.mode, bytes);
+    pub fn capture(&mut self, bytes: Vec<u8>, context: &str) {
+        self.outbox.capture(self.mode, bytes, context);
     }
 
     pub fn set_target(&mut self, token: u64) {
@@ -204,12 +283,16 @@ impl Link {
         self.flush("");
     }
 
-    pub fn say(&mut self, message: &str) -> bool {
-        self.outbox.queue_text(message)
+    pub fn say(&mut self, message: &str, context: Option<&str>) -> Result<(), &'static str> {
+        self.outbox.queue_text(message, context)
+    }
+
+    pub fn turn_stamp(&self, id: &str) -> Option<&str> {
+        self.calls.get(id)?.as_deref()
     }
 
     pub fn answer(&mut self, id: String, result: Value) {
-        if self.calls.remove(&id) {
+        if self.calls.remove(&id).is_some() {
             self.outbox.results.push((id, result.to_string()));
         }
     }
@@ -224,9 +307,11 @@ impl Link {
 
     pub fn interrupt(&mut self) {
         self.outbox.text.clear();
+        self.outbox.submitted = None;
         self.outbox.results.clear();
         self.outbox.pcm.clear();
         self.outbox.targets.discard_pending();
+        self.outbox.speech.discard_pending();
         self.calls.clear();
         if self.ready && self.mode != Mode::Dictate && !self.interrupted {
             self.interrupted = true;
@@ -294,10 +379,14 @@ impl Link {
                 call_id,
                 name,
                 arguments,
+                turn_stamp,
+                speech_start_ms,
             } if !self.interrupted
                 && self.mode != Mode::Dictate
-                && self.calls.insert(call_id.clone()) =>
+                && !self.calls.contains_key(&call_id) =>
             {
+                let stamp = self.outbox.binding(turn_stamp, speech_start_ms);
+                self.calls.insert(call_id.clone(), stamp);
                 self.status = "Working".into();
                 events.push(Event::Call {
                     id: call_id,
@@ -386,7 +475,7 @@ mod tests {
             ..Default::default()
         };
         queue.targets.set(72931);
-        queue.capture(Mode::Dictate, vec![0, 1]);
+        queue.capture(Mode::Dictate, vec![0, 1], "private notes");
         let mut frames = vec![];
         queue.flush(Mode::Dictate, "private notes", false, |m| frames.push(m));
         assert!(frames.is_empty());
@@ -395,6 +484,47 @@ mod tests {
         assert!(matches!(&frames[0],WsMessage::Binary(b) if b==&[0,1]));
         assert!(matches!(&frames[1],WsMessage::Text(t) if t==r#"{"type":"finish"}"#));
         assert_eq!(queue.targets.resolve(0, 320, true), 72931);
+    }
+
+    #[test]
+    fn pending_text_keeps_the_submitted_context_even_when_clipped() {
+        let a = json!({"diagram":"Alpha","notes":"🪐".repeat(MAX_FRAME),"turn_stamp":"stamp-a"})
+            .to_string();
+        let b = json!({"diagram":"Beta","turn_stamp":"stamp-b"}).to_string();
+        let mut q = Outbox::default();
+        q.queue_text("Remove this", Some(&a)).unwrap();
+        assert!(q.queue_text("Another turn", Some(&b)).is_err());
+        let mut sent = vec![];
+        q.flush(Mode::Text, &b, false, |m| {
+            let WsMessage::Text(s) = m else { panic!() };
+            assert!(s.len() <= MAX_FRAME);
+            sent.push(serde_json::from_str::<Value>(&s).unwrap());
+        });
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[0]["turn_stamp"], "stamp-a");
+        assert!(sent[0]["text"].as_str().unwrap().contains("Alpha"));
+        assert_eq!(sent[1]["type"], "say");
+        assert_eq!(sent[1]["text"], "Remove this");
+        assert_eq!(sent[2]["turn_stamp"], "stamp-b");
+        assert!(!sent[2]["text"].as_str().unwrap().contains("turn_stamp"));
+    }
+
+    #[test]
+    fn late_speech_detection_never_rebinds_buffered_audio_to_a_new_stamp() {
+        let a = r#"{"turn_stamp":"A"}"#;
+        let b = r#"{"turn_stamp":"B"}"#;
+        let mut q = Outbox::default();
+        q.capture(Mode::Emma, vec![0; 48_000], a);
+        q.capture(Mode::Emma, vec![0; 480], b);
+        q.capture(Mode::Emma, vec![0; 48_000], b);
+        q.flush(Mode::Emma, b, false, |_| ());
+        let bind = |stamp: &str, start| q.binding(Some(stamp.into()), Some(start));
+        assert_eq!(bind("A", 120).as_deref(), Some("A"));
+        assert_eq!(bind("B", 120), None);
+        assert_eq!(bind("B", 1000), None);
+        assert_eq!(bind("B", 1300).as_deref(), Some("B"));
+        assert_eq!(bind("B", 3000), None);
+        assert_eq!(q.binding(None, None), None);
     }
 
     #[test]
@@ -409,8 +539,8 @@ mod tests {
         assert_eq!(body["truncated"], true);
         assert_eq!(body["total_bytes"], output.len());
         let mut q = Outbox::default();
-        assert!(q.queue_text("First request"));
-        assert!(!q.queue_text(&"\n".repeat(MAX_FRAME / 2)));
+        assert!(q.queue_text("First request", None).is_ok());
+        assert!(q.queue_text(&"\n".repeat(MAX_FRAME / 2), None).is_err());
         assert_eq!(q.text, "First request");
     }
 

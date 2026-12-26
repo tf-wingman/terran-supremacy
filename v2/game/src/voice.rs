@@ -124,7 +124,7 @@ impl Voice {
             && link.mode == Mode::Dictate
             && audio.listening()
         {
-            link.capture(audio.drain());
+            link.capture(audio.drain(), "");
             link.finish();
             self.draining.push(link);
         }
@@ -134,6 +134,15 @@ impl Voice {
     }
 
     pub fn say(&mut self, text: String, audio: &mut Audio) {
+        self.submit(text, audio, None);
+    }
+
+    /// Freeze the editor state when Enter is pressed, even while connecting.
+    pub fn say_in_context(&mut self, text: String, audio: &mut Audio, context: &str) {
+        self.submit(text, audio, Some(context));
+    }
+
+    fn submit(&mut self, text: String, audio: &mut Audio, context: Option<&str>) {
         if text.trim().is_empty() {
             return;
         }
@@ -141,14 +150,17 @@ impl Voice {
             self.start(Mode::Text, audio);
         }
         if let Some(link) = &mut self.active {
-            if link.say(&text) {
-                audio.interrupt();
-            } else {
-                self.events.push(Event::Error(
-                    "Message too long. Send a shorter instruction.".into(),
-                ));
+            match link.say(&text, context) {
+                Ok(()) => audio.interrupt(),
+                Err(message) => self.events.push(Event::Error(message.into())),
             }
         }
+    }
+
+    /// Only live, unanswered calls have a binding. The desk checks it against
+    /// the operator's current edit generation before applying an action.
+    pub fn turn_stamp(&self, id: &str) -> Option<&str> {
+        self.active.as_ref()?.turn_stamp(id)
     }
 
     pub fn interrupt(&mut self, audio: &mut Audio) {
@@ -178,7 +190,7 @@ impl Voice {
         if let Some(mut link) = self.active.take() {
             if link.poll(audio, &mut events) {
                 if link.mode != Mode::Text {
-                    link.capture(audio.drain());
+                    link.capture(audio.drain(), context);
                 }
                 link.flush(context);
                 self.active = Some(link);

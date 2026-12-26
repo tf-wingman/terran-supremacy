@@ -1,26 +1,27 @@
-//! Per-socket PCM clock. Keep target tokens local even while a microphone
-//! session is warming up, draining its last syllables or being replaced.
+//! Per-socket PCM clock shared by dictation and Emma. Keep the binding to the
+//! original audio even during warmup, draining or reconnecting.
 use std::collections::VecDeque;
 
 const BYTES_PER_MS: u64 = 48; // 24 kHz mono PCM16.
 const MAX_CHANGES: usize = 4096;
 
 #[derive(Default)]
-pub(super) struct Targets {
-    target: Option<u64>,
+pub(super) struct Targets<T = u64> {
+    target: Option<T>,
     changed: bool,
     // Bytes awaiting the gateway handshake or minimum frame size.
-    pending: VecDeque<(usize, u64)>,
+    pending: VecDeque<(usize, T)>,
     // Byte offsets into audio actually sent, indexed by target changes.
-    changes: VecDeque<(u64, u64)>,
+    changes: VecDeque<(u64, T)>,
     sent: u64,
 }
 
-impl Targets {
-    pub fn set(&mut self, target: u64) {
+impl<T: Clone + Default + Eq> Targets<T> {
+    pub fn set(&mut self, target: T) {
         // The microphone callback runs independently from the UI. The first
         // nonempty drain after a focus change may contain either target.
-        self.changed |= self.target.replace(target).is_some_and(|old| old != target);
+        self.changed |= self.target.as_ref().is_some_and(|old| *old != target);
+        self.target = Some(target);
     }
 
     pub fn capture(&mut self, bytes: usize, mut dropped: usize) {
@@ -28,9 +29,9 @@ impl Targets {
             return;
         }
         let target = if std::mem::take(&mut self.changed) {
-            0
+            T::default()
         } else {
-            *self.target.get_or_insert(0)
+            self.target.get_or_insert_with(T::default).clone()
         };
         if let Some((count, last)) = self.pending.back_mut()
             && *last == target
@@ -58,7 +59,7 @@ impl Targets {
 
     pub fn flush(&mut self) {
         for (bytes, target) in self.pending.drain(..) {
-            if self.changes.back().is_none_or(|&(_, last)| last != target) {
+            if self.changes.back().is_none_or(|(_, last)| *last != target) {
                 self.changes.push_back((self.sent, target));
                 if self.changes.len() > MAX_CHANGES {
                     self.changes.pop_front();
@@ -68,7 +69,7 @@ impl Targets {
         }
     }
 
-    pub fn resolve(&self, start_ms: u64, prefix_ms: u64, finishing: bool) -> u64 {
+    pub fn resolve(&self, start_ms: u64, prefix_ms: u64, finishing: bool) -> T {
         // Server VAD includes prefix padding in audio_start_ms. Require a
         // single known target from that timestamp through the detection
         // millisecond. Stop adds synthetic silence outside the PCM clock.
@@ -78,13 +79,13 @@ impl Targets {
             .saturating_add(1)
             .saturating_mul(BYTES_PER_MS);
         if start >= self.sent || (end > self.sent && !finishing) {
-            return 0;
+            return T::default();
         }
         let i = self.changes.partition_point(|&(at, _)| at <= start);
         if i == 0 || self.changes.get(i).is_some_and(|&(at, _)| at < end) {
-            return 0;
+            return T::default();
         }
-        self.changes[i - 1].1
+        self.changes[i - 1].1.clone()
     }
 }
 
