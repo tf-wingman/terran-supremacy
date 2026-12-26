@@ -852,6 +852,9 @@ impl View {
                 handles.push(q);
             }
         }
+        for socket in &sockets {
+            socket.cast_shadow(p, art);
+        }
         for socket in sockets {
             socket.paint(p);
         }

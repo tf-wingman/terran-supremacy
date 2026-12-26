@@ -234,7 +234,7 @@ impl Art {
         ))
     }
 
-    fn sprite(&self, p: &Painter, k: Kind, r: Rect) -> Option<(TextureId, Rect, Rect)> {
+    pub(crate) fn sprite(&self, p: &Painter, k: Kind, r: Rect) -> Option<(TextureId, Rect, Rect)> {
         let uv = Self::ship_uv(k)?;
         let size = uv.size() * (r.size() / uv.size()).min_elem();
         let rect = Rect::from_center_size(r.center(), size);
