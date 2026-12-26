@@ -80,28 +80,19 @@ impl Desk {
     }
     pub(super) fn ghost(&self, ctx: &Context, k: Kind, pt: Pos2) {
         let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("place ghost")));
-        let inside = self.view.area.contains(pt);
-        let center = if inside {
+        let q = editor::gesture::snap(&self.view, self.view.world(pt));
+        let node = Node::new(k, q.x, q.y);
+        let locked = self.book.page().locked;
+        if !self.view.flat {
             self.view
-                .at(editor::gesture::snap(&self.view, self.view.world(pt)))
-        } else {
-            pt
-        };
-        let size = if inside {
-            let n = Node::new(k, 0., 0.);
-            vec2(n.w, n.h) * self.view.scale
-        } else {
-            vec2(85., 63.)
-        };
-        let r = Rect::from_center_size(center, size);
-        let c = if self.book.page().locked { RED } else { BLUE };
+                .placement(&p, self.art.as_ref().unwrap(), &node, locked);
+            return;
+        }
+        let r = self.view.rect(&node);
+        let c = if locked { RED } else { BLUE };
         let fill = C::from_rgba_unmultiplied(23, 63, 90, 130);
         p.rect_filled(r, 4., fill);
-        if system(k) && !self.view.flat {
-            self.art.as_ref().unwrap().ship(&p, k, r)
-        } else {
-            conventional(&p, k, r.shrink(4.), c, fill);
-        }
+        conventional(&p, k, r.shrink(4.), c, fill);
         outline(&p, r, c, 4.);
     }
     pub(super) fn palette(&mut self, ui: &mut Ui, r: Rect) {

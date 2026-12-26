@@ -1,4 +1,5 @@
 mod conduits;
+mod construction;
 mod docks;
 mod operations;
 mod targeting;
@@ -473,6 +474,12 @@ impl View {
     pub fn rect(&self, n: &Node) -> Rect {
         Rect::from_center_size(self.at(pos2(n.x, n.y)), vec2(n.w, n.h) * self.scale)
     }
+    fn tube_scale(&self) -> f32 {
+        self.scale.sqrt().clamp(0.4, 1.65)
+    }
+    fn ship_frame(&self, r: Rect) -> Rect {
+        r.expand((r.size().min_elem() * 0.065).min(5. * self.tube_scale().max(0.86)))
+    }
     pub fn ports(&self, n: &Node) -> [Pos2; 4] {
         let r = self.rect(n);
         [
@@ -720,7 +727,7 @@ impl View {
     ) {
         let t = if self.motion { time } else { 0. };
         self.background(p, art, t);
-        let tube_scale = self.scale.sqrt().clamp(0.4, 1.65);
+        let tube_scale = self.tube_scale();
         let size = tube_scale.max(0.86);
         let mut projection = self.projection(d);
         let corner = hover
@@ -754,8 +761,7 @@ impl View {
         for n in &d.nodes {
             let r = self.rect(n);
             if !self.flat && hull(n.kind) {
-                let frame = r.expand((r.size().min_elem() * 0.065).min(5. * size));
-                hulls.insert(n.id, (n.kind, frame));
+                hulls.insert(n.id, (n.kind, self.ship_frame(r)));
             }
             if let Some(mut tag) = self.node_caption(p, n, d.locked || n.locked, size) {
                 if !self.flat && tag.text.is_some() && !tag.inlay {
