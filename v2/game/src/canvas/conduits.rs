@@ -2,6 +2,7 @@
 use super::{along, path_length, targeting::bloom};
 use crate::art::{AMBER, DEEP, FG, line};
 use bevy_egui::egui::*;
+use station::{Arrows, Link};
 
 const STEEL: Color32 = Color32::from_rgb(81, 100, 117);
 const FOIL: Color32 = Color32::from_rgb(189, 202, 204);
@@ -124,7 +125,60 @@ fn collar(p: &Painter, q: Pos2, dir: Vec2, s: f32, terminal: bool, tint: Color32
     }
 }
 
-fn courier(p: &Painter, path: &[Pos2], t: f32, s: f32, tint: Color32, cargo: bool) {
+pub(super) struct Traffic<'a> {
+    pub time: f32,
+    pub world: &'a [[f32; 2]],
+    pub link: &'a Link,
+}
+
+struct Flight {
+    t: f32,
+    cargo: bool,
+    reverse: bool,
+}
+
+impl Traffic<'_> {
+    /// The clock advances in diagram units. Measuring the cached world route
+    /// keeps camera transforms and pixel rounding out of the motion entirely.
+    fn flights(&self, show_freight: bool) -> [Option<Flight>; 2] {
+        if self.link.arrows == Arrows::None {
+            return [None, None];
+        }
+        let length: f32 = self
+            .world
+            .windows(2)
+            .map(|w| Pos2::from(w[0]).distance(w[1].into()))
+            .sum();
+        if length <= 0.001 {
+            return [None, None];
+        }
+        // Stagger departures by persistent identity so deleting an unrelated
+        // link never shifts every other vehicle on the map.
+        let (hi, lo) = self.link.id.as_u64_pair();
+        let seed = (hi ^ lo).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let phase = seed as f64 / u64::MAX as f64;
+        let clock = |speed: f64, delay: f64| {
+            (phase + delay + self.time as f64 * speed / length as f64).fract() as f32
+        };
+        let reverse = self.link.arrows == Arrows::Both;
+        let freight = clock(36., 0.48);
+        [
+            Some(Flight {
+                t: clock(48., 0.),
+                cargo: false,
+                reverse: false,
+            }),
+            (reverse || show_freight).then_some(Flight {
+                t: if reverse { 1. - freight } else { freight },
+                cargo: true,
+                reverse,
+            }),
+        ]
+    }
+}
+
+fn courier(p: &Painter, path: &[Pos2], flight: Flight, s: f32, tint: Color32) {
+    let Flight { t, cargo, reverse } = flight;
     let Some((point, dir)) = along(path, t) else {
         return;
     };
@@ -134,6 +188,13 @@ fn courier(p: &Painter, path: &[Pos2], t: f32, s: f32, tint: Color32, cargo: boo
     let mut painter = p.clone();
     painter.multiply_opacity(t.min(1. - t) * 13.);
     let p = &painter;
+    let heading = if reverse { -1. } else { 1. };
+    let lane = if cargo { -2.1 } else { 2.1 };
+    if s < 0.84 {
+        let q = point + dir.rot90() * (lane * s * 0.7);
+        line(p, q - dir * (4. * heading), q, FG, 1.8);
+        return;
+    }
     // Follow the wheelbase through a bend so the nose turns before the rear.
     let tangent = if path.len() > 2 {
         let step = (4. * s) / path_length(path);
@@ -146,9 +207,9 @@ fn courier(p: &Painter, path: &[Pos2], t: f32, s: f32, tint: Color32, cargo: boo
     } else {
         dir
     };
-    let x = tangent * s;
+    let q = point + tangent.rot90() * (lane * s);
+    let x = tangent * (s * heading);
     let y = x.rot90();
-    let q = point + y * if cargo { -2.1 } else { 2.1 };
     let nose = q + x * 5.7;
     let tail = q - x * if cargo { 9. } else { 4.4 };
     let drop = vec2(0.75, 1.25) * s;
@@ -208,7 +269,7 @@ pub(super) fn orbit_link(
     tint: Color32,
     scale: f32,
     hot: bool,
-    pulse: Option<f32>,
+    traffic: Option<Traffic<'_>>,
 ) {
     let mut route = Vec::with_capacity(path.len() + 2);
     route.extend(docks[0]);
@@ -226,44 +287,33 @@ pub(super) fn orbit_link(
     if hot {
         stroke(18., tint.gamma_multiply(0.28));
     }
+    let length = path_length(path);
     if s < 0.84 {
         stroke(11., STEEL);
         stroke(8., IRON);
         stroke(if hot { 4. } else { 2.6 }, tint);
-        if let Some(t) = pulse
-            && let Some((q, dir)) = along(path, t)
-        {
-            line(p, q - dir * 4., q, FG, 1.8);
-        }
-        return;
-    }
-    viaduct(p, &route, s, tint, hot);
-    let length = path_length(path);
-    if length > 38. * s {
-        // Bound the number of detail passes even on long cross-map routes.
-        let bays = (length / (52. * s)).round().clamp(1., 28.) as usize;
-        for i in 0..=bays {
-            let site = if i == bays {
-                path.windows(2)
-                    .rfind(|w| w[0] != w[1])
-                    .map(|w| (w[1], (w[1] - w[0]).normalized()))
-            } else {
-                along(path, i as f32 / bays as f32)
-            };
-            if let Some((q, dir)) = site
-                && clip.contains(q)
-            {
-                collar(p, q, dir, s, i == 0 || i == bays, tint);
+    } else {
+        viaduct(p, &route, s, tint, hot);
+        if length > 38. * s {
+            // Bound the number of detail passes even on long cross-map routes.
+            let bays = (length / (52. * s)).round().clamp(1., 28.) as usize;
+            for i in 0..=bays {
+                if let Some((q, dir)) = along(path, i as f32 / bays as f32)
+                    && clip.contains(q)
+                {
+                    collar(p, q, dir, s, i == 0 || i == bays, tint);
+                }
             }
         }
+        stroke(if hot { 1.9 } else { 1. }, tint);
     }
-    stroke(if hot { 1.9 } else { 1. }, tint);
-    if let Some(t) = pulse
-        && length > 30. * s
+    let clearance = if s < 0.84 { 6. } else { 30. * s };
+    if let Some(traffic) = traffic
+        && length > clearance
     {
-        courier(p, path, t, s, tint, false);
-        if s > 1.2 && length > 95. * s {
-            courier(p, path, (t + 0.48).fract(), s, tint, true);
+        let show_freight = s > 1.2 && length > 95. * s;
+        for flight in traffic.flights(show_freight).into_iter().flatten() {
+            courier(p, path, flight, s, tint);
         }
     }
 }
@@ -279,6 +329,52 @@ pub(super) fn chevron(p: &Painter, tip: Pos2, dir: Vec2, size: f32, tint: Color3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use station::Id;
+
+    #[test]
+    fn traffic_uses_route_distance_identity_and_arrow_direction() {
+        let mut link = Link::new(Id::from_u128(1), Id::from_u128(2));
+        link.id = Id::nil();
+        let trip = |link: &Link, time, detailed| {
+            Traffic {
+                time,
+                link,
+                world: &[[0., 0.], [120., 0.], [120., 120.]],
+            }
+            .flights(detailed)
+        };
+        let [Some(out), None] = trip(&link, 1., false) else {
+            panic!()
+        };
+        assert_eq!(out.t, 48. / 240.);
+        let [Some(close), Some(truck)] = trip(&link, 1., true) else {
+            panic!()
+        };
+        assert_eq!(out.t, close.t);
+        assert!(!close.reverse && !truck.reverse);
+        let [Some(long), _] = Traffic {
+            time: 1.,
+            link: &link,
+            world: &[[0., 0.], [480., 0.]],
+        }
+        .flights(false) else {
+            panic!()
+        };
+        assert_eq!(out.t, 2. * long.t);
+
+        link.arrows = Arrows::Both;
+        let [Some(a), Some(b)] = trip(&link, 1., false) else {
+            panic!()
+        };
+        let [Some(c), Some(d)] = trip(&link, 2., false) else {
+            panic!()
+        };
+        assert!(a.t < c.t && b.t > d.t && !a.reverse && b.reverse);
+        link.id = Id::from_u128(3);
+        assert_ne!(trip(&link, 1., false)[0].as_ref().unwrap().t, a.t);
+        link.arrows = Arrows::None;
+        assert!(trip(&link, 1., true).iter().all(Option::is_none));
+    }
 
     #[test]
     fn miter_joins_square_turns_and_bounds_hairpins_and_duplicate_ports() {
@@ -298,7 +394,9 @@ mod tests {
     #[test]
     fn ships_are_optional_overlays_on_a_static_bridge_at_each_zoom() {
         let ctx = Context::default();
-        let render = |scale, pulse, y| {
+        let mut link = Link::new(Id::from_u128(1), Id::from_u128(2));
+        link.id = Id::from_u128(123);
+        let render = |scale, time: Option<f32>, y| {
             let area = Rect::from_min_size(Pos2::ZERO, vec2(600., 300.));
             let out = ctx.run(
                 RawInput {
@@ -313,7 +411,11 @@ mod tests {
                         AMBER,
                         scale,
                         false,
-                        pulse,
+                        time.map(|time| Traffic {
+                            time,
+                            world: &[[40., 0.], [290., 0.], [450., 95.]],
+                            link: &link,
+                        }),
                     );
                 },
             );

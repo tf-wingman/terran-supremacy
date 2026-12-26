@@ -677,6 +677,7 @@ impl View {
         }
         let Projection {
             paths,
+            world,
             tags,
             placements,
             feedback,
@@ -713,7 +714,7 @@ impl View {
         let mut link_labels = Vec::new();
         let mut directions = Vec::new();
         let mut handles = Vec::new();
-        for (i, (e, path)) in d.links.iter().zip(paths.iter()).enumerate() {
+        for ((e, path), route) in d.links.iter().zip(paths.iter()).zip(world.iter()) {
             let chosen = selected.contains(&e.id);
             let c = if chosen { AMBER } else { color(e.color) };
             if path.len() < 2 {
@@ -726,8 +727,12 @@ impl View {
             } else {
                 let dock = |key, port: Pos2| hulls.get(&key).map(|&(q, depth)| port.lerp(q, depth));
                 let docks = [dock(e.from, path[0]), dock(e.to, path[path.len() - 1])];
-                let pulse = self.motion.then(|| (t * 0.33 + i as f32 * 0.38).fract());
-                conduits::orbit_link(p, path, docks, c, tube_scale, hot, pulse);
+                let traffic = self.motion.then_some(conduits::Traffic {
+                    time: t,
+                    world: route,
+                    link: e,
+                });
+                conduits::orbit_link(p, path, docks, c, tube_scale, hot, traffic);
             }
             let locked = d.locked || e.locked;
             let handle = if chosen && !locked {
