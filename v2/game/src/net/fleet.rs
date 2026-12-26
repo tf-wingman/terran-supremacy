@@ -1,12 +1,17 @@
 //! Worker commands are never automatically replayed. A refresh recovers their
 //! authoritative status even if the client lost an HTTP acknowledgement.
 use super::{Book, Event, Id, Net, Pending, Run};
-use station::fleet::{Approval, Phase, RequestPlan};
+use station::fleet::{Approval, Brief, Phase, RequestPlan};
+
+struct QueuedPlan {
+    request: RequestPlan,
+    brief: Brief,
+}
 
 #[derive(Default)]
 pub(super) struct Fleet {
-    plans: Vec<RequestPlan>,
-    writes: Vec<Pending<Run>>,
+    plans: Vec<QueuedPlan>,
+    writes: Vec<(Pending<Run>, Option<Brief>)>,
     read: Option<Pending<Vec<Run>>>,
     refresh: bool,
     next_read: f64,
@@ -21,53 +26,88 @@ impl Fleet {
         self.next_read = 0.;
     }
 
-    fn submit(&mut self, request: Pending<Run>) {
+    fn submit(&mut self, request: Pending<Run>, scope: Option<Brief>) {
         // Don't let a GET started before this command overwrite its response.
         self.read = None;
-        self.writes.push(request);
+        self.writes.push((request, scope));
         self.refresh = true;
         self.next_read = 0.;
-    }
-
-    fn dispatch(&mut self, book: &Book, now: f64) {
-        for mut request in std::mem::take(&mut self.plans) {
-            request.revision = book.data.revision;
-            self.submit(Pending::post("/api/plan", &request, now));
-        }
     }
 }
 
 impl Net {
-    pub fn plan(&mut self, request: RequestPlan) {
-        self.fleet.plans.push(request);
+    pub fn submitting(&self) -> bool {
+        !self.fleet.plans.is_empty() || !self.fleet.writes.is_empty()
+    }
+
+    fn overlaps(&self, scope: &Brief) -> bool {
+        self.fleet
+            .plans
+            .iter()
+            .map(|plan| &plan.brief)
+            .chain(
+                self.fleet
+                    .writes
+                    .iter()
+                    .filter_map(|(_, brief)| brief.as_ref()),
+            )
+            .chain(
+                self.runs
+                    .iter()
+                    .filter(|run| run.phase.active())
+                    .map(|run| &run.brief),
+            )
+            .any(|other| scope.overlaps(other))
+    }
+
+    pub fn plan(&mut self, book: &Book, request: RequestPlan) -> Result<(), String> {
+        let brief = Brief::capture(&book.data, request.diagram, &request.selection)?;
+        if self.overlaps(&brief) {
+            return Err("An assignment is already pending for this scope.".into());
+        }
+        self.fleet.plans.push(QueuedPlan { request, brief });
+        Ok(())
+    }
+
+    // A save can include later work on other shapes. Bind the plan to the
+    // confirmed revision only if its original locked objects still match.
+    fn ready_plans(&mut self, book: &Book, events: &mut Vec<Event>) -> Vec<QueuedPlan> {
+        let mut plans = std::mem::take(&mut self.fleet.plans);
+        plans.retain_mut(|plan| {
+            if !plan.brief.protected(&book.data) {
+                events.push(Event::Error(
+                    "Plan not sent. The locked scope changed. Review it and request a new plan."
+                        .into(),
+                ));
+            } else if self.overlaps(&plan.brief) {
+                events.push(Event::Error(
+                    "Plan not sent. Another assignment now covers this scope.".into(),
+                ));
+            } else {
+                plan.request.revision = book.data.revision;
+                return true;
+            }
+            false
+        });
+        plans
     }
 
     pub fn approve(&mut self, approval: Approval) {
         self.fleet
-            .submit(Pending::post("/api/approve", &approval, self.now));
+            .submit(Pending::post("/api/approve", &approval, self.now), None);
     }
 
     pub fn cancel(&mut self, id: Id) {
-        self.fleet
-            .submit(Pending::post(&format!("/api/cancel/{id}"), &(), self.now));
+        self.fleet.submit(
+            Pending::post(&format!("/api/cancel/{id}"), &(), self.now),
+            None,
+        );
     }
 
     pub(super) fn poll_fleet(&mut self, book: &mut Book, invalid: bool, events: &mut Vec<Event>) {
-        if !self.fleet.plans.is_empty() {
-            // Our own save acknowledgement advances the revision in place.
-            // Loaded means another snapshot replaced what the user saw.
-            if events.contains(&Event::Loaded) || self.sync.blocked() {
-                self.fleet.plans.clear();
-                events.push(Event::Error(
-                    "Plan not sent. Review the saved diagram and request the plan again.".into(),
-                ));
-            } else if self.synced(book) {
-                self.fleet.dispatch(book, self.now);
-            }
-        }
         let fleet = &mut self.fleet;
         fleet.refresh |= invalid;
-        fleet.writes.retain(|pending| {
+        fleet.writes.retain(|(pending, _)| {
             let Some(reply) = pending.poll(self.now) else {
                 return true;
             };
@@ -132,6 +172,20 @@ impl Net {
                 }
             }
         }
+        if !self.fleet.plans.is_empty() {
+            if self.sync.blocked() {
+                self.fleet.plans.clear();
+                events.push(Event::Error(
+                    "Plan not sent. Review the saved diagram and request the plan again.".into(),
+                ));
+            } else if self.synced(book) {
+                for plan in self.ready_plans(book, events) {
+                    let pending = Pending::post("/api/plan", &plan.request, self.now);
+                    self.fleet.submit(pending, Some(plan.brief));
+                }
+            }
+        }
+        let fleet = &mut self.fleet;
         if fleet.refresh
             && fleet.read.is_none()
             && fleet.writes.is_empty()

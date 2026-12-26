@@ -1,5 +1,15 @@
 use super::*;
-use station::{Provider, examples, fleet::Brief};
+use station::{Provider, examples};
+
+fn request(book: &Book, selection: Vec<Id>) -> RequestPlan {
+    RequestPlan {
+        revision: book.data.revision,
+        diagram: book.page().id,
+        selection,
+        instruction: "Draft plan".into(),
+        provider: Provider::OpenCode,
+    }
+}
 
 fn waiting(book: &mut Book) -> Run {
     book.lock(true, true).unwrap();
@@ -28,11 +38,19 @@ fn stale_refresh_cannot_overwrite_an_action_and_finished_runs_release_scopes() {
     let mut run = waiting(&mut b);
     let mut events = vec![];
     net.fleet.read = Some(Pending::ready(Ok(vec![])));
-    net.fleet.submit(Pending::ready(Ok(run.clone())));
+    net.fleet
+        .submit(Pending::ready(Ok(run.clone())), Some(run.brief.clone()));
+    assert!(net.submitting());
+    assert!(
+        net.plan(&b, request(&b, vec![b.page().nodes[0].id]))
+            .is_err()
+    );
     assert!(net.fleet.read.is_none());
     net.fleet.next_read = 2.;
     net.poll_fleet(&mut b, false, &mut events);
     assert_eq!(events, [Event::Run(run.id)]);
+    assert!(!net.submitting());
+    assert!(net.plan(&b, request(&b, vec![])).is_err());
     assert_eq!(b.protected, std::slice::from_ref(&run.brief));
     assert!(b.lock(true, false).is_err());
 
@@ -41,6 +59,7 @@ fn stale_refresh_cannot_overwrite_an_action_and_finished_runs_release_scopes() {
     net.poll_fleet(&mut b, false, &mut events);
     assert!(matches!(events.last(), Some(Event::Notice(_))));
     assert!(b.protected.is_empty());
+    net.plan(&b, request(&b, vec![])).unwrap();
     b.lock(true, false).unwrap();
 }
 
@@ -50,14 +69,16 @@ fn late_approval_response_does_not_relock_a_cancelled_assignment() {
     let mut b = Book::new(examples::library());
     let mut run = waiting(&mut b);
     run.phase = Phase::Cancelled;
-    net.fleet.submit(Pending::ready(Ok(run.clone())));
+    net.fleet.submit(Pending::ready(Ok(run.clone())), None);
     run.phase = Phase::Building;
-    net.fleet.submit(Pending::ready(Ok(run.clone())));
+    net.fleet.submit(Pending::ready(Ok(run.clone())), None);
+    assert!(net.submitting());
     net.fleet.next_read = 2.;
     let mut events = vec![];
     net.poll_fleet(&mut b, false, &mut events);
     assert_eq!(events, [Event::Run(run.id)]);
     assert_eq!(net.runs[0].phase, Phase::Cancelled);
+    assert!(!net.submitting());
     assert!(b.protected.is_empty());
 }
 
@@ -65,25 +86,65 @@ fn late_approval_response_does_not_relock_a_cancelled_assignment() {
 fn queue_waits_for_a_saved_revision_and_drops_on_reload_or_remote_replacement() {
     let mut net = Net::default();
     let mut b = Book::new(examples::library());
-    let request = RequestPlan {
-        revision: 0,
-        diagram: b.page().id,
-        selection: vec![],
-        instruction: "Draft plan".into(),
-        provider: Provider::OpenCode,
-    };
-    net.plan(request.clone());
+    let request = request(&b, vec![]);
+    assert!(net.plan(&b, request.clone()).is_err());
+    b.lock(true, true).unwrap();
+    net.plan(&b, request.clone()).unwrap();
     net.poll_fleet(&mut b, false, &mut vec![]);
     assert_eq!(net.fleet.plans.len(), 1);
+    assert!(net.submitting());
     assert!(net.fleet.writes.is_empty());
     net.reload();
-    assert!(net.fleet.plans.is_empty());
+    assert!(!net.submitting());
 
-    net.plan(request);
+    net.plan(&b, request).unwrap();
+    b.replace(examples::library());
     let mut events = vec![Event::Loaded];
-    net.poll_fleet(&mut b, false, &mut events);
+    assert!(net.ready_plans(&b, &mut events).is_empty());
     assert!(matches!(events.last(), Some(Event::Error(_))));
     assert!(net.fleet.plans.is_empty() && net.fleet.writes.is_empty());
+}
+
+#[test]
+fn rechecking_each_scope_drops_relocked_edits_but_keeps_other_plans() {
+    let mut net = Net::default();
+    let mut b = Book::new(examples::library());
+    let left = b.page().nodes[0].id;
+    let right = b.page().nodes[2].id;
+    b.select(left, false);
+    assert!(net.plan(&b, request(&b, vec![left])).is_err());
+    b.lock(false, true).unwrap();
+    net.plan(&b, request(&b, vec![left])).unwrap();
+    b.select(right, false);
+    b.lock(false, true).unwrap();
+    assert!(net.plan(&b, request(&b, vec![left, right])).is_err());
+    net.plan(&b, request(&b, vec![right])).unwrap();
+
+    b.select(left, false);
+    b.lock(false, false).unwrap();
+    b.edit(|b| b.page_mut().nodes[0].note.push_str("Changed"))
+        .unwrap();
+    b.lock(false, true).unwrap();
+    b.data.revision += 1;
+    let mut events = vec![];
+    let plans = net.ready_plans(&b, &mut events);
+    assert!(matches!(&events[..], [Event::Error(message)] if message.contains("scope changed")));
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].request.selection, [right]);
+    assert_eq!(plans[0].request.revision, b.data.revision);
+}
+
+#[test]
+fn a_concurrent_assignment_can_claim_the_scope_during_save() {
+    let mut net = Net::default();
+    let mut b = Book::new(examples::library());
+    let run = waiting(&mut b);
+    net.plan(&b, request(&b, vec![])).unwrap();
+    net.runs.push(run);
+    let mut events = vec![];
+    assert!(net.ready_plans(&b, &mut events).is_empty());
+    assert!(matches!(&events[..], [Event::Error(_)]));
+    assert!(!net.submitting());
 }
 
 #[test]
