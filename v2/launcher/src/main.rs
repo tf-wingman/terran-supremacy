@@ -1,12 +1,12 @@
-//! Load just one Bevy build after confirming a usable browser GPU adapter.
-#[cfg(not(target_arch = "wasm32"))]
+//! Choose one Bevy build before the browser streams the editor module.
 fn main() {}
 
 #[cfg(target_arch = "wasm32")]
-fn main() {
+mod browser {
     use js_sys::{Function, Promise, Reflect};
-    use wasm_bindgen::{JsCast, JsValue};
-    use wasm_bindgen_futures::{JsFuture, spawn_local};
+    use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
+    use wasm_bindgen_futures::JsFuture;
+
     async fn adapter(
         navigator: &web_sys::Navigator,
         allow_software: bool,
@@ -27,10 +27,13 @@ fn main() {
     }
     // Bevy cannot reuse a lost WebGL device. The launcher lives in a separate
     // WASM instance so it can recover even when the renderer has stopped.
-    fn watch_context(window: &web_sys::Window, doc: &web_sys::Document) {
+    fn watch_context(window: &web_sys::Window, on_failure: Function) {
         use wasm_bindgen::closure::Closure;
         const LAST_RETRY: &str = "terran.v2.webgl.retry";
-        let Some(canvas) = doc.get_element_by_id("station") else {
+        let Some(canvas) = window
+            .document()
+            .and_then(|d| d.get_element_by_id("station"))
+        else {
             return;
         };
         let browser = window.clone();
@@ -52,12 +55,9 @@ fn main() {
                     return;
                 }
             }
-            if let Some(doc) = browser.document()
-                && let Some(loading) = doc.get_element_by_id("loading")
-            {
-                loading.set_inner_html("Graphics connection lost<a href='?webgl'>Restart WebGL</a><a href='?webgpu'>Try WebGPU</a>");
-                let _ = loading.set_attribute("style", "z-index: 1; background: #030711");
-            }
+            // Startup removes the loading element. The page can reattach it
+            // with recovery controls even after the first frame was drawn.
+            let _ = on_failure.call0(&JsValue::NULL);
         }) as Box<dyn FnMut()>);
         if canvas
             .add_event_listener_with_callback("webglcontextlost", on_loss.as_ref().unchecked_ref())
@@ -67,27 +67,19 @@ fn main() {
         }
     }
 
-    spawn_local(async {
-        let window = web_sys::window().unwrap();
-        let doc = window.document().unwrap();
+    #[wasm_bindgen]
+    pub async fn renderer(on_failure: Function) -> Result<String, JsValue> {
+        let window = web_sys::window().ok_or("No browser window")?;
         let mode = window.location().search().unwrap_or_default();
-        let kind = if mode != "?webgl"
+        if mode != "?webgl"
             && adapter(&window.navigator(), mode == "?webgpu")
                 .await
                 .unwrap_or(false)
         {
-            "webgpu"
+            Ok("webgpu".into())
         } else {
-            "webgl"
-        };
-        if kind == "webgl" {
-            watch_context(&window, &doc);
+            watch_context(&window, on_failure);
+            Ok("webgl".into())
         }
-        let script = doc.create_element("script").unwrap();
-        script
-            .set_attribute("src", &format!("pkg/{kind}/editor.js"))
-            .unwrap();
-        script.set_attribute("onload", "start_editor()").unwrap();
-        doc.body().unwrap().append_child(&script).unwrap();
-    });
+    }
 }

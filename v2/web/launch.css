@@ -115,7 +115,7 @@ progress:indeterminate {
   animation: sweep 1.45s ease-in-out infinite alternate;
 }
 
-a, button {
+#loading :is(a, button) {
   display: inline-block;
   padding: .8rem 1rem;
   border: 0;
@@ -127,17 +127,33 @@ a, button {
   cursor: pointer;
 }
 
-:is(a, button):hover { color: #fff }
-:is(a, button):focus-visible { outline: 2px solid #ffbc54 }
+[role=alert]:empty, #loading [hidden] { display: none }
+[role=alert] { color: #ffdda1 }
+#loading button {
+  background: linear-gradient(#a95710, #552909);
+  border: 1px solid #ffbd52;
+  clip-path: polygon(.6rem 0, 100% 0, calc(100% - .6rem) 100%, 0 100%);
+  min-width: 7rem;
+  color: #fff;
+}
+
+#loading button:focus-visible { box-shadow: inset 0 0 0 3px #fff }
+#loading a:hover { color: #fff }
+#loading a:focus-visible { outline: 2px solid #ffbc54 }
 
 @keyframes sweep { to { background-position: 100% 0 } }
-@keyframes arrive { from { opacity: 0; transform: translateY(.7rem) } }
+@keyframes arrive { from { opacity: .65; transform: translateY(.45rem) } }
 
 @media (orientation: portrait) {
   #loading { background-position-x: 86% }
 }
+@media (max-height: 360px) {
+  .flight { padding: .5rem }
+  .insignia img { width: 5rem }
+  h1 { margin-bottom: 1rem }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .insignia { animation: arrive .4s ease-out }
+  .insignia { animation: arrive .25s ease-out }
 }
 @media (prefers-reduced-motion: reduce) {
   progress:indeterminate { animation: none; background-position: center }

@@ -16,16 +16,132 @@
       <h1 id="title">Terran Supremacy</h1>
       <div class="systems">
         <div class="telemetry">
-          <span id="phase" role="status">Starting editor</span>
+          <span id="phase" role="status">Loading launcher</span>
           <span id="amount" aria-hidden="true"></span>
         </div>
         <progress aria-labelledby="phase"></progress>
+        <p role="alert"></p>
+        <button type="button" hidden>Retry</button>
         <a href="?webgl">Start with WebGL 2</a>
       </div>
       <noscript><p>Enable JavaScript to start the diagram editor.</p></noscript>
     </div>
   </main>
-  <canvas id="station" tabindex="0" aria-label="Software diagram editor"></canvas>
-  <script src="pkg/launcher.js" onload="launch()"></script>
+  <canvas id="station" inert tabindex="0" aria-label="Software diagram editor"></canvas>
+  <script src="pkg/launcher.js"></script>
+  <script type="module">
+    const loading = document.querySelector("#loading");
+    const canvas = document.querySelector("#station");
+    const phase = loading.querySelector("#phase");
+    const amount = loading.querySelector("#amount");
+    const progress = loading.querySelector("progress");
+    const alert = loading.querySelector("[role=alert]");
+    const retry = loading.querySelector("button");
+    const alternate = loading.querySelector("a");
+    retry.onclick = () => location.reload();
+
+    function fail(message, error) {
+      if (error) console.error(error);
+      if (!retry.hidden) return;
+      if (!loading.isConnected) document.body.prepend(loading);
+      canvas.inert = true;
+      loading.querySelector(".telemetry").hidden = true;
+      progress.hidden = true;
+      alert.textContent = message;
+      retry.hidden = false;
+      retry.focus();
+    }
+
+    // Bevy removes the flight screen on startup. Catch renderer failures
+    // between Wasm initialization and that handoff, then release all hooks.
+    const starting = new AbortController();
+    const ready = new MutationObserver(() => {
+      if (loading.isConnected) return;
+      ready.disconnect();
+      starting.abort();
+      canvas.inert = false;
+      canvas.focus();
+    });
+    ready.observe(document.body, { childList: true });
+
+    function script(src) {
+      return new Promise((resolve, reject) => {
+        const tag = document.createElement("script");
+        tag.src = src;
+        tag.onload = resolve;
+        tag.onerror = reject;
+        document.head.append(tag);
+      });
+    }
+
+    // Preserve streaming compilation. An encoded Content-Length counts
+    // compressed bytes, whereas Fetch provides decoded chunks.
+    async function measure(response, onComplete) {
+      if (!response.ok) throw Error("Editor download failed (" + response.status + ")");
+      if (!response.body || !window.TransformStream) {
+        const bytes = await response.arrayBuffer();
+        onComplete();
+        return bytes;
+      }
+      const encoding = response.headers.get("Content-Encoding");
+      const total = !encoding || encoding === "identity"
+        ? Number(response.headers.get("Content-Length")) : 0;
+      const mib = bytes => (bytes / 1048576).toFixed(1);
+      if (total) progress.max = total;
+      let bytes = 0;
+      const stream = response.body.pipeThrough(new TransformStream({
+        transform(chunk, controller) {
+          bytes += chunk.byteLength;
+          if (total) progress.value = bytes;
+          amount.textContent = mib(bytes) + (total ? " / " + mib(total) : "") + " MiB";
+          controller.enqueue(chunk);
+        },
+        flush: onComplete
+      }));
+      return new Response(stream, { headers: response.headers });
+    }
+
+    async function start() {
+      if (!window.WebAssembly) {
+        alternate.hidden = true;
+        return fail("Enable WebAssembly in your browser to start the editor.");
+      }
+      let problem = "The launcher could not load. Check the local server and retry.";
+      try {
+        await launch();
+        // Earlier prebuilt launchers start the renderer themselves.
+        if (!launch.renderer) return;
+        phase.textContent = "Checking graphics";
+        const kind = await launch.renderer(() =>
+          fail("The WebGL connection was lost. Restart the editor to reconnect."));
+        const renderer = kind === "webgpu" ? "WebGPU" : "WebGL 2";
+        if (kind === "webgl") {
+          alternate.href = "?webgpu";
+          alternate.textContent = "Try WebGPU";
+          alternate.hidden = !("gpu" in navigator) || location.search === "?webgpu";
+        }
+
+        phase.textContent = "Loading " + renderer + " editor";
+        problem = "Could not download the " + renderer + " editor. Check the local server and retry.";
+        const path = "pkg/" + kind + "/editor";
+        const [response] = await Promise.all([fetch(path + "_bg.wasm"), script(path + ".js")]);
+        const module = await measure(response, () => {
+          problem = renderer + " could not start. Check browser hardware acceleration and retry.";
+          phase.textContent = "Starting " + renderer;
+          amount.textContent = "";
+          progress.removeAttribute("value");
+        });
+
+        const crash = event => fail(problem, event.error || event.reason);
+        for (const type of ["error", "unhandledrejection"]) {
+          window.addEventListener(type, crash, { signal: starting.signal });
+        }
+        await start_editor({ module_or_path: module });
+      } catch (error) {
+        fail(problem, error);
+      }
+    }
+    start();
+  </script>
 </body>
 </html>
