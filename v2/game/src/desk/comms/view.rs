@@ -9,7 +9,8 @@ fn percent(level: f32) -> i16 {
 }
 
 fn set_level(level: &mut f32, absolute: Option<i16>, delta: Option<i16>, low: i16, high: i16) {
-    if let Some(points) = absolute.or_else(|| delta.map(|d| percent(*level) + d)) {
+    let change = delta.filter(|&points| points != 0);
+    if let Some(points) = absolute.or_else(|| change.map(|d| percent(*level) + d)) {
         *level = f32::from(points.clamp(low, high)) / 100.;
     }
 }
@@ -31,7 +32,7 @@ impl Desk {
     }
 
     pub(super) fn adjust_view(&mut self, v: AdjustView) -> Result<Value, String> {
-        if v.zoom.is_some() || v.zoom_delta.is_some() {
+        if v.zoom.is_some() || v.zoom_delta.unwrap_or_default() != 0 {
             self.settle_camera()?;
             set_level(&mut self.view.scale, v.zoom, v.zoom_delta, 8, 400);
         }
@@ -224,8 +225,11 @@ mod tests {
 
     #[test]
     fn zoom_after_a_pan_reaches_the_destination_and_clamps_relative_changes() {
-        let mut d = Desk::default();
-        d.time = 1.;
+        let mut d = Desk {
+            time: 1.,
+            music: 0.625,
+            ..Default::default()
+        };
         let area = rect(0., 0., 1280., 720.);
         d.frame_page(area);
         let n = &d.book.page().nodes[0];
@@ -233,6 +237,9 @@ mod tests {
         d.book.select(id, false);
         navigate(&mut d, "center").unwrap();
         assert!(d.flying());
+        adjust(&mut d, json!({"zoom_delta":0,"music_delta":0})).unwrap();
+        assert!(d.flying());
+        assert_eq!(d.music, 0.625);
         assert_eq!(adjust(&mut d, json!({"zoom":350})).unwrap()["zoom"], 350);
         d.time += 1.;
         d.frame_page(area);
