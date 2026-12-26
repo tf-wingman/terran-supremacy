@@ -16,6 +16,8 @@ fn main() {
     let mut app = App::new();
     #[cfg(not(target_arch = "wasm32"))]
     app.add_plugins(fullscreen::install);
+    #[cfg(target_arch = "wasm32")]
+    browser_fullscreen_key();
     app.insert_resource(ClearColor(Color::srgb_u8(6, 10, 16)))
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -54,6 +56,28 @@ fn main() {
             }
         })
         .run();
+}
+
+#[cfg(target_arch = "wasm32")]
+fn browser_fullscreen_key() {
+    use wasm_bindgen::{JsCast, closure::Closure};
+    use web_sys::KeyboardEvent;
+
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    // winit cancels shortcuts on the focused canvas. Leave F11 to the browser
+    // without enabling browser shortcuts for editing keys like Ctrl+S.
+    let forward = Closure::<dyn Fn(KeyboardEvent)>::new(|event: KeyboardEvent| {
+        if event.key() == "F11" {
+            event.stop_propagation();
+        }
+    })
+    .into_js_value();
+    for name in ["keydown", "keyup"] {
+        let _ =
+            window.add_event_listener_with_callback_and_bool(name, forward.unchecked_ref(), true);
+    }
 }
 
 fn scaled(width: f32, height: f32) -> f32 {

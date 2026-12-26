@@ -35,7 +35,7 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "Blob", "BlobPropertyBag", "DataTransfer", "DragEvent", "Element", "Event", "EventTarget",
-    "File", "FileList", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "Node", "Url",
+    "File", "FileList", "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "KeyboardEvent", "Node", "Url",
     "Window", "Document", "Location", "Navigator", "Storage", "MediaDevices",
     "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "MediaTrackConstraints",
     "MediaStreamAudioSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode",
