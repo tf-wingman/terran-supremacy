@@ -10,6 +10,8 @@ use station::{
 };
 use std::collections::HashSet;
 
+mod diagrams;
+
 #[derive(Debug)]
 pub enum Effect {
     Reply(Value),
@@ -42,6 +44,7 @@ enum Command {
     Create {
         kind: String,
         name: String,
+        node: Option<String>,
     },
     AddNode {
         kind: Kind,
@@ -50,6 +53,7 @@ enum Command {
         note: Option<String>,
         x: Option<f32>,
         y: Option<f32>,
+        detail: Option<String>,
     },
     Connect {
         from: String,
@@ -65,6 +69,7 @@ enum Command {
         note: Option<String>,
         x: Option<f32>,
         y: Option<f32>,
+        detail: Option<String>,
     },
     Select {
         items: Vec<String>,
@@ -118,42 +123,14 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             ) {
                 return Ok(Effect::Navigate(target));
             }
-            let name = name.ok_or("Supply the project or diagram name or ID.")?;
-            let page = match target.as_str() {
-                "project" => {
-                    let id = resolve(
-                        &name,
-                        book.data.projects.iter().map(|p| (p.id, p.name.as_str())),
-                    )?;
-                    book.data
-                        .projects
-                        .iter()
-                        .find(|p| p.id == id)
-                        .and_then(|p| p.diagrams.first())
-                        .ok_or("Missing master diagram.")?
-                        .id
-                }
-                "diagram" => resolve(
-                    &name,
-                    book.project()
-                        .diagrams
-                        .iter()
-                        .map(|d| (d.id, d.name.as_str())),
-                )?,
-                _ => return Err("Unknown navigation target.".into()),
-            };
+            let page = diagrams::destination(book, &target, name.as_deref())?;
             if !book.open(page) {
                 return Err("The diagram is no longer available.".into());
             }
             location(book)
         }
-        Command::Create { kind, name } => {
-            let name = name.trim();
-            match kind.as_str() {
-                "project" => book.add_project(Project::new(name))?,
-                "diagram" => book.add_page(Diagram::new(name), None)?,
-                _ => return Err("Create a project or diagram.".into()),
-            }
+        Command::Create { kind, name, node } => {
+            diagrams::create(book, &kind, &name, node.as_deref())?;
             location(book)
         }
         Command::AddNode {
@@ -163,11 +140,15 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             note,
             x,
             y,
+            detail,
         } => {
             let mut n = Node::new(kind, x.unwrap_or_default(), y.unwrap_or_default());
             n.label = label;
             n.stack = stack.unwrap_or_default();
             n.note = note.unwrap_or_default();
+            if let Some(detail) = detail {
+                n.detail = diagrams::link(book, &detail)?;
+            }
             if x.is_none() || y.is_none() {
                 place(&mut n, book.page(), x.is_some(), y.is_some())?;
             }
@@ -201,24 +182,33 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             note,
             x,
             y,
+            detail,
         } => {
             let id = item(book.page(), &target, false)?;
             if book.page().locked(id) {
                 return Err("The item is locked.".into());
             }
-            let node_only = kind.is_some() || stack.is_some() || x.is_some() || y.is_some();
+            let node_only =
+                kind.is_some() || stack.is_some() || x.is_some() || y.is_some() || detail.is_some();
             if node_only && book.page().node(id).is_none() {
                 return Err("Connections accept label and note only.".into());
             }
             if !node_only && label.is_none() && note.is_none() {
                 return Err("Provide a field to update.".into());
             }
+            let detail = detail
+                .as_deref()
+                .map(|name| diagrams::link(book, name))
+                .transpose()?;
             book.edit(|b| {
                 let page = b.page_mut();
                 if let Some(n) = page.nodes.iter_mut().find(|n| n.id == id) {
                     n.kind = kind.unwrap_or(n.kind);
                     n.x = x.unwrap_or(n.x);
                     n.y = y.unwrap_or(n.y);
+                    if let Some(link) = detail {
+                        n.detail = link;
+                    }
                     if let Some(v) = label {
                         n.label = v;
                     }
@@ -523,6 +513,7 @@ fn location(book: &Book) -> Value {
     json!({
         "project":book.project().name, "project_id":book.project().id,
         "diagram":book.page().name, "diagram_id":book.page().id,
+        "master_id":book.project().diagrams[0].id,
         "locked":book.page().locked,
     })
 }
@@ -673,6 +664,7 @@ fn report(run: &Run) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod diagrams;
     use station::{
         Library,
         fleet::{Brief, Documents},
@@ -690,6 +682,17 @@ mod tests {
             panic!("Expected editor reply");
         };
         value
+    }
+
+    fn reject(b: &mut Book, name: &str, args: Value) {
+        let before = b.data.clone();
+        let cursor = (b.project().id, b.page().id, b.selection.clone(), b.serial);
+        assert!(apply(b, &[], name, args).is_err());
+        assert_eq!(b.data, before);
+        assert_eq!(
+            (b.project().id, b.page().id, b.selection.clone(), b.serial),
+            cursor
+        );
     }
 
     fn pair() -> Book {

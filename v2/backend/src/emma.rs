@@ -13,6 +13,7 @@ pub fn tools() -> Vec<Value> {
     let text = json!({"type":"string"});
     let number = json!({"type":"number"});
     let id = json!({"type":"string","description":"Exact label or ID in the current diagram."});
+    let detail = json!({"type":"string","description":"Other diagram in this project by exact name or ID. Empty string detaches."});
     let kind = json!({"type":"string","enum":station::Kind::ALL});
     vec![
         tool(
@@ -23,26 +24,26 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "navigate",
-            "Switch the editor panel, view, diagram or project. Provide a name for diagram and project. Reload only if requested.",
-            json!({"target":{"type":"string","enum":["diagram","project","properties","emma","fleet","fit","orbit","flat","reload","help"]},"name":text}),
+            "Use name or ID for project and diagram. For detail, name the source node or use the selected node. Reload only on request.",
+            json!({"target":{"type":"string","enum":["diagram","project","master","detail","properties","emma","fleet","fit","orbit","flat","reload","help"]},"name":text}),
             &["target"],
         ),
         tool(
             "create",
-            "Create an empty project or diagram and open it.",
-            json!({"kind":{"type":"string","enum":["project","diagram"]},"name":text}),
+            "Create and open a project or diagram. A new detail diagram links from node or the selected node.",
+            json!({"kind":{"type":"string","enum":["project","diagram","detail"]},"name":text,"node":id}),
             &["kind", "name"],
         ),
         tool(
             "add_node",
             "Place a component or a free note. Omit x and y for automatic placement.",
-            json!({"kind":kind,"label":text,"x":number,"y":number,"stack":text,"note":text}),
+            json!({"kind":kind,"label":text,"x":number,"y":number,"stack":text,"note":text,"detail":detail}),
             &["kind", "label"],
         ),
         tool(
             "update",
             "Edit only the supplied fields on a node or connection. Positions are absolute diagram units. Use note to replace its notes.",
-            json!({"target":id,"label":text,"stack":text,"note":text,"x":number,"y":number,"kind":kind}),
+            json!({"target":id,"label":text,"stack":text,"note":text,"x":number,"y":number,"kind":kind,"detail":detail}),
             &["target"],
         ),
         tool(
@@ -146,6 +147,47 @@ pub async fn research(query: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
+    fn parameters(name: &str) -> Value {
+        super::tools()
+            .into_iter()
+            .find(|t| t["name"] == name)
+            .unwrap()["parameters"]
+            .clone()
+    }
+
+    #[test]
+    fn details_use_the_existing_create_navigate_and_node_tools() {
+        let create = parameters("create");
+        assert_eq!(create["required"], json!(["kind", "name"]));
+        assert_eq!(create["properties"]["node"]["type"], "string");
+        assert_eq!(
+            create["properties"]["kind"]["enum"],
+            json!(["project", "diagram", "detail"])
+        );
+        let navigate = parameters("navigate");
+        assert_eq!(navigate["required"], json!(["target"]));
+        for target in ["master", "detail"] {
+            assert!(
+                navigate["properties"]["target"]["enum"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(target))
+            );
+        }
+        for name in ["add_node", "update"] {
+            let schema = parameters(name);
+            assert_eq!(schema["properties"]["detail"]["type"], "string");
+            assert!(
+                !schema["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("detail"))
+            );
+        }
+    }
+
     #[test]
     fn capabilities_cannot_approve_implementation() {
         let tools = super::tools();
