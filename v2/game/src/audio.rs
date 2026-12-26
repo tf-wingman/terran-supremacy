@@ -24,8 +24,12 @@ impl Audio {
     }
 }
 
-const DEFAULT_VOLUME: [f32; 2] = [0.24, 0.55];
-const MUSIC: &[u8] = include_bytes!("../assets/audio/voyage.ogg");
+pub(crate) const DEFAULT_VOLUME: [f32; 2] = [0.66, 0.55];
+const SCORES: [&[u8]; 2] = [
+    include_bytes!("../assets/audio/orbital-dawn.ogg"),
+    include_bytes!("../assets/audio/voyage.ogg"),
+];
+const MUSIC: &[u8] = SCORES[0];
 const EFFECTS: [&[u8]; 6] = [
     include_bytes!("../assets/audio/select.ogg"),
     include_bytes!("../assets/audio/dock.ogg"),
@@ -41,7 +45,7 @@ fn embedded_audio_starts_with_decodable_mono_or_stereo_vorbis() {
     use lewton::inside_ogg::OggStreamReader;
     use std::io::Cursor;
 
-    for bytes in EFFECTS.into_iter().chain([MUSIC]) {
+    for bytes in EFFECTS.into_iter().chain(SCORES) {
         let mut stream = OggStreamReader::new(Cursor::new(bytes)).unwrap();
         assert!((1..=2).contains(&stream.ident_hdr.audio_channels));
         assert!(stream.read_dec_packet_itl().unwrap().is_some());

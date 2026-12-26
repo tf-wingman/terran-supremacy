@@ -6,9 +6,17 @@ The engine samples the transparent atlas at its original resolution. The two
 opaque images use JPEG to reduce download size.
 
 Chakra Petch SemiBold comes from v1 and is licensed under the SIL Open Font
-License in OFL.txt. The original instrumental space exploration loop and
+License in OFL.txt. The original instrumental space exploration scores and
 mechanical interface cues in audio/ were produced with Sound, then trimmed,
 crossfaded and encoded as Ogg Vorbis for both clients.
+
+## Orbital Dawn
+
+The opening score is an original Sound recording for the orbital city. Broad
+strings, horns and electronic pulses give way to a quieter piano and cello
+passage before the orchestra returns. The game uses a 141.6 second stereo
+loop, with light bass and treble equalization and a 2.4 second equal-power
+crossfade between the tail and the opening. The older score is Voyage.
 
 ## fleet.png
 
