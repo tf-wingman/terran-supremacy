@@ -89,7 +89,7 @@ fn binding(pressed: Key, modifiers: Modifiers, repeat: bool) -> Option<Act> {
     }
 }
 
-fn tapped(ctx: &Context, k: Key) -> bool {
+pub(super) fn tapped(ctx: &Context, k: Key) -> bool {
     ctx.input(|i| {
         i.events.iter().any(|event| {
             matches!(
@@ -200,6 +200,35 @@ mod tests {
         );
         out
     }
+    #[test]
+    fn voice_toggles_ignore_holds_and_system_shortcuts() {
+        for (key, repeat, modifiers, expected) in [
+            (Key::F4, false, Modifiers::NONE, true),
+            (Key::F3, false, Modifiers::NONE, true),
+            (Key::F3, true, Modifiers::NONE, false),
+            (Key::F4, false, Modifiers::ALT, false),
+        ] {
+            let event = Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat,
+                modifiers,
+            };
+            let ctx = Context::default();
+            let input = RawInput {
+                events: vec![event],
+                modifiers,
+                ..Default::default()
+            };
+            // egui derives repeat from the previous frame's set of held keys.
+            if repeat {
+                let _ = ctx.run(input.clone(), |_| {});
+            }
+            let _ = ctx.run(input, |ctx| assert_eq!(tapped(ctx, key), expected));
+        }
+    }
+
     #[test]
     fn fast_project_shortcut_never_arms_a_note_when_control_is_released() {
         let mut desk = Desk::default();

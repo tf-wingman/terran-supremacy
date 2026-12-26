@@ -245,10 +245,10 @@ impl Desk {
                 Err(e) => self.show_notice(e),
             }
         }
-        if ui.input(|i| i.key_pressed(Key::F3)) {
+        if keys::tapped(ui.ctx(), Key::F3) {
             self.toggle_voice(crate::voice::Mode::Dictate, ui.ctx())
         }
-        if ui.input(|i| i.key_pressed(Key::F4)) {
+        if keys::tapped(ui.ctx(), Key::F4) {
             self.toggle_voice(crate::voice::Mode::Emma, ui.ctx())
         }
         if self.comms.focus_entry && self.panels.visible(Side::Inspector) && self.dialog.is_none() {
