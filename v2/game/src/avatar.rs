@@ -1,7 +1,8 @@
 //! Captain Emma's painted expressions. Only her own playing audio drives her lips.
 //! A blink can overlap a vowel without replacing the rest of the portrait.
 use bevy_egui::egui::{
-    Color32, ColorImage, Context, Painter, Rect, TextureHandle, TextureOptions, pos2, vec2,
+    Color32, ColorImage, Context, Mesh, Painter, Rect, TextureHandle, TextureOptions,
+    epaint::Vertex, pos2, vec2,
 };
 use image::imageops::thumbnail;
 
@@ -19,12 +20,25 @@ impl Avatar {
     }
 
     pub fn paint(&mut self, painter: &Painter, rect: Rect, time: f32, voice: f32, listening: bool) {
+        self.floating(painter, rect, time, voice, listening);
+    }
+
+    /// Draw the transparent captain and dissolve her shoulders into the projector.
+    pub fn floating(
+        &mut self,
+        painter: &Painter,
+        rect: Rect,
+        time: f32,
+        voice: f32,
+        listening: bool,
+    ) {
         if !rect.is_positive() || !painter.clip_rect().intersects(rect) {
             return;
         }
+        let rect = Rect::from_center_size(rect.center(), vec2(1., 1.) * rect.size().min_elem());
         let blink = self.motion.advance(time, voice, self.brightness, listening);
-        // egui has no mipmap support on this renderer. Cache an appropriate size
-        // for the small radio tile and the expanded agent panel on each display.
+        // egui has no mipmap support on this renderer. Cache a size suited
+        // to the physical dimensions of the projection on each display.
         let pixels = rect.width() * painter.pixels_per_point();
         let lod = if pixels <= 150. {
             2
@@ -34,16 +48,11 @@ impl Avatar {
             0
         };
         let art = self.art[lod].get_or_insert_with(|| Art::load(painter.ctx(), 1 << lod));
-        painter.image(
-            art.portrait.id(),
-            rect,
-            Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-            Color32::WHITE,
-        );
+        let face = art.project(painter, rect);
         let patch = |x: f32, y: f32, u: f32, v: f32, w: f32, h: f32| {
             let dest = Rect::from_min_size(
-                rect.min + rect.size() * vec2(x, y) / 576.,
-                rect.size() * vec2(w, h) / 576.,
+                face.min + face.size() * vec2(x, y) / 576.,
+                face.size() * vec2(w, h) / 576.,
             );
             let uv = Rect::from_min_size(pos2(u / 384., v / 124.), vec2(w / 384., h / 124.));
             painter.image(art.features.id(), dest, uv, Color32::WHITE);
@@ -131,16 +140,71 @@ impl Motion {
 }
 
 struct Art {
+    bust: TextureHandle,
     portrait: TextureHandle,
     features: TextureHandle,
 }
 
 impl Art {
+    /// Grid coordinates are source pixels and vertex opacity. The original
+    /// face and cutout have different crops (see assets/EMMA.md).
+    fn project(&self, painter: &Painter, rect: Rect) -> Rect {
+        let layer = |texture: &TextureHandle, bounds: Rect, xs: &[(f32, u8)], ys: &[(f32, u8)]| {
+            let mut mesh = Mesh::with_texture(texture.id());
+            mesh.reserve_vertices(xs.len() * ys.len());
+            mesh.reserve_triangles((xs.len() - 1) * (ys.len() - 1) * 2);
+            let stride = xs.len() as u32;
+            for &(y, ay) in ys {
+                for &(x, ax) in xs {
+                    let uv = pos2(x / 576., y / 576.);
+                    mesh.vertices.push(Vertex {
+                        uv,
+                        pos: bounds.min + bounds.size() * uv.to_vec2(),
+                        color: Color32::from_white_alpha(ax.min(ay)),
+                    });
+                    let i = mesh.vertices.len() as u32 - 1;
+                    if i >= stride && !i.is_multiple_of(stride) {
+                        mesh.add_triangle(i - stride - 1, i - stride, i - 1);
+                        mesh.add_triangle(i - 1, i - stride, i);
+                    }
+                }
+            }
+            painter.add(mesh);
+        };
+        layer(
+            &self.bust,
+            rect,
+            &[(0., 255), (576., 255)],
+            &[(0., 255), (474., 255), (499., 225), (552., 32), (576., 0)],
+        );
+        // Keep Emma's actual face under all expressions. Feather its perimeter
+        // into the cutout, keeping the fine hair and shoulder edges intact.
+        let face = Rect::from_min_size(
+            rect.min + rect.size() * vec2(11., 18.5) / 576.,
+            rect.size() * vec2(559., 545.) / 576.,
+        );
+        layer(
+            &self.portrait,
+            face,
+            &[(178., 0), (206., 255), (375., 255), (402., 0)],
+            &[(108., 0), (152., 255), (335., 255), (367., 0)],
+        );
+        face
+    }
+
     fn load(ctx: &Context, divisor: u32) -> Self {
         let face = image::load_from_memory(include_bytes!("../assets/emma.jpg"))
             .expect("embedded portrait")
             .into_rgb8();
         let side = 576 / divisor;
+        let bust = image::load_from_memory(include_bytes!("../assets/emma-floating.png"))
+            .expect("embedded captain cutout")
+            .into_rgba8();
+        let bust = if divisor == 1 {
+            bust
+        } else {
+            thumbnail(&bust, side, side)
+        };
         let face = if divisor == 1 {
             face
         } else {
@@ -168,6 +232,11 @@ impl Art {
             thumbnail(&features, w, h)
         };
         Self {
+            bust: ctx.load_texture(
+                "Captain Emma projection",
+                ColorImage::from_rgba_unmultiplied([side as usize; 2], &bust),
+                TextureOptions::LINEAR,
+            ),
             portrait: ctx.load_texture(
                 "Captain Emma",
                 ColorImage::from_rgb([side as usize; 2], &face),
@@ -190,16 +259,26 @@ mod tests {
     fn expression_sheets_match_the_embedded_portrait_at_all_three_resolutions() {
         let ctx = Context::default();
         let mut avatar = Avatar::default();
-        for (display, lod, side) in [(72.0, 2, 144), (240.0, 1, 288), (480.0, 0, 576)] {
+        for (display, lod, side) in [(135.0, 2, 144), (205.0, 1, 288), (480.0, 0, 576)] {
             let frame = ctx.run(Default::default(), |ctx| {
                 avatar.set_brightness(0.1);
                 let rect = Rect::from_min_size(pos2(0., 0.), vec2(display, display));
-                avatar.paint(&ctx.debug_painter(), rect, 0., 0.32, true);
+                avatar.floating(&ctx.debug_painter(), rect, 0., 0.32, true);
             });
             let art = avatar.art[lod].as_ref().unwrap();
+            assert_eq!(art.bust.size(), [side; 2]);
             assert_eq!(art.portrait.size(), [side; 2]);
             assert_eq!(art.features.size(), [384 >> lod, 124 >> lod]);
-            assert_eq!(frame.shapes.len(), 2);
+            assert_eq!(frame.shapes.len(), 3);
+            let bevy_egui::egui::Shape::Mesh(bust) = &frame.shapes[0].shape else {
+                panic!("expected the projection mesh");
+            };
+            assert!(bust.is_valid());
+            assert!(bust.vertices.iter().all(|v| {
+                (v.uv.y != 1. || v.color.a() == 0) && (v.uv.y >= 0.8 || v.color.a() == 255)
+            }));
+            let lips = pos2(296., 312.) * (display / 576.);
+            assert!(frame.shapes[2].shape.visual_bounding_rect().contains(lips));
         }
     }
 
