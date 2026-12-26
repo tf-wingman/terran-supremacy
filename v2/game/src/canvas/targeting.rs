@@ -2,8 +2,89 @@
 use crate::art::{AMBER, DEEP, FG, font, line, title};
 use crate::icons::{Icon, glyph};
 use bevy_egui::egui::*;
-use station::Node;
-use std::f32::consts::{FRAC_PI_4, PI, TAU};
+use station::{Diagram, Id as Key, Node};
+use std::{
+    collections::HashMap,
+    f32::consts::{FRAC_PI_4, PI, TAU},
+};
+
+#[derive(Default)]
+struct Contact {
+    spawned: Option<f32>,
+    selected: Option<f32>,
+    present: bool,
+}
+
+/// Track identity separately from projected geometry. Editing a label,
+/// zooming or dragging never retriggers a launch or an acquisition.
+#[derive(Default)]
+pub(super) struct Feedback {
+    page: Option<Key>,
+    contacts: HashMap<Key, Contact>,
+}
+
+impl Feedback {
+    pub(super) fn update(&mut self, d: &Diagram, selected: &[Key], time: Option<f32>) {
+        let Some(now) = time else {
+            self.page = None;
+            self.contacts.clear();
+            return;
+        };
+        let same_page = self.page.replace(d.id) == Some(d.id);
+        if !same_page {
+            self.contacts.clear();
+        }
+        for node in &d.nodes {
+            let contact = self.contacts.entry(node.id).or_insert_with(|| Contact {
+                spawned: same_page.then_some(now),
+                ..Default::default()
+            });
+            contact.present = true;
+            contact.selected = selected
+                .contains(&node.id)
+                .then_some(contact.selected.unwrap_or(now));
+        }
+        self.contacts.retain(|_, c| std::mem::take(&mut c.present));
+    }
+
+    pub(super) fn acquisition(&self, id: Key, now: f32) -> f32 {
+        self.contacts
+            .get(&id)
+            .and_then(|c| c.selected)
+            .map_or(0., |t| (1. - (now - t) / 0.34).clamp(0., 1.).powi(2))
+    }
+
+    pub(super) fn ignition(&self, id: Key, now: f32) -> Option<f32> {
+        let age = (now - self.contacts.get(&id)?.spawned?) / 0.64;
+        (0.0..1.0).contains(&age).then_some(age)
+    }
+}
+
+/// A brief flare behind the hull as its engines come online.
+pub(super) fn ignite(p: &Painter, r: Rect, tint: Color32, age: f32) {
+    let power = (age * 9.).min(1.) * (1. - age).powi(2);
+    let q = r.center() + vec2(0., r.height() * 0.21);
+    let span = r.size().min_elem().min(180.);
+    bloom(
+        p,
+        q,
+        Vec2::splat(span * 0.88),
+        tint.gamma_multiply(power * 0.52),
+    );
+    bloom(
+        p,
+        q,
+        vec2(r.width() * 0.86, span * 0.055),
+        tint.gamma_multiply(power),
+    );
+    if span > 42. {
+        for angle in [0.18, 0.59, 0.82, 2.42, 2.74, 3.28] {
+            let ray = Vec2::angled(angle) * span;
+            let head = q + ray * (0.42 + 0.46 * age);
+            line(p, head - ray * 0.08, head, tint.gamma_multiply(power), 1.25);
+        }
+    }
+}
 
 /// The four real resize points sit in the open corners of this bracket.
 pub(super) fn brackets(p: &Painter, r: Rect, tint: Color32) {
@@ -25,14 +106,14 @@ pub(super) fn brackets(p: &Painter, r: Rect, tint: Color32) {
 
 /// Leave the launch and docking axes open. Only the index on the upper
 /// scale moves, driven by the scene clock independently of the pointer.
-pub(super) fn lock_on(p: &Painter, r: Rect, tint: Color32, time: f32) {
+pub(super) fn lock_on(p: &Painter, r: Rect, tint: Color32, time: f32, acquisition: f32) {
     let span = r.size().min_elem();
     if span < 72. {
         return;
     }
-    let radius = r.size() * 0.54;
+    let radius = r.size() * (0.54 + 0.055 * acquisition);
     let at = |angle: f32, extra| r.center() + Vec2::angled(angle) * (radius + Vec2::splat(extra));
-    let extent = 0.47;
+    let extent = 0.47 - 0.32 * acquisition;
     for center in [FRAC_PI_4, FRAC_PI_4 + PI] {
         let arc = (0..=20)
             .map(|i| at(center + (i as f32 / 10. - 1.) * extent, 0.))
@@ -229,6 +310,39 @@ pub(super) fn bloom(p: &Painter, center: Pos2, radius: Vec2, tint: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_and_selection_follow_identity_and_respect_reduced_motion() {
+        let mut d = Diagram::new("Fleet");
+        d.nodes.push(Node::new(station::Kind::Cloud, 50., 10.));
+        let mut effects = Feedback::default();
+        let old = d.nodes[0].id;
+        effects.update(&d, &[], Some(0.));
+        assert_eq!(effects.ignition(old, 0.), None);
+        d.nodes.push(Node::new(station::Kind::Server, 65., 25.));
+        let id = d.nodes[1].id;
+        effects.update(&d, &[id], Some(1.));
+        assert_eq!(effects.ignition(id, 1.), Some(0.));
+        assert_eq!(effects.acquisition(id, 1.), 1.);
+        d.nodes[1].x += 200.;
+        effects.update(&d, &[id], Some(1.4));
+        assert_eq!(effects.acquisition(id, 1.4), 0.);
+        assert!(effects.ignition(id, 1.4).unwrap() > 0.5);
+        effects.update(&d, &[], Some(2.));
+        effects.update(&d, &[id], Some(2.1));
+        assert_eq!(effects.acquisition(id, 2.1), 1.);
+        assert_eq!(effects.ignition(id, 2.1), None);
+        effects.update(&d, &[id], None);
+        assert_eq!(effects.acquisition(id, 2.1), 0.);
+        effects.update(&d, &[], Some(3.));
+        assert_eq!(effects.ignition(id, 3.), None);
+        d.nodes.pop();
+        effects.update(&d, &[], Some(4.));
+        assert!(!effects.contacts.contains_key(&id));
+        d.id = Key::now_v7();
+        effects.update(&d, &[], Some(5.));
+        assert_eq!(effects.ignition(old, 5.), None);
+    }
 
     #[test]
     fn decision_text_corners_clear_the_bevel_or_keep_the_external_tag() {

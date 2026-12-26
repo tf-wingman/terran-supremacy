@@ -35,6 +35,7 @@ struct Projection {
     placements: HashMap<Key, Option<Rect>>,
     pixels_per_point: f32,
     preview: Option<Rect>,
+    feedback: targeting::Feedback,
 }
 
 /// Measure the lock as part of the label so its hit target matches the paint.
@@ -623,8 +624,10 @@ impl View {
             paths,
             tags,
             placements,
+            feedback,
             ..
         } = &mut *projection;
+        feedback.update(d, selected, (self.motion && !self.flat).then_some(t));
         tags.clear();
         let field = if self.flat {
             Rect::EVERYTHING
@@ -764,6 +767,9 @@ impl View {
                     Vec2::splat(span * 0.88),
                     c.gamma_multiply(if sel || hot { 0.24 } else { 0.145 }),
                 );
+                if let Some(age) = feedback.ignition(n.id, t) {
+                    targeting::ignite(p, r, c, age);
+                }
                 art.ship(p, n.kind, frame.translate(vec2(0., offset)));
             } else if n.kind == Kind::Decision && !self.flat {
                 let inlay = captions.get(&n.id).is_some_and(|tag| tag.inlay);
@@ -800,7 +806,7 @@ impl View {
                 } else {
                     targeting::brackets(p, r, tint);
                     if ship && sel {
-                        targeting::lock_on(p, r, tint, t);
+                        targeting::lock_on(p, r, tint, t, feedback.acquisition(n.id, t));
                     }
                 }
                 if sel && !locked {
