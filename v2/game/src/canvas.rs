@@ -13,13 +13,36 @@ use std::{
     sync::Arc,
 };
 
-/// Preserve the shape and position of the star as the sidebars open. A tiny
-/// amount of overscan gives the sky room to drift behind the stationary grid.
-fn sky_uv(source: Vec2, viewport: Vec2, focus: Vec2, t: f32) -> Rect {
-    let scaled = viewport / source;
-    let size = scaled / scaled.max_elem() * 0.978;
-    let drift = vec2((t * 0.019).sin(), (t * 0.033).sin()) * 0.0025;
-    Rect::from_min_size(((Vec2::splat(1.) - size) * focus + drift).to_pos2(), size)
+/// Bounded camera response keeps the celestial body in frame even after
+/// a very long pan. The near star layer follows more of the camera travel.
+struct SkyCamera {
+    pan: Vec2,
+    dolly: f32,
+}
+
+impl SkyCamera {
+    fn new(center: Pos2, scale: f32) -> Self {
+        Self {
+            pan: vec2((center.x / 1350.).tanh(), (center.y / 920.).tanh()),
+            dolly: (scale.log2() * 0.64).tanh(),
+        }
+    }
+
+    fn uv(&self, source: Vec2, viewport: Vec2, focus: Vec2, t: f32) -> Rect {
+        let scaled = viewport / source;
+        let size = scaled / scaled.max_elem() * (0.936 - self.dolly * 0.042);
+        let margin = Vec2::splat(1.) - size;
+        let origin = margin * focus;
+        let travel = origin.min(margin - origin).min(size * 0.024);
+        let drift = vec2((t * 0.019).sin(), (t * 0.033).sin());
+        let shift = (self.pan * 0.8 + drift * 0.18) * travel;
+        Rect::from_min_size((origin + shift).to_pos2(), size)
+    }
+
+    fn stars(&self, rect: Rect) -> Rect {
+        rect.expand2(rect.size() * (0.065 + 0.025 * self.dolly))
+            .translate(-self.pan * rect.size() * 0.04)
+    }
 }
 
 /// The same projected routes drive drawing and hit-testing.
@@ -560,15 +583,18 @@ impl View {
     fn background(&self, p: &Painter, art: &Art, t: f32) {
         let r = self.area;
         p.rect_filled(r, 0., if self.flat { PANEL } else { DEEP });
-        if !self.flat {
-            if let Some((texture, focus)) = art.backdrop(p.ctx(), self.sky)
-                && r.is_positive()
-            {
-                let uv = sky_uv(texture.size_vec2(), r.size(), focus, t);
+        if !self.flat && r.is_positive() {
+            let sky = if self.motion {
+                SkyCamera::new(self.center, self.scale)
+            } else {
+                SkyCamera::new(Pos2::ZERO, 1.)
+            };
+            if let Some((texture, focus)) = art.backdrop(p.ctx(), self.sky) {
+                let uv = sky.uv(texture.size_vec2(), r.size(), focus, t);
                 p.image(texture.id(), r, uv, Color32::WHITE);
                 p.rect_filled(r, 0., Color32::from_rgba_unmultiplied(6, 19, 37, 72));
             }
-            stars(p, r, t);
+            stars(&p.with_clip_rect(r), sky.stars(r), t);
         }
         if self.grid {
             let mut step = 32. * self.scale;
@@ -1043,13 +1069,36 @@ fn stellar_discs_stay_round_and_inside_the_viewport() {
     let image = vec2(1672., 941.);
     for screen in [vec2(600., 890.), vec2(1280., 720.), vec2(2190., 720.)] {
         for focus in [vec2(0.151, 0.206), vec2(0.851, 0.151)] {
-            for time in [0., 75., 300.] {
-                let uv = sky_uv(image, screen, focus, time);
-                let scale = uv.size() * image / screen;
-                assert!((scale.x - scale.y).abs() < 0.001);
-                assert!(Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)).contains_rect(uv));
-                assert!(uv.contains(focus.to_pos2()));
+            for eye in [pos2(-1e6, 1e6), Pos2::ZERO, pos2(1e6, -1e6)] {
+                for zoom in [0.08, 1., 4.] {
+                    let camera = SkyCamera::new(eye, zoom);
+                    let area = Rect::from_min_size(Pos2::ZERO, screen);
+                    assert!(camera.stars(area).contains_rect(area));
+                    for time in [0., 75., 300.] {
+                        let uv = camera.uv(image, screen, focus, time);
+                        let scale = uv.size() * image / screen;
+                        assert!((scale.x - scale.y).abs() < 0.001);
+                        assert!(Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)).contains_rect(uv));
+                        assert!(uv.shrink2(uv.size() * 0.12).contains(focus.to_pos2()));
+                    }
+                }
             }
         }
     }
+}
+
+#[test]
+fn sky_dollies_gently_and_near_stars_pan_faster() {
+    let size = vec2(1280., 720.);
+    let area = Rect::from_min_size(Pos2::ZERO, size);
+    let background = |cam: &SkyCamera| cam.uv(size, size, vec2(0.851, 0.151), 0.);
+    let home = SkyCamera::new(Pos2::ZERO, 1.);
+    let right = SkyCamera::new(pos2(200., 0.), 1.);
+    let near = SkyCamera::new(Pos2::ZERO, 4.);
+    let far = SkyCamera::new(Pos2::ZERO, 0.08);
+    let stars = home.stars(area).left() - right.stars(area).left();
+    let sky = (background(&right).left() - background(&home).left()) * size.x;
+    assert!(0. < sky && sky < stars && stars < 20.);
+    let zoom = background(&far).width() / background(&near).width();
+    assert!((1.04..1.12).contains(&zoom));
 }
