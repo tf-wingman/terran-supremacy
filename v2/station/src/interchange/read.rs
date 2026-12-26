@@ -283,26 +283,61 @@ impl<'a> Cell<'a> {
             return kind;
         }
         let style = self.cell.attribute("style").unwrap_or("");
-        let name = self
+        // A stencil can be a qualified shape name or the icon inside an
+        // infrastructure library's resourceIcon wrapper.
+        let shape = self
             .style("shape")
-            .unwrap_or_else(|| style.split(';').next().unwrap_or(""));
-        match name {
-            "ellipse" | "circle" => Kind::App,
-            "umlActor" | "actor" | "user" | "person" => Kind::User,
-            "cylinder" | "cylinder3" | "database" | "datastore" => Kind::Database,
-            "cloud" => Kind::Cloud,
-            "rhombus" | "diamond" => Kind::Decision,
+            .or_else(|| {
+                style
+                    .rsplit(';')
+                    .find(|part| !part.is_empty() && !part.contains('='))
+            })
+            .unwrap_or("");
+        let shape = if shape.ends_with("resourceIcon") {
+            self.style("resIcon").unwrap_or(shape)
+        } else {
+            shape
+        };
+        let name = shape.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        match name.as_str() {
+            "ellipse" | "circle" | "doubleellipse" | "application" | "mobile" => Kind::App,
+            "umlactor" | "actor" | "user" | "users" | "person" => Kind::User,
+            "cylinder" | "cylinder3" | "database" | "datastore" | "rds" | "dynamodb" | "aurora" => {
+                Kind::Database
+            }
+            "cloud" | "internet" | "cloudfront" => Kind::Cloud,
+            "rhombus" | "diamond" | "decision" => Kind::Decision,
             "text" | "label" => Kind::Text,
-            "note" | "stickyNote" => Kind::Note,
+            "note" | "stickynote" => Kind::Note,
             "hexagon" => Kind::External,
-            "parallelogram" => Kind::Queue,
+            "parallelogram" | "queue" | "sqs" => Kind::Queue,
+            "cache" | "redis" | "elasticache" => Kind::Cache,
             "process" => Kind::Worker,
             "group" | "swimlane" => Kind::Rectangle,
             _ => Kind::Server,
         }
     }
     fn color(self) -> u8 {
-        self.attr("tsColor").parse().unwrap_or(0)
+        if let Ok(index) = self.attr("tsColor").parse() {
+            return index;
+        }
+        // Preserve common draw.io swatches even without Terran metadata.
+        for key in ["fillColor", "strokeColor"] {
+            let Some(value) = self.style(key) else {
+                continue;
+            };
+            match value.to_ascii_lowercase().as_str() {
+                "#dae8fc" | "#6c8ebf" => return 0,
+                "#b0e3e6" | "#0e8088" => return 1,
+                "#d5e8d4" | "#82b366" => return 2,
+                "#fff2cc" | "#d6b656" | "#ffe6cc" | "#d79b00" => return 3,
+                "#f8cecc" | "#b85450" => return 4,
+                "#e1d5e7" | "#9673a6" => return 5,
+                "#f5f5f5" | "#666666" => return 6,
+                _ => {}
+            }
+        }
+        0
     }
 }
 

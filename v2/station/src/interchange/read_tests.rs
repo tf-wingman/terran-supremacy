@@ -107,6 +107,21 @@ fn long_foreign_annotations_keep_the_original_text_and_the_note() {
 }
 
 #[test]
+fn maps_shape_libraries_and_drawio_swatches() {
+    let source = r#"<mxGraphModel><root>
+        <mxCell id="db" vertex="1" style="shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.rds;fillColor=#D5E8D4;"/>
+        <mxCell id="gate" vertex="1" style="shape=mxgraph.flowchart.decision;fillColor=#fff2cc;"/>
+        <mxCell id="web" vertex="1" style="whiteSpace=wrap;ellipse;html=1;"/>
+        <mxCell id="edge" edge="1" source="db" target="gate" style="strokeColor=#b85450;"/>
+    </root></mxGraphModel>"#;
+    let d = from_drawio(source).unwrap().diagrams.remove(0);
+    assert_eq!((d.nodes[0].kind, d.nodes[0].color), (Kind::Database, 2));
+    assert_eq!((d.nodes[1].kind, d.nodes[1].color), (Kind::Decision, 3));
+    assert_eq!(d.nodes[2].kind, Kind::App);
+    assert_eq!(d.links[0].color, 4);
+}
+
+#[test]
 fn copied_pages_reuse_local_ids_but_never_cross_wire_edges() {
     let mut project = crate::examples::checklist();
     let mut copy = project.diagrams[0].clone();
