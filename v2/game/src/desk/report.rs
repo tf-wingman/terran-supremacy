@@ -522,6 +522,8 @@ impl Desk {
         let modal = Modal::new(Id::new(("assignment", id)))
             .frame(Frame::window(&ctx.style()).inner_margin(16))
             .show(ctx, |ui| {
+                // ScrollArea otherwise inherits egui's 400-point popup height.
+                ui.set_max_height((screen.height() - 54.).max(120.));
                 ui.set_width((screen.width() - 54.).clamp(214., 843.));
                 ui.spacing_mut().item_spacing = vec2(8., 8.);
                 ScrollArea::vertical()

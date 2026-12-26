@@ -72,6 +72,8 @@ impl Desk {
         let resp = Modal::new(Id::new(("dialog", title)))
             .frame(Frame::window(&ctx.style()).inner_margin(16))
             .show(ctx, |ui| {
+                // ScrollArea otherwise inherits egui's 400-point popup height.
+                ui.set_max_height((screen.height() - 54.).max(120.));
                 ui.set_width((screen.width() - 54.).clamp(208.,455.));
                 ui.spacing_mut().item_spacing = vec2(8., 10.);
                 ui.horizontal(|ui| {
@@ -292,5 +294,48 @@ fn help(ui: &mut Ui) {
         ui.label(RichText::new(input).color(BLUE).strong());
         ui.label(result);
         ui.separator();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_laptop_height_keeps_plan_action_visible() {
+        let ctx = Context::default();
+        let mut fonts = FontDefinitions::default();
+        fonts.families.insert(
+            FontFamily::Name("Display".into()),
+            fonts.families[&FontFamily::Proportional].clone(),
+        );
+        ctx.set_fonts(fonts);
+        let mut desk = Desk::default();
+        desk.new_plan();
+        desk.review.direction = "Check this requirement.\n".repeat(80);
+        let mut visible = false;
+        for _ in 0..4 {
+            let out = ctx.run(
+                RawInput {
+                    screen_rect: Some(rect(0., 0., 1280., 720.)),
+                    focused: true,
+                    ..Default::default()
+                },
+                |ctx| desk.dialogs(ctx),
+            );
+            visible = out.shapes.iter().any(|clipped| {
+                let Shape::Text(text) = &clipped.shape else {
+                    return false;
+                };
+                text.galley.text() == "Lock scope and request plan"
+                    && clipped
+                        .clip_rect
+                        .contains_rect(Rect::from_min_size(text.pos, text.galley.size()))
+            });
+        }
+        assert!(
+            visible,
+            "The action must be reachable without scrolling the proposal"
+        );
     }
 }
