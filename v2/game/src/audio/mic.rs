@@ -130,4 +130,8 @@ impl Input {
     pub fn drain(&self) -> Vec<u8> {
         self.samples.borrow_mut().drain()
     }
+
+    pub fn active(&self) -> bool {
+        self.active.borrow().is_some() && !self.failed.get()
+    }
 }

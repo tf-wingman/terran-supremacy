@@ -197,6 +197,11 @@ impl Audio {
         self.input.as_ref().map(|i| i.drain()).unwrap_or_default()
     }
 
+    /// False while permission is pending, as well as after a stop or failure.
+    pub fn listening(&self) -> bool {
+        self.input.as_ref().is_some_and(|i| i.active())
+    }
+
     pub fn voice(&mut self, pcm: &[u8]) {
         let Some(output) = &mut self.output else {
             self.error = Some("Click to enable audio for Emma.");

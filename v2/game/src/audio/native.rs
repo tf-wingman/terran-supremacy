@@ -231,6 +231,12 @@ impl Audio {
             .unwrap_or_default()
     }
 
+    pub fn listening(&self) -> bool {
+        self.input
+            .as_ref()
+            .is_some_and(|d| !d.failed.load(Ordering::Relaxed))
+    }
+
     pub fn voice(&mut self, pcm: &[u8]) {
         self.unlock();
         if self.output.is_none() {
