@@ -73,14 +73,26 @@ async fn cancel_in_flight(editor: &Editor, request: &RequestPlan, turns: &mut Tu
         if phase == Phase::Building {
             work.reply.send(json!(documents())).unwrap();
             editor.wait(run.id, Phase::Review, LIMIT).await?;
+            assert_eq!(
+                editor.get::<serde_json::Value>("health").await?["workers_active"],
+                false
+            );
             editor.post::<Run>("approve", &approval).await?;
             work = turn(turns, run.id, phase).await?;
         }
+        assert_eq!(
+            editor.get::<serde_json::Value>("health").await?["workers_active"],
+            true
+        );
         let route = format!("cancel/{}", run.id);
         let cancelled: Run = editor.post(&route, &()).await?;
         // Cancellation must drop the active provider future.
         timeout(LIMIT, work.reply.closed()).await?;
         assert_eq!(cancelled.phase, Phase::Cancelled);
+        assert_eq!(
+            editor.get::<serde_json::Value>("health").await?["workers_active"],
+            false
+        );
         assert_eq!(cancelled.approved_at.is_some(), phase == Phase::Building);
         assert!(cancelled.directory.is_none());
         editor.conflict(&route, &()).await?;

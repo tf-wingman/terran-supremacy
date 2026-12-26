@@ -100,26 +100,53 @@ async fn guard(State(port): State<u16>, request: Request, next: Next) -> Respons
 
 pub fn router(fleet: Fleet, port: u16) -> Router {
     Router::new()
-        .route("/api/health",get(||async {Json(json!({"version":env!("CARGO_PKG_VERSION"),"voice":config::openai_key().is_some()}))}))
-        .route("/api/library",get(library).post(save))
-        .route("/api/runs",get(runs))
-        .route("/api/plan",post(plan))
-        .route("/api/replan/{id}",post(replan))
-        .route("/api/approve",post(approve))
-        .route("/api/cancel/{id}",post(cancel))
-        .route("/api/export/{diagram}/{format}",get(export))
-        .route("/api/file",post(file))
-        .route("/api/manifest",post(manifest))
-        .route("/api/snapshot",post(snapshot))
-        .route("/api/browser",post(browser))
-        .route("/api/search",post(search))
-        .route("/api/events",get(events))
-        .route("/api/voice",get(|ws:WebSocketUpgrade|async move{ws.max_message_size(256*1024).on_upgrade(|s|realtime::serve(s,false))}))
-        .route("/api/dictate",get(|ws:WebSocketUpgrade|async move{ws.max_message_size(256*1024).on_upgrade(|s|realtime::serve(s,true))}))
-        .fallback_service(ServeDir::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web")))
-        .layer(DefaultBodyLimit::max(24*1024*1024))
-        .layer(middleware::from_fn_with_state(port,guard))
+        .route("/api/health", get(health))
+        .route("/api/library", get(library).post(save))
+        .route("/api/runs", get(runs))
+        .route("/api/plan", post(plan))
+        .route("/api/replan/{id}", post(replan))
+        .route("/api/approve", post(approve))
+        .route("/api/cancel/{id}", post(cancel))
+        .route("/api/export/{diagram}/{format}", get(export))
+        .route("/api/file", post(file))
+        .route("/api/manifest", post(manifest))
+        .route("/api/snapshot", post(snapshot))
+        .route("/api/browser", post(browser))
+        .route("/api/search", post(search))
+        .route("/api/events", get(events))
+        .route(
+            "/api/voice",
+            get(|ws: WebSocketUpgrade| async move {
+                ws.max_message_size(256 * 1024)
+                    .on_upgrade(|s| realtime::serve(s, false))
+            }),
+        )
+        .route(
+            "/api/dictate",
+            get(|ws: WebSocketUpgrade| async move {
+                ws.max_message_size(256 * 1024)
+                    .on_upgrade(|s| realtime::serve(s, true))
+            }),
+        )
+        .fallback_service(ServeDir::new(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web"),
+        ))
+        .layer(DefaultBodyLimit::max(24 * 1024 * 1024))
+        .layer(middleware::from_fn_with_state(port, guard))
         .with_state(fleet)
+}
+
+async fn health(State(f): State<Fleet>) -> Reply<Value> {
+    let workers_active: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM fleet.run WHERE phase IN ('Planning', 'Building'))",
+    )
+    .fetch_one(&f.pool)
+    .await?;
+    Ok(Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "voice": config::openai_key().is_some(),
+        "workers_active": workers_active,
+    })))
 }
 
 async fn library(State(f): State<Fleet>) -> Reply<Library> {
