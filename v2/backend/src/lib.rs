@@ -1,4 +1,5 @@
 //! Local control plane. Only the server holds provider credentials.
+pub mod api;
 pub mod assignment;
 pub mod config;
 pub mod emma;
