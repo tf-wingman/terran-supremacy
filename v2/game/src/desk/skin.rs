@@ -79,7 +79,7 @@ impl Desk {
         );
         job.wrap.max_width = (max - 44.).max(16.);
         job.wrap.max_rows = 3;
-        job.wrap.break_anywhere = true;
+        job.wrap.break_anywhere = false;
         let g = p.layout_job(job);
         let r = Rect::from_center_size(
             area.center_bottom() - vec2(0., g.size().y / 2. + 39.),
