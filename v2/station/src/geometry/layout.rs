@@ -43,9 +43,15 @@ fn ranks(out: &[Vec<usize>], inputs: &[usize]) -> Vec<usize> {
     rank
 }
 
+#[derive(Default, Clone)]
+struct Column {
+    rows: Vec<usize>,
+    headroom: f32,
+}
+
 // Lay out each weakly connected component separately. A page containing only
 // unrelated shapes gets a compact grid rather than a single tall column.
-fn groups(d: &Diagram) -> Vec<Vec<Vec<usize>>> {
+fn groups(d: &Diagram) -> Vec<Vec<Column>> {
     let n = d.nodes.len();
     let indices: HashMap<_, _> = d
         .nodes
@@ -83,9 +89,9 @@ fn groups(d: &Diagram) -> Vec<Vec<Vec<usize>>> {
         seen[seed] = true;
         while let Some(i) = stack.pop() {
             if columns.len() <= rank[i] {
-                columns.resize_with(rank[i] + 1, Vec::new);
+                columns.resize_with(rank[i] + 1, Column::default);
             }
-            columns[rank[i]].push(i);
+            columns[rank[i]].rows.push(i);
             for &other in &neighbors[i] {
                 if !seen[other] {
                     seen[other] = true;
@@ -95,9 +101,15 @@ fn groups(d: &Diagram) -> Vec<Vec<Vec<usize>>> {
         }
         // Order each column by the average row of its upstream neighbors to
         // uncross sibling branches. Keep insertion order for ties.
-        for column in &mut columns {
-            column.sort_unstable();
-            column.sort_by_cached_key(|&i| {
+        let mut furthest = 0;
+        for (r, column) in columns.iter_mut().enumerate() {
+            // A return link or shortcut in a chain needs a clear center line.
+            // Reserve a channel without changing any connector's route style.
+            if furthest > r && column.rows.len() == 1 {
+                column.headroom = d.nodes[column.rows[0]].h + 64.;
+            }
+            column.rows.sort_unstable();
+            column.rows.sort_by_cached_key(|&i| {
                 let mut sum = 0;
                 let mut count = 0;
                 for &j in &neighbors[i] {
@@ -108,17 +120,20 @@ fn groups(d: &Diagram) -> Vec<Vec<Vec<usize>>> {
                 }
                 sum / count.max(1)
             });
-            for (j, &i) in column.iter().enumerate() {
+            for (j, &i) in column.rows.iter().enumerate() {
                 row[i] = j;
+                for &neighbor in &neighbors[i] {
+                    furthest = furthest.max(rank[neighbor]);
+                }
             }
         }
         groups.push(columns);
     }
     if !unconnected.is_empty() {
         let width = (unconnected.len() as f32).sqrt().ceil() as usize;
-        let mut grid = vec![vec![]; width];
+        let mut grid = vec![Column::default(); width];
         for (i, index) in unconnected.into_iter().enumerate() {
-            grid[i % width].push(index);
+            grid[i % width].rows.push(index);
         }
         groups.push(grid);
     }
@@ -134,15 +149,22 @@ pub fn layout(d: &mut Diagram) {
     let mut columns: Vec<Vec<usize>> = vec![];
     let mut target = vec![[0., 0.]; d.nodes.len()];
     let mut top = 0.;
-    let height = |column: &Vec<usize>| column.iter().map(|&i| d.nodes[i].h + ROW_GAP).sum::<f32>();
+    let height = |column: &Column| {
+        column.headroom
+            + column
+                .rows
+                .iter()
+                .map(|&i| d.nodes[i].h + ROW_GAP)
+                .sum::<f32>()
+    };
     for group in groups(d) {
         let max_height = group.iter().map(height).fold(0., f32::max);
         for (rank, column) in group.into_iter().enumerate() {
             if columns.len() == rank {
                 columns.push(vec![]);
             }
-            let mut y = top + (max_height - height(&column)) * 0.5;
-            for i in column {
+            let mut y = top + (max_height - height(&column)) * 0.5 + column.headroom;
+            for i in column.rows {
                 columns[rank].push(i);
                 target[i][1] = y + d.nodes[i].h * 0.5;
                 y += d.nodes[i].h + ROW_GAP;
@@ -237,6 +259,8 @@ mod tests {
         d.nodes[5].h = 360.;
         layout(&mut d);
         assert!(d.nodes[0].x < d.nodes[1].x && d.nodes[1].x < d.nodes[2].x);
+        assert_eq!(d.nodes[0].y, d.nodes[2].y);
+        assert!(d.nodes[1].y - d.nodes[1].h * 0.5 > d.nodes[0].y);
         assert!(d.nodes[3].x < d.nodes[4].x);
         separated(&d);
         let once = d.clone();
