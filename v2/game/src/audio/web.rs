@@ -1,7 +1,7 @@
 //! Web Audio owns playback timing, even if the renderer misses a frame.
 use super::{
-    Cue, EFFECTS, MUSIC,
-    cues::{Director, Layer},
+    Cue, EFFECTS, SCORES,
+    cues::{Crossfade, Director, Layer},
     mic::Input,
     signal::{RATE, Speech, brightness, level},
 };
@@ -28,16 +28,59 @@ fn play(
     Ok(source)
 }
 
-fn start_score(ctx: &AudioContext, bus: &GainNode, buffer: &AudioBuffer) -> Result<(), JsValue> {
-    // Fade in the start of this continuous loop exactly once, independently
-    // of ducking or volume changes scheduled on the score bus.
-    let intro = ctx.create_gain()?;
-    intro.connect_with_audio_node(bus)?;
-    intro.gain().set_value(0.);
-    let start = ctx.current_time();
-    intro.gain().set_target_at_time(1., start, 0.22)?;
-    play(ctx, &intro, buffer, start, true)?;
-    Ok(())
+#[derive(Default)]
+struct Scores {
+    selected: usize,
+    requested: [bool; SCORES.len()],
+    tracks: [Option<GainNode>; SCORES.len()],
+    fade: Crossfade,
+}
+
+impl Scores {
+    fn ready(
+        &mut self,
+        ctx: &AudioContext,
+        bus: &GainNode,
+        index: usize,
+        buffer: &AudioBuffer,
+    ) -> Result<(), JsValue> {
+        let track = ctx.create_gain()?;
+        track.gain().set_value(0.);
+        track.connect_with_audio_node(bus)?;
+        // Fade in the start of each continuous loop once, independently of
+        // the crossfade or volume and conversation ducking on the score bus.
+        let intro = ctx.create_gain()?;
+        intro.connect_with_audio_node(&track)?;
+        intro.gain().set_value(0.);
+        let start = ctx.current_time();
+        intro.gain().set_target_at_time(1., start, 0.22)?;
+        play(ctx, &intro, buffer, start, true)?;
+        self.tracks[index] = Some(track);
+        self.transition(start)
+    }
+
+    fn transition(&mut self, now: f64) -> Result<(), JsValue> {
+        if self.tracks[self.selected].is_none() || !self.fade.select(self.selected, now) {
+            return Ok(());
+        }
+        // Schedule short ramps on the audio clock. Unlike a single Web Audio
+        // value curve, these can be interrupted by a rapid second selection.
+        let initial = self.fade.gains(now);
+        let end = self.fade.gains(now + Crossfade::SECONDS);
+        for (index, track) in self.tracks.iter().enumerate() {
+            let Some(track) = track else { continue };
+            let gain = track.gain();
+            gain.cancel_scheduled_values(now)?;
+            gain.set_value_at_time(initial[index], now)?;
+            if initial[index] != end[index] {
+                for step in 1..=32 {
+                    let at = now + Crossfade::SECONDS * f64::from(step) / 32.;
+                    gain.linear_ramp_to_value_at_time(self.fade.gains(at)[index], at)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -77,6 +120,7 @@ fn play_layer(
 struct Output {
     context: AudioContext,
     score: GainNode,
+    scores: Rc<RefCell<Scores>>,
     effects: GainNode,
     bank: Rc<RefCell<[Effect; 6]>>,
     director: Director,
@@ -91,7 +135,7 @@ impl Drop for Output {
 }
 
 impl Output {
-    fn new(volume: [f32; 2]) -> Result<Self, JsValue> {
+    fn new(volume: [f32; 2], selected: usize) -> Result<Self, JsValue> {
         let context = AudioContext::new()?;
         let score = context.create_gain()?;
         let effects = context.create_gain()?;
@@ -105,16 +149,29 @@ impl Output {
         let output = Self {
             context,
             score,
+            scores: Default::default(),
             effects,
             bank: Default::default(),
             director: Director::default(),
             meter,
             voices: VecDeque::new(),
         };
-        for (index, bytes) in EFFECTS.iter().chain([&MUSIC]).enumerate() {
+        for (index, bytes) in EFFECTS.iter().enumerate() {
             output.decode(index, bytes);
         }
+        output.soundtrack(selected);
         Ok(output)
+    }
+
+    fn soundtrack(&self, index: usize) {
+        let mut scores = self.scores.borrow_mut();
+        scores.selected = index;
+        if !scores.requested[index] {
+            scores.requested[index] = true;
+            self.decode(EFFECTS.len() + index, SCORES[index]);
+        } else {
+            let _ = scores.transition(self.context.current_time());
+        }
     }
 
     fn decode(&self, index: usize, bytes: &[u8]) {
@@ -127,6 +184,7 @@ impl Output {
         let ctx = self.context.clone();
         let effects = self.effects.clone();
         let score = self.score.clone();
+        let scores = Rc::downgrade(&self.scores);
         spawn_local(async move {
             let Ok(buffer) = JsFuture::from(decoding)
                 .await
@@ -143,8 +201,10 @@ impl Output {
                     }
                 }
                 effect.buffer = Some(buffer);
-            } else {
-                let _ = start_score(&ctx, &score, &buffer);
+            } else if let Some(scores) = scores.upgrade() {
+                let _ = scores
+                    .borrow_mut()
+                    .ready(&ctx, &score, index - EFFECTS.len(), &buffer);
             }
         });
     }
@@ -204,6 +264,7 @@ pub struct Audio {
     output: Option<Output>,
     speech: Speech,
     volume: [f32; 2],
+    selected: usize,
     error: Option<&'static str>,
 }
 
@@ -214,6 +275,7 @@ impl Default for Audio {
             output: None,
             speech: Speech::default(),
             volume: super::DEFAULT_VOLUME,
+            selected: 0,
             error: None,
         }
     }
@@ -223,7 +285,7 @@ impl Audio {
     /// Only resume in response to an operator gesture. Never open a microphone here.
     pub fn unlock(&mut self) {
         if self.output.is_none() {
-            self.output = Output::new(self.volume).ok();
+            self.output = Output::new(self.volume, self.selected).ok();
         }
         if let Some(output) = &self.output
             && output.context.state() == AudioContextState::Suspended
@@ -331,6 +393,16 @@ impl Audio {
         self.volume = volume;
         if let Some(output) = &self.output {
             output.mix(volume, self.input.is_some());
+        }
+    }
+
+    pub fn soundtrack(&mut self, index: usize) {
+        if index >= SCORES.len() || index == self.selected {
+            return;
+        }
+        self.selected = index;
+        if let Some(output) = &self.output {
+            output.soundtrack(index);
         }
     }
 

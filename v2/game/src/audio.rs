@@ -1,5 +1,5 @@
 //! Keep one Audio value in a Bevy non-send resource across panel and page changes.
-//! The device opens on a user gesture and the mic only opens on listen(true).
+//! Native music starts with the map. Web audio starts on a gesture. Only listen(true) opens the mic.
 mod cues;
 #[cfg(target_arch = "wasm32")]
 mod mic;
@@ -29,7 +29,6 @@ const SCORES: [&[u8]; 2] = [
     include_bytes!("../assets/audio/orbital-dawn.ogg"),
     include_bytes!("../assets/audio/voyage.ogg"),
 ];
-const MUSIC: &[u8] = SCORES[0];
 const EFFECTS: [&[u8]; 6] = [
     include_bytes!("../assets/audio/select.ogg"),
     include_bytes!("../assets/audio/dock.ogg"),
