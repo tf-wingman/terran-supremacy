@@ -137,7 +137,7 @@ impl Desk {
         if let Some(source) = &self.report.source {
             let mut back = false;
             ui.horizontal_wrapped(|ui| {
-                if ui.button("All files").clicked() {
+                if ui.button("Changed files").clicked() {
                     back = true
                 }
                 ui.label(RichText::new(&source.path).strong());
@@ -278,6 +278,143 @@ impl Desk {
         }
     }
 
+    fn report_header(&mut self, ui: &mut Ui, run: &Run) -> bool {
+        let (state, c) = review::phase(run.phase);
+        let mut close = false;
+        ui.horizontal(|ui| {
+            ui.set_height(30.);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(29.), Sense::hover());
+                close = icon_button(ui, r, Icon::Close, "Back to editor", false, true).clicked();
+                ui.colored_label(c, state);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let title = format!("{:?}  /  {}", run.provider, run.brief.diagram.name);
+                    ui.add(Label::new(RichText::new(title).font(font(20.))).truncate());
+                });
+            });
+        });
+        let when = if run.created_at.ends_with("+00:00") || run.created_at.ends_with('Z') {
+            format!(
+                "{} UTC",
+                run.created_at
+                    .get(..16)
+                    .unwrap_or(&run.created_at)
+                    .replace('T', " ")
+            )
+        } else {
+            run.created_at.clone()
+        };
+        caption(
+            ui,
+            &format!(
+                "{}    ·    {}    ·    {}",
+                shorten(&run.brief.project, 38),
+                review::summary(run),
+                when
+            ),
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            ui.selectable_value(&mut self.report.tab, Tab::All, "Overview");
+            if let Some(docs) = &run.documents {
+                for (i, (title, _)) in docs.sections().into_iter().enumerate() {
+                    ui.selectable_value(&mut self.report.tab, Tab::Section(i), title);
+                }
+            }
+            ui.selectable_value(&mut self.report.tab, Tab::Design, "Diagram");
+            if run.phase == Phase::Complete {
+                ui.selectable_value(&mut self.report.tab, Tab::Files, "Files");
+            }
+        });
+        close
+    }
+
+    fn approval_blocker(&self, run: &Run) -> Option<&'static str> {
+        if self.net.stale(run.id) {
+            return Some(
+                "A newer release has changed the starting code. Revise this plan before approval.",
+            );
+        }
+        if self.net.runs.iter().any(|other| {
+            other.brief.project_id == run.brief.project_id && other.phase == Phase::Building
+        }) {
+            return Some(
+                "This project is building. Wait for that release before approving another plan.",
+            );
+        }
+        if !self.net.synced(&self.book) {
+            return Some("Approval is available once the host has saved the diagram.");
+        }
+        None
+    }
+
+    fn report_controls(&mut self, ui: &mut Ui, run: &Run) -> bool {
+        let mut close = false;
+        if !self.form_error.is_empty() {
+            ui.colored_label(RED, &self.form_error);
+        }
+        let blocked = self.approval_blocker(run);
+        if run.phase == Phase::Review {
+            if let Some(why) = blocked {
+                ui.colored_label(AMBER, why);
+            } else {
+                caption(
+                    ui,
+                    "Approval authorizes the agent to implement all five sections in a new local release.",
+                );
+            }
+        } else if run.phase == Phase::Complete {
+            caption(
+                ui,
+                "Source generated. The host has not run the project’s checks.",
+            );
+        }
+        ui.horizontal_wrapped(|ui| {
+            close |= ui.button("Close").clicked();
+            if self.net.submitting() {
+                ui.spinner();
+                return;
+            }
+            if run.phase.active() && ui.button("Cancel assignment").clicked() {
+                self.net.cancel(run.id);
+                self.audio.cue(Cue::Cancel);
+                return;
+            }
+            if run.phase == Phase::Review && blocked.is_none() {
+                let (r, _) = ui.allocate_exact_size(vec2(208., 36.), Sense::hover());
+                if action_button(ui, r, "Approve and implement", Icon::Play, Some(AMBER)).clicked()
+                {
+                    match approve(run, &self.book) {
+                        Ok(approval) => {
+                            self.net.approve(approval);
+                            self.form_error.clear();
+                            self.audio.cue(Cue::Launch);
+                        }
+                        Err(error) => self.form_error = error,
+                    }
+                }
+            }
+            if let Some(url) = &run.preview {
+                if ui.button("Open preview").clicked() {
+                    ui.ctx().open_url(OpenUrl::new_tab(url));
+                }
+                if ui.button("Copy preview URL").clicked() {
+                    ui.ctx().copy_text(url.clone());
+                }
+            }
+            if let Some(docs) = &run.documents
+                && ui.button("Copy documents").clicked()
+            {
+                ui.ctx().copy_text(
+                    docs.sections()
+                        .map(|(heading, text)| format!("# {heading}\n\n{text}"))
+                        .join("\n\n"),
+                );
+            }
+        });
+        close
+    }
+
     pub(super) fn run_dialog(&mut self, ctx: &Context, id: KeyId) {
         let Some(run) = self.net.runs.iter().find(|r| r.id == id).cloned() else {
             self.dialog = None;
@@ -285,75 +422,47 @@ impl Desk {
             return;
         };
         let mut close = false;
-        let (state, c) = review::phase(run.phase);
-        let modal=Modal::new(Id::new(("assignment",id))).frame(Frame::window(&ctx.style()).inner_margin(18)).show(ctx,|ui|{
-            ui.set_width((ctx.content_rect().width()-74.).clamp(225.,843.));
-            ui.spacing_mut().item_spacing=vec2(8.,8.);
-            ui.horizontal(|ui|{
-                ui.label(RichText::new(format!("{:?}  /  {}",run.provider,shorten(&run.brief.diagram.name,38))).font(font(21.)));
-                ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                    let (r,_)=ui.allocate_exact_size(Vec2::splat(29.),Sense::hover());
-                    if icon_button(ui,r,Icon::Close,"Back to editor",false,true).clicked(){close=true}
-                    ui.colored_label(c,state);
-                });
+        let screen = ctx.content_rect();
+        let modal = Modal::new(Id::new(("assignment", id)))
+            .frame(Frame::window(&ctx.style()).inner_margin(16))
+            .show(ctx, |ui| {
+                ui.set_width((screen.width() - 54.).clamp(214., 843.));
+                ui.spacing_mut().item_spacing = vec2(8., 8.);
+                ScrollArea::vertical()
+                    .id_salt(("assignment panels", id))
+                    .max_height((screen.height() - 60.).max(100.))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        close |= self.report_header(ui, &run);
+                        let reserve = if ui.available_width() < 600. {
+                            364.
+                        } else {
+                            291.
+                        };
+                        let height = (screen.height() - reserve).clamp(100., 584.);
+                        Frame::NONE
+                            .fill(DEEP)
+                            .inner_margin(14)
+                            .corner_radius(5)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let key = (
+                                    id,
+                                    self.report.tab,
+                                    self.report.source.as_ref().map(|s| &s.token),
+                                );
+                                ScrollArea::vertical()
+                                    .id_salt(key)
+                                    .auto_shrink([false, false])
+                                    .max_height(height)
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.y = 5.;
+                                        self.report_body(ui, &run);
+                                    });
+                            });
+                        close |= self.report_controls(ui, &run);
+                    });
             });
-            let when=if run.created_at.ends_with("+00:00")||run.created_at.ends_with('Z'){
-                format!("{} UTC",run.created_at.get(..16).unwrap_or(&run.created_at).replace('T'," "))
-            }else{run.created_at.clone()};
-            caption(ui,&format!("{}    ·    {}    ·    {}",run.brief.project,review::summary(&run),when));
-            ui.horizontal_wrapped(|ui|{
-                ui.spacing_mut().item_spacing.x=3.;
-                ui.selectable_value(&mut self.report.tab,Tab::All,"Overview");
-                if let Some(docs)=&run.documents{
-                    for (i,(title,_)) in docs.sections().into_iter().enumerate(){
-                        ui.selectable_value(&mut self.report.tab,Tab::Section(i),title);
-                    }
-                }
-                ui.selectable_value(&mut self.report.tab,Tab::Design,"Diagram");
-                if !run.files.is_empty(){ui.selectable_value(&mut self.report.tab,Tab::Files,format!("Files ({})",run.files.len()));}
-            });
-            let height=(ctx.content_rect().height()-315.).clamp(96.,560.);
-            Frame::NONE.fill(DEEP).inner_margin(14).corner_radius(5).show(ui,|ui|{
-                ui.set_width(ui.available_width());
-                let key=(id,self.report.tab,self.report.source.as_ref().map(|s|&s.token));
-                ScrollArea::vertical().id_salt(key).auto_shrink([false,false]).max_height(height).show(ui,|ui|{
-                    ui.spacing_mut().item_spacing.y=5.;
-                    self.report_body(ui,&run)
-                });
-            });
-            if !self.form_error.is_empty(){ui.colored_label(RED,&self.form_error);}
-            if run.phase==Phase::Review{
-                ui.label(RichText::new("Approval authorizes this agent to implement all five sections in a new local release.").color(MUTED));
-            }
-            ui.horizontal_wrapped(|ui|{
-                if ui.button("Close").clicked(){close=true}
-                if self.net.submitting(){ui.spinner();return}
-                if run.phase.active()&&ui.button("Cancel assignment").clicked(){
-                    self.net.cancel(id);
-                    self.audio.cue(Cue::Cancel);
-                }
-                if run.phase==Phase::Review{
-                    let (r,_)=ui.allocate_exact_size(vec2(208.,36.),Sense::hover());
-                    if action_button(ui,r,"Approve and implement",Icon::Play,Some(AMBER)).clicked(){
-                        match approve(&run,&self.book){
-                            Ok(approval)=>{
-                                self.net.approve(approval);
-                                self.form_error.clear();
-                                self.audio.cue(Cue::Launch);
-                            },
-                            Err(error)=>self.form_error=error,
-                        }
-                    }
-                }
-                if let Some(url)=&run.preview{
-                    if ui.button("Open preview").clicked(){ctx.open_url(OpenUrl::new_tab(url))}
-                    if ui.button("Copy preview URL").clicked(){ctx.copy_text(url.clone());}
-                }
-                if let Some(docs)=&run.documents&&ui.button("Copy documents").clicked(){
-                    ctx.copy_text(docs.sections().map(|(heading,text)|format!("# {heading}\n\n{text}")).join("\n\n"))
-                }
-            });
-        });
         if close || modal.should_close() {
             self.dialog = None;
             self.report.source = None

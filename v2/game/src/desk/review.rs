@@ -28,7 +28,7 @@ pub(super) fn phase(phase: Phase) -> (&'static str, C) {
         Phase::Planning => ("Planning", BLUE),
         Phase::Review => ("Review", AMBER),
         Phase::Building => ("Building", BLUE),
-        Phase::Complete => ("Complete", MINT),
+        Phase::Complete => ("Source ready", MINT),
         Phase::Failed => ("Failed", RED),
         Phase::Cancelled => ("Cancelled", MUTED),
     }
@@ -219,7 +219,11 @@ impl Desk {
         let mut open = None;
         let mut cancel = None;
         for run in runs {
-            let (state, c) = phase(run.phase);
+            let (state, c) = if self.net.stale(run.id) {
+                ("Needs revision", AMBER)
+            } else {
+                phase(run.phase)
+            };
             ui.separator();
             ui.push_id(run.id, |ui| {
                 ui.horizontal(|ui| {
