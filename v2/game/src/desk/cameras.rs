@@ -15,6 +15,27 @@ pub(super) struct Cameras {
     pub explicit: bool,
 }
 
+// Use the spare width of a landscape viewport before sacrificing scale.
+// The diamond's sloping edge keeps more room than a rectangular sidebar.
+fn clear_radar(view: &mut View, diagram: &station::Diagram, s: f32) {
+    let Some(radar) = panels::radar_rect(view.area, s) else {
+        return;
+    };
+    let center = radar.center();
+    let mut need = 0_f32;
+    let mut room = view.area.width() * 0.12;
+    for node in &diagram.nodes {
+        let mut r = view.rect(node);
+        r.max.y += 29. * s;
+        room = room.min(r.left() - view.area.left() - 30. * s);
+        let dy = (center.y - r.y_range().clamp(center.y)).abs();
+        if dy < radar.height() * 0.5 + 15. * s {
+            need = need.max(r.right() + 19. * s - radar.left() - dy);
+        }
+    }
+    view.center.x += need.min(room.max(0.)) / view.scale;
+}
+
 impl Desk {
     pub(super) fn reveal(&mut self, r: Rect) {
         if !self.view.area.contains_rect(r) {
@@ -65,12 +86,14 @@ impl Desk {
             self.view.area = area.shrink2(pad);
             self.view.fit(page);
             self.view.area = area;
-            camera.automatic = if camera.explicit {
-                None
-            } else {
+            if !camera.explicit {
                 self.view.scale = self.view.scale.min(1.25);
-                Some(Pose(self.view.center, self.view.scale))
-            };
+            }
+            if !self.panels.quiet {
+                clear_radar(&mut self.view, page, s);
+            }
+            camera.automatic =
+                (!camera.explicit).then_some(Pose(self.view.center, self.view.scale));
             camera.explicit = false;
             camera.refit = false;
         }
@@ -80,6 +103,29 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starter_hulls_and_their_tags_clear_the_radar() {
+        let mut d = Desk::default();
+        for (w, h) in [(1280., 720.), (1520., 872.), (1707., 960.)] {
+            let screen = rect(0., 0., w, h);
+            d.panels.width = w;
+            let scale = d.panels.scale();
+            d.frame_page(screen);
+            assert_eq!(screen, d.view.area);
+            let radar = panels::radar_rect(screen, scale).unwrap();
+            for n in &d.book.page().nodes {
+                let mut r = d.view.rect(n);
+                r.max.y += 29. * scale;
+                let gap = (radar.center() - r.clamp(radar.center())).abs();
+                assert!(
+                    gap.x + gap.y > radar.width() * 0.5 + 6.,
+                    "{} at {w}",
+                    n.label
+                );
+            }
+        }
+    }
 
     #[test]
     fn user_view_survives_tab_switch_resize_and_remote_edits() {

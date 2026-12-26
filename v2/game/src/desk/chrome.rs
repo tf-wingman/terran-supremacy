@@ -317,9 +317,9 @@ impl Desk {
 
     fn navigation(&mut self, ui: &mut Ui, full: Rect, s: f32) {
         let (w, h) = (full.width(), full.height());
-        let dim = ((h * 0.30).min(w * 0.192)).clamp(135., 251. * s);
-        let r = rect(w - dim - 31. * s, h - dim - 20. * s, dim, dim);
-        if w > 700. && h > 460. && !self.panels.visible(Side::Inspector) {
+        if let Some(r) = panels::radar_rect(full, s)
+            && !self.panels.visible(Side::Inspector)
+        {
             self.panels.radar = Some(r);
             if radar::radar(
                 ui,

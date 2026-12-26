@@ -18,6 +18,19 @@ pub(super) struct Panels {
     pub general: bool,
 }
 
+pub(super) fn radar_rect(view: Rect, s: f32) -> Option<Rect> {
+    if view.width() <= 700. || view.height() <= 460. {
+        return None;
+    }
+    let dim = (view.height() * 0.285)
+        .min(view.width() * 0.182)
+        .clamp(135., 244. * s);
+    Some(Rect::from_min_size(
+        view.right_bottom() - vec2(dim + 34. * s, dim + 20. * s),
+        Vec2::splat(dim),
+    ))
+}
+
 impl Panels {
     pub fn scale(&self) -> f32 {
         (self.width / 1440.).clamp(0.82, 1.12)
