@@ -14,6 +14,7 @@ impl Dialog {
             Self::Help => "Editor controls",
             Self::Settings => "View and sound",
             Self::Discard => "Reload saved diagrams?",
+            Self::Recovery => "Recover unsaved changes",
             Self::Plan => "Create plan",
             Self::Report(_) => "Assignment",
         }
@@ -103,6 +104,43 @@ impl Desk {
                                     Err(s) => self.form_error = s,
                                 }
                             }
+                        }
+                        Dialog::Recovery => {
+                            let offline = self.net.status() == "Offline";
+                            let can_copy = self.net.can_save_conflict_copies(&self.book);
+                            ui.colored_label(AMBER, self.net.status());
+                            if can_copy {
+                                ui.label("Keep both versions. Every changed project in this window gets a new copy. The host keeps the originals, assignments and releases. This clears this window’s undo history.");
+                                if ui.button("Keep local copies").clicked() {
+                                    self.gesture.cancel(&mut self.book);
+                                    match self.net.save_conflict_copies(&mut self.book) {
+                                        Ok(count) => {
+                                            self.tool = Tool::Select;
+                                            self.panels.close();
+                                            self.audio.cue(Cue::Confirm);
+                                            self.show_notice(format!("Saving {} as local copies. Check for Saved on the ribbon.", quantity(count, "project")));
+                                            close = true;
+                                        }
+                                        Err(error) => self.form_error = error,
+                                    }
+                                }
+                                ui.separator();
+                            } else if offline {
+                                ui.label("The host is offline. Keep this window open while it reconnects. You can export the current project at any time.");
+                            } else if self.recovery_needed() {
+                                ui.label("Export each edited project before reloading. Use Import to add a saved copy to the library.");
+                            } else {
+                                ui.label("The host connection has recovered. Check the save indicator before closing this window.");
+                            }
+                            ui.label(&self.book.project().name);
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.button("Export project JSON").clicked() {
+                                    action = Some(Act::Export(Format::Json));
+                                }
+                                if !offline && self.recovery_needed() && ui.button("Reload from host…").clicked() {
+                                    action = Some(Act::Reload);
+                                }
+                            });
                         }
                         Dialog::Discard => {
                             ui.label("Reloading discards unsaved changes in this window. Export a copy first if you need to keep them.");

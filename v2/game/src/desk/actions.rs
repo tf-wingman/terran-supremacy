@@ -34,6 +34,7 @@ pub(super) enum Dialog {
     Name(Name),
     Delete(bool),
     Discard,
+    Recovery,
     Plan,
     Report(KeyId),
     Inventory,
@@ -67,6 +68,7 @@ pub(super) enum Act {
     Export(Format),
     Import,
     Reload,
+    Recover,
     Undo,
     Redo,
     Cut,
@@ -187,6 +189,7 @@ impl Desk {
             Inventory => self.dialog(Dialog::Inventory),
             Import => self.transfer.import(),
             Export(format) => self.transfer.export(book.project(), book.page(), format),
+            Recover => self.dialog(Dialog::Recovery),
             Reload => {
                 if self.net.synced(book) {
                     self.net.reload()

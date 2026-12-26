@@ -95,6 +95,10 @@ impl Desk {
                     r("Projects and diagrams", Inventory, "Ctrl+K"),
                     r("Import file…", Import, "Ctrl+O").group(),
                 ];
+                if self.recovery_needed() {
+                    rows[0].separate = true;
+                    rows.insert(0, r("Recover unsaved changes", Recover, ""));
+                }
                 rows.extend(exports());
                 rows.extend([
                     r("Rename project", RenameProject, "").group(),

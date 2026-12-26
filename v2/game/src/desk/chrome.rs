@@ -86,6 +86,10 @@ impl Desk {
         self.captain(ui, full, s);
     }
 
+    pub(super) fn recovery_needed(&self) -> bool {
+        matches!(self.net.status(), "Conflict" | "Save failed" | "Offline")
+    }
+
     fn ribbon(&mut self, ui: &mut Ui, w: f32, s: f32) {
         let p = ui.painter().clone();
         let span = w / s;
@@ -218,7 +222,11 @@ impl Desk {
             (
                 Icon::Save,
                 status.to_string(),
-                "Host synchronization",
+                if self.recovery_needed() {
+                    "Recover unsaved changes"
+                } else {
+                    "Host synchronization"
+                },
                 state,
                 4,
             ),
@@ -258,7 +266,8 @@ impl Desk {
                     1 => self.act(Act::Tool(Tool::Connect)),
                     2 => self.inspect(Panel::Properties),
                     3 => self.toggle_menu(Menu::Pages, r.left_bottom()),
-                    _ => self.toggle_menu(Menu::Project, r.left_bottom()),
+                    _ if self.recovery_needed() => self.act(Act::Recover),
+                    _ => self.toggle_menu(Menu::File, r.left_bottom()),
                 }
             }
             x += width;

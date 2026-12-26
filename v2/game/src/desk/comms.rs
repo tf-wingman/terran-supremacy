@@ -216,7 +216,13 @@ impl Desk {
         if self.gesture.active()
             || matches!(
                 self.dialog,
-                Some(Dialog::Delete(_) | Dialog::Discard | Dialog::Name(_) | Dialog::Plan)
+                Some(
+                    Dialog::Delete(_)
+                        | Dialog::Discard
+                        | Dialog::Recovery
+                        | Dialog::Name(_)
+                        | Dialog::Plan
+                )
             )
         {
             return Err("The operator is editing. Wait until they finish.".into());
@@ -401,9 +407,17 @@ mod tests {
             .unwrap();
         assert!(desk.view.flat);
         assert!(desk.command("c", "approve", json!({})).is_err());
+        desk.act(Act::Recover);
+        assert!(desk.dialog == Some(Dialog::Recovery));
+        assert!(
+            desk.command("d", "add_node", json!({"kind":"Server","label":"Another"}))
+                .is_err()
+        );
+        desk.act(Act::Reload);
+        assert!(desk.dialog == Some(Dialog::Discard));
         desk.dialog(Dialog::Delete(false));
         assert!(
-            desk.command("d", "edit", json!({"action":"delete"}))
+            desk.command("e", "edit", json!({"action":"delete"}))
                 .is_err()
         );
         assert_eq!(desk.book.page().nodes.len(), n + 1);
