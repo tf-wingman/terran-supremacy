@@ -318,6 +318,12 @@ impl Desk {
             .filter(|q| !blocked && area.contains(*q))
             .and_then(|pt| self.view.hit(self.book.page(), pt));
         let p = ui.painter().with_clip_rect(area);
+        let inspected = if self.panel == Panel::Properties && self.panels.visible(Side::Inspector) {
+            self.book.single()
+        } else {
+            None
+        };
+        self.view.note_context(inspected, &self.panels.hits);
         self.view.draw(
             &p,
             self.art.as_ref().unwrap(),
