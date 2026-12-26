@@ -67,12 +67,39 @@ elif [[ $mode == native ]]; then
     [[ -x $bin/editor ]] || terran_fail "Missing native editor at $bin/editor."
 fi
 
-terran_ready() {
+terran_probe() {
     local body
     body=$(curl -q --noproxy '*' --silent --max-time 1 --max-filesize 4096 \
         --write-out '%{http_code}' "$url/api/health") || return 1
-    [[ $body == *200 && ${body//[[:space:]]/} == *\"version\":\"$version\"* ]] \
+    health=${body//[[:space:]]/}
+}
+
+terran_ready() {
+    terran_probe || return 1
+    [[ $health == *200 && $health == *\"version\":\"$version\"* ]] \
         || terran_fail "Incompatible service on $url/. Choose a different TERRAN_PORT."
+}
+
+# Probe only after the last native client closes. Release the lease between
+# probes so another editor can reconnect, including to cancel an active job.
+terran_wait_for_idle() {
+    local notified=false initial=$health
+    while kill -0 "$server" 2>/dev/null; do
+        flock -x -w 0.3 8 || continue
+        # Older prebuilt servers do not report worker activity at startup.
+        if [[ $initial != *'"workers_active":'* ]]; then return 0; fi
+        if terran_probe && [[ $health == *200 && $health == *'"workers_active":false'* ]]; then
+            return 0  # Keep the exclusive lease through shutdown.
+        fi
+        flock -u 8
+        if [[ $notified == false ]]; then
+            echo 'Waiting for local agents. Reopen with scripts/play or press Ctrl+C to stop the service.'
+            notified=true
+        fi
+        sleep 1
+    done
+    wait "$server" || true
+    server=
 }
 
 terran_stop_process() {
@@ -147,9 +174,7 @@ if [[ $mode == native ]]; then
     result=0
     wait "$editor" || result=$?
     editor=
-    if [[ -n $server ]]; then
-        while ! flock -x -w 0.3 8; do kill -0 "$server" 2>/dev/null || break; done
-    fi
+    if [[ -n $server ]]; then terran_wait_for_idle; fi
     exit "$result"
 elif [[ -n $server ]]; then
     result=0

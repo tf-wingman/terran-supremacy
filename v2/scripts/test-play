@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Exercise native lease handoff with disposable processes and no real HTTP,
+# PostgreSQL, desktop, or model calls.
+set -euo pipefail
+cd -P -- "$(dirname -- "$0")/.."
+tmp=$(mktemp -d)
+terran_test_cleanup() {
+    local pid
+    for pid in $(jobs -pr); do kill -TERM "$pid" 2>/dev/null || true; done
+    wait || true
+    rm -rf -- "$tmp"
+}
+trap terran_test_cleanup EXIT
+export TERRAN_BIN_DIR=$tmp TERRAN_DATABASE_URL=mock PATH="$tmp:$PATH"
+export XDG_STATE_HOME=$tmp/state TERRAN_PORT=17420 TERRAN_PREVIEW_PORT=17820
+export MOCK_VERSION
+MOCK_VERSION=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
+
+cat > "$tmp/terran-server" <<'EOF'
+#!/usr/bin/env bash
+echo "$$" > "$CASE/host"
+echo start >> "$CASE/starts"
+exec sleep 90
+EOF
+cat > "$tmp/editor" <<'EOF'
+#!/usr/bin/env bash
+touch "$CASE/$CLIENT.started"
+until [[ -e $CASE/$CLIENT.close ]]; do sleep 0.05; done
+exit "${CLIENT_STATUS:-0}"
+EOF
+cat > "$tmp/curl" <<'EOF'
+#!/usr/bin/env bash
+[[ ${!#} == "http://127.0.0.1:$TERRAN_PORT/api/health" ]] || exit 1
+[[ -s $CASE/host ]] && kill -0 "$(<"$CASE/host")" 2>/dev/null || exit 7
+state=$(<"$CASE/workers")
+touch "$CASE/poll.$state"
+if [[ $state == outage ]]; then echo '{}503'; exit 0; fi
+printf '{"version": "%s", "workers_active": %s}200' "$MOCK_VERSION" "$state"
+EOF
+chmod +x "$tmp/"{terran-server,editor,curl}
+
+terran_test_wait() {
+    for _ in {1..160}; do
+        if "$@" 2>/dev/null; then return; fi
+        sleep 0.05
+    done
+    cat "$CASE/"*.log >&2
+    printf 'Timed out waiting for %s\n' "$*" >&2
+    exit 1
+}
+terran_test_stopped() { ! kill -0 "$1"; }
+terran_test_exit() {
+    local status=0
+    terran_test_wait terran_test_stopped "$1"
+    wait "$1" || status=$?
+    [[ $status == "$2" ]]
+}
+terran_test_activity() {
+    echo "$1" > "$CASE/new"
+    mv "$CASE/new" "$CASE/workers"
+}
+terran_test_start() {
+    export CASE=$tmp/$1
+    mkdir "$CASE"
+    terran_test_activity false
+    CLIENT=first CLIENT_STATUS=7 scripts/play > "$CASE/first.log" 2>&1 &
+    owner=$!
+    terran_test_wait test -e "$CASE/first.started"
+    host=$(<"$CASE/host")
+    terran_test_activity true
+    touch "$CASE/first.close"
+    terran_test_wait test -e "$CASE/poll.true"
+}
+
+# The final idle response ends an unattended server and keeps the editor's status.
+terran_test_start finished
+terran_test_activity false
+terran_test_exit "$owner" 7
+terran_test_stopped "$host" 2>/dev/null
+
+# An agent accepted after startup keeps the process alive. A failed probe
+# cannot count as completion, and a second editor can take a lease mid-job.
+terran_test_start reconnect
+terran_test_activity outage
+terran_test_wait test -e "$CASE/poll.outage"
+terran_test_activity true
+CLIENT=second scripts/play > "$CASE/second.log" 2>&1 &
+second=$!
+terran_test_wait test -e "$CASE/second.started"
+terran_test_activity false
+sleep 1.2
+kill -0 "$owner" "$host"
+touch "$CASE/second.close"
+terran_test_exit "$second" 0
+terran_test_exit "$owner" 7
+terran_test_stopped "$host" 2>/dev/null
+[[ $(<"$CASE/starts") == start ]]
+
+# A stopped host must not be restarted, and explicit signals still clean up.
+terran_test_start stopped
+kill -TERM "$host"
+terran_test_exit "$owner" 7
+[[ $(<"$CASE/starts") == start ]]
+terran_test_start interrupted
+kill -TERM "$owner"
+terran_test_exit "$owner" 143
+terran_test_stopped "$host" 2>/dev/null
+
+# Clients attached to a preexisting host have no say in its lifetime.
+export CASE=$tmp/external
+mkdir "$CASE"
+terran_test_activity true
+sleep 90 &
+external=$!
+echo "$external" > "$CASE/host"
+touch "$CASE/third.close"
+CLIENT=third scripts/play > "$CASE/third.log" 2>&1 &
+third=$!
+terran_test_exit "$third" 0
+kill -0 "$external"
+echo 'Native launcher lifetime checks passed.'
