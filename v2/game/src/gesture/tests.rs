@@ -4,7 +4,7 @@ use bevy_egui::egui::{
     PointerButton::{Middle, Primary, Secondary},
     RawInput, vec2,
 };
-use station::{Library, Project};
+use station::{Library, Port, Project};
 
 struct Canvas {
     ctx: Context,
@@ -185,6 +185,9 @@ fn click_pair_and_drag_both_create_one_connector() {
     );
     assert_eq!(c.book.serial, 2);
     assert_eq!(c.book.page().links[1].to, c.id(2));
+    for edge in &c.book.page().links {
+        assert_eq!((edge.from_port, edge.to_port), (None, None));
+    }
     c.book.undo(false).unwrap();
     assert_eq!(c.book.page().links.len(), 1);
 }
@@ -240,9 +243,39 @@ fn side_port_starts_connection_with_select_tool() {
     assert_eq!(c.rect(0), original);
     assert_eq!(c.book.page().links[0].from, c.id(0));
     assert_eq!(c.book.page().links[0].to, c.id(1));
+    assert_eq!(c.book.page().links[0].from_port, Some(Port::Right));
+    assert_eq!(c.book.page().links[0].to_port, Some(Port::Left));
     c.click(c.rect(1).center_top());
     assert_eq!(c.tool, Tool::Connect);
     assert_eq!(c.click(c.rect(2).center()), [Event::Connected]);
+    assert_eq!(c.book.page().links[1].from_port, Some(Port::Top));
+    assert_eq!(c.book.page().links[1].to_port, None);
+}
+
+#[test]
+fn connect_tool_retains_both_sides_across_zoom_and_click_or_drag() {
+    for (index, source) in Port::ALL.into_iter().enumerate() {
+        for drag in [false, true] {
+            let mut c = Canvas::new();
+            c.tool = Tool::Connect;
+            let start = c.view.ports(&c.book.page().nodes[0])[index];
+            if !drag {
+                c.click(start);
+                c.view.zoom(1.3, c.view.area.center());
+            }
+            let j = (index + 1) % 4;
+            let end = c.view.ports(&c.book.page().nodes[1])[j];
+            let events = if drag {
+                c.drag(start, end)
+            } else {
+                c.click(end)
+            };
+            assert_eq!(events, [Event::Connected]);
+            let e = &c.book.page().links[0];
+            assert_eq!(e.from_port, Some(source));
+            assert_eq!(e.to_port, Some(Port::ALL[j]));
+        }
+    }
 }
 
 #[test]
@@ -327,6 +360,45 @@ fn reconnecting_either_end_preserves_connector_identity_and_notes() {
             expected.links[0].to = c.id(2);
         }
         assert_eq!(c.book.page(), &expected);
+        c.book.undo(false).unwrap();
+        assert_eq!(c.book.page(), &original);
+    }
+}
+
+#[test]
+fn rewiring_sets_or_releases_only_the_dragged_anchor() {
+    for source in [true, false] {
+        let mut c = Canvas::with_link();
+        let edge = &mut c.book.page_mut().links[0];
+        edge.from_port = Some(Port::Right);
+        edge.to_port = Some(Port::Left);
+        let original = c.book.page().clone();
+        let start = if source {
+            c.rect(0).right_center()
+        } else {
+            c.rect(1).left_center()
+        };
+        let next = c.rect(2).center_top();
+        assert_eq!(c.drag(start, next), [Event::Connected]);
+        let e = &c.book.page().links[0];
+        let expected = if source {
+            (Port::Top, Port::Left)
+        } else {
+            (Port::Right, Port::Top)
+        };
+        assert_eq!(
+            (e.from_port, e.to_port),
+            (Some(expected.0), Some(expected.1))
+        );
+        assert_eq!(c.drag(next, c.rect(2).center()), [Event::Connected]);
+        let e = &c.book.page().links[0];
+        let expected = if source {
+            (None, Some(Port::Left))
+        } else {
+            (Some(Port::Right), None)
+        };
+        assert_eq!((e.from_port, e.to_port), expected);
+        c.book.undo(false).unwrap();
         c.book.undo(false).unwrap();
         assert_eq!(c.book.page(), &original);
     }

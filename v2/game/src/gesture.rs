@@ -14,7 +14,7 @@ use station::{Id, Kind, Link, Node, geometry};
 mod guides;
 mod handles;
 use guides::Translation;
-use handles::{Corner, EdgeHandles, Endpoint, Handle};
+use handles::{Anchor, Corner, EdgeHandles, Endpoint, Handle};
 
 #[cfg(test)]
 mod tests;
@@ -42,7 +42,7 @@ pub enum Event {
 #[derive(Default)]
 pub struct Gesture {
     drag: Option<Drag>,
-    source: Option<Id>,
+    source: Option<Anchor>,
     last_click: Option<Id>,
 }
 
@@ -58,10 +58,7 @@ enum Action {
     Marquee {
         additive: bool,
     },
-    Connect {
-        source: Id,
-        port: Option<Pos2>,
-    },
+    Connect(Anchor),
     Reconnect(Endpoint),
     Edit {
         before: Snapshot,
@@ -118,7 +115,11 @@ impl Gesture {
                 i.focused,
             )
         });
-        if *tool != Tool::Connect || self.source.is_some_and(|id| book.page().node(id).is_none()) {
+        if *tool != Tool::Connect
+            || self
+                .source
+                .is_some_and(|a| book.page().node(a.node).is_none())
+        {
             self.source = None;
         }
         // A controller disconnect synthesizes a release, then PointerGone.
@@ -246,7 +247,7 @@ impl Gesture {
             }
             events.push(Event::Context(point));
         } else if response.clicked() && !hand {
-            if !additive && *tool == Tool::Select && matches!(handle, Some(Handle::Port { .. })) {
+            if !additive && *tool == Tool::Select && matches!(handle, Some(Handle::Port(_))) {
                 *tool = Tool::Connect;
             }
             let rename = response.double_clicked() && self.last_click == hit && !additive;
@@ -265,12 +266,13 @@ impl Gesture {
                 Tool::Connect => {
                     if let Err(e) = book.writable() {
                         events.push(Event::Error(e));
-                    } else if let Some(target) = hit.filter(|&i| book.page().node(i).is_some()) {
+                    } else if let Some(node) = hit.and_then(|id| book.page().node(id)) {
+                        let target = Anchor::at(view, node, point);
                         if let Some(source) = self.source.take() {
                             events.push(connect(book, tool, source, target));
                         } else {
                             self.source = Some(target);
-                            book.select(target, false);
+                            book.select(target.node, false);
                             events.push(Event::Selected);
                         }
                     } else {
@@ -294,7 +296,15 @@ impl Gesture {
             }
         }
         if let Some(source) = self.source {
-            preview(&painter, view, book, source, None, point, false);
+            preview(
+                &painter,
+                view,
+                book,
+                source.node,
+                source.position(view, book),
+                point,
+                false,
+            );
         }
         if !events.is_empty() {
             ui.ctx().request_repaint();
@@ -314,21 +324,18 @@ impl Gesture {
         let hit = view.hit(book.page(), start);
         if tool == Tool::Connect {
             book.writable()?;
-            let source = self
-                .source
-                .take()
-                .or_else(|| hit.filter(|&i| book.page().node(i).is_some()));
-            return Ok(source.map(|source| Action::Connect { source, port: None }));
+            let source = self.source.take().or_else(|| {
+                hit.and_then(|id| book.page().node(id))
+                    .map(|n| Anchor::at(view, n, start))
+            });
+            return Ok(source.map(Action::Connect));
         }
         if tool != Tool::Select {
             return Ok(None);
         }
         if let Some(handle) = Handle::at(view, book, start, hit, edge) {
             return Ok(Some(match handle {
-                Handle::Port { source, port } => Action::Connect {
-                    source,
-                    port: Some(port),
-                },
+                Handle::Port(source) => Action::Connect(source),
                 Handle::Corner(corner) => Action::Edit {
                     before: book.before(),
                     transform: Transform::Resize(corner),
@@ -376,8 +383,16 @@ impl Drag {
                 outline(p, r, BLUE, 0.);
                 CursorIcon::Crosshair
             }
-            Action::Connect { source, port } => {
-                preview(p, view, book, *source, *port, end, false);
+            Action::Connect(source) => {
+                preview(
+                    p,
+                    view,
+                    book,
+                    source.node,
+                    source.position(view, book),
+                    end,
+                    false,
+                );
                 CursorIcon::Crosshair
             }
             Action::Reconnect(e) => {
@@ -411,8 +426,9 @@ impl Drag {
     ) -> Option<Event> {
         let drop_target = |book: &Book| {
             if inside {
-                view.hit(book.page(), end)
-                    .filter(|&i| book.page().node(i).is_some())
+                let id = view.hit(book.page(), end)?;
+                let node = book.page().node(id)?;
+                Some(Anchor::at(view, node, end))
             } else {
                 None
             }
@@ -448,10 +464,10 @@ impl Drag {
                 book.selection = selected;
                 Some(Event::Selected)
             }
-            Action::Connect { source, .. } => {
-                drop_target(book).map(|id| connect(book, tool, source, id))
+            Action::Connect(source) => {
+                drop_target(book).map(|target| connect(book, tool, source, target))
             }
-            Action::Reconnect(e) => drop_target(book).map(|id| e.reconnect(book, id)),
+            Action::Reconnect(e) => drop_target(book).map(|target| e.reconnect(book, target)),
             // Returning to the press point should leave automatic routing intact.
             Action::Edit { before, .. } if self.start.distance(end) < 0.5 => {
                 book.restore(before);
@@ -465,11 +481,14 @@ impl Drag {
     }
 }
 
-fn connect(book: &mut Book, tool: &mut Tool, source: Id, target: Id) -> Event {
-    if source == target {
+fn connect(book: &mut Book, tool: &mut Tool, source: Anchor, target: Anchor) -> Event {
+    if source.node == target.node {
         return Event::Error("Choose a different destination node.".into());
     }
-    match book.connect(Link::new(source, target)) {
+    let mut link = Link::new(source.node, target.node);
+    link.from_port = source.port;
+    link.to_port = target.port;
+    match book.connect(link) {
         Ok(()) => {
             *tool = Tool::Select;
             Event::Connected

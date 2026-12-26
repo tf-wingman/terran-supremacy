@@ -1,11 +1,45 @@
 use super::{Book, Event, View, snap_drag};
 use crate::art::{BLUE, DEEP, MINT};
 use bevy_egui::egui::{CursorIcon, Painter, Pos2, Stroke, Vec2, pos2, vec2};
-use station::{Id, geometry};
+use station::{Id, Link, Node, Port, geometry};
+
+/// Keep the selected side in graph coordinates, including between two clicks
+/// separated by a pan or zoom. Clicking the body leaves routing automatic.
+#[derive(Clone, Copy)]
+pub(super) struct Anchor {
+    pub node: Id,
+    pub port: Option<Port>,
+}
+
+impl Anchor {
+    pub(super) fn at(view: &View, node: &Node, point: Pos2) -> Self {
+        // At overview zoom the body must still be draggable between handles.
+        let radius = (view.rect(node).size().min_elem() * 0.3).min(8.);
+        let port = Port::ALL
+            .into_iter()
+            .zip(view.ports(node))
+            .find(|(_, p)| point.distance(*p) <= radius)
+            .map(|(port, _)| port);
+        Self {
+            node: node.id,
+            port,
+        }
+    }
+
+    pub(super) fn position(self, view: &View, book: &Book) -> Option<Pos2> {
+        let port = self.port?;
+        let node = book.page().node(self.node)?;
+        Port::ALL
+            .into_iter()
+            .zip(view.ports(node))
+            .find(|(p, _)| *p == port)
+            .map(|(_, pos)| pos)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Handle {
-    Port { source: Id, port: Pos2 },
+    Port(Anchor),
     Corner(Corner),
     Endpoint(Endpoint),
     Bend { edge: Id, anchor: Pos2 },
@@ -30,9 +64,8 @@ impl Handle {
         }
         let node = page.node(hit?)?;
         let r = view.rect(node);
-        // At overview zoom the body must still be draggable between handles.
-        let radius = (r.size().min_elem() * 0.3).min(8.);
         if !node.locked && book.selection.contains(&node.id) {
+            let radius = (r.size().min_elem() * 0.3).min(8.);
             for corner in [r.min, r.max, r.right_top(), r.left_bottom()] {
                 if point.distance(corner) <= radius {
                     let offset = (corner - r.center()) / view.scale;
@@ -45,18 +78,13 @@ impl Handle {
                 }
             }
         }
-        view.ports(node)
-            .into_iter()
-            .find(|port| point.distance(*port) <= radius)
-            .map(|port| Self::Port {
-                source: node.id,
-                port,
-            })
+        let anchor = Anchor::at(view, node, point);
+        anchor.port.map(|_| Self::Port(anchor))
     }
 
     pub(super) fn cursor(self) -> CursorIcon {
         match self {
-            Self::Port { .. } | Self::Endpoint(_) => CursorIcon::Crosshair,
+            Self::Port(_) | Self::Endpoint(_) => CursorIcon::Crosshair,
             Self::Corner(corner) => corner.cursor(),
             Self::Bend { .. } => CursorIcon::Grab,
         }
@@ -128,8 +156,18 @@ pub(super) struct Endpoint {
 }
 
 impl Endpoint {
-    pub(super) fn reconnect(self, book: &mut Book, target: Id) -> Event {
-        if self.other == target {
+    pub(super) fn attach(self, edge: &mut Link, target: Anchor) {
+        if self.source {
+            edge.from = target.node;
+            edge.from_port = target.port;
+        } else {
+            edge.to = target.node;
+            edge.to_port = target.port;
+        }
+    }
+
+    pub(super) fn reconnect(self, book: &mut Book, target: Anchor) -> Event {
+        if self.other == target.node {
             return Event::Error("Choose a different destination node.".into());
         }
         if book.page().locked(self.edge) {
@@ -137,11 +175,7 @@ impl Endpoint {
         }
         match book.edit(|b| {
             if let Some(edge) = b.page_mut().links.iter_mut().find(|e| e.id == self.edge) {
-                if self.source {
-                    edge.from = target;
-                } else {
-                    edge.to = target;
-                }
+                self.attach(edge, target);
             }
         }) {
             Ok(()) => Event::Connected,
