@@ -2,7 +2,11 @@
 //! geometry, labels, page links or connector endpoints in the editable file.
 //! File format reference: https://www.drawio.com/docs/reference/file-format/
 mod docs;
+mod read;
+#[cfg(test)]
+mod read_tests;
 pub use docs::markdown;
+pub use read::{fresh_ids, from_drawio};
 
 use crate::{Arrows, Kind, Project, Route};
 use std::fmt::Write;

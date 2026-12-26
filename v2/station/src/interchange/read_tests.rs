@@ -1,0 +1,106 @@
+use super::drawio;
+use super::read::*;
+use crate::{Arrows, Diagram, Kind, Library, Link, Node, Project, Route};
+use base64::{Engine, engine::general_purpose::STANDARD};
+
+#[test]
+fn all_kinds_notes_and_cross_page_links_survive_editable_round_trip() {
+    let mut project = Project::new("Labs <A> & \"B\"");
+    let other = Diagram::new("Storage");
+    let page = &mut project.diagrams[0];
+    page.locked = true;
+    for (i, kind) in Kind::ALL.into_iter().enumerate() {
+        let mut n = Node::new(kind, i as f32 * 159.21, -0.2);
+        n.label = format!("{}\t<alpha> & ☼", kind.name());
+        n.note = "line 1\r\nline 2".into();
+        n.stack = "C++ & Rust".into();
+        n.detail = Some(other.id);
+        n.w = 131.735;
+        n.color = (i % 7) as u8;
+        n.locked = i % 2 == 0;
+        if let Some(from) = page.nodes.last() {
+            let mut edge = Link::new(from.id, n.id);
+            edge.label = "SELECT <all>".into();
+            edge.note = "Items\nOnly".into();
+            edge.arrows = [Arrows::Forward, Arrows::Both, Arrows::None][i % 3];
+            edge.route = [Route::Direct, Route::Orthogonal, Route::Curve][i % 3];
+            edge.bend = Some([100., -25.]);
+            edge.locked = i % 2 == 1;
+            edge.color = n.color;
+            page.links.push(edge);
+        }
+        page.nodes.push(n);
+    }
+    project.diagrams.push(other);
+    let mut copy = from_drawio(&drawio(&project)).unwrap();
+    assert_eq!(copy, project);
+    fresh_ids(&mut copy);
+    Library {
+        revision: 0,
+        projects: vec![project, copy],
+    }
+    .validate()
+    .unwrap();
+}
+
+#[test]
+fn reads_compressed_rich_text_groups_child_labels_and_points() {
+    let model = r#"<mxGraphModel><root>
+      <mxCell id="0"/><mxCell id="1" parent="0"/>
+      <mxCell id="edge" edge="1" source="a" target="b" parent="group"
+              style="startArrow=classic;endArrow=none;edgeStyle=elbowEdgeStyle;">
+        <mxGeometry relative="1"><Array as="points"><mxPoint x="35" y="19"/></Array></mxGeometry>
+      </mxCell>
+      <mxCell id="label" parent="edge" vertex="1" value="read"/>
+      <mxCell id="group" style="group;" parent="1" vertex="1"><mxGeometry x="70" y="30" width="400" height="100"/></mxCell>
+      <object id="a" tooltip="Its note" label="&lt;b&gt;A &amp;amp; B&lt;/b&gt;&lt;br&gt;語" link="data:page/id,p2">
+         <mxCell vertex="1" parent="group" style="ellipse;html=1;"><mxGeometry x="0.5" y="0.25" width="60" height="40" relative="1"><mxPoint x="5" y="4" as="offset"/></mxGeometry></mxCell>
+      </object>
+      <mxCell id="b" vertex="1" parent="group" style="shape=cylinder3;"/>
+    </root></mxGraphModel>"#;
+    let encoded = percent_encoding::utf8_percent_encode(model, percent_encoding::NON_ALPHANUMERIC)
+        .to_string();
+    let compressed = STANDARD.encode(miniz_oxide::deflate::compress_to_vec(encoded.as_bytes(), 5));
+    let s = format!(
+        r#"<mxfile><diagram id="p1" name="Master">{compressed}</diagram>
+    <diagram id="p2"><mxGraphModel><root><mxCell id="0"/></root></mxGraphModel></diagram></mxfile>"#
+    );
+    let p = from_drawio(&s).unwrap();
+    let d = &p.diagrams[0];
+    assert_eq!(d.nodes.len(), 3);
+    let a = &d.nodes[1];
+    assert_eq!((a.kind, a.x, a.y), (Kind::App, 305., 79.));
+    assert_eq!(a.label, "A & B\n語");
+    assert_eq!(a.note, "Its note");
+    assert_eq!(a.detail, Some(p.diagrams[1].id));
+    let edge = &d.links[0];
+    assert_eq!(edge.label, "read");
+    assert_eq!(edge.route, Route::Orthogonal);
+    assert_eq!(edge.bend, Some([105., 49.]));
+    assert_eq!(edge.to, a.id);
+    assert_eq!(d.node(edge.from).unwrap().kind, Kind::Database);
+}
+
+#[test]
+fn bare_models_can_preserve_both_free_endpoints() {
+    let doc = r#"<mxGraphModel><root><mxCell id="line" edge="1">
+      <mxGeometry relative="1"><mxPoint x="1" y="2" as="sourcePoint"/><mxPoint x="6" y="8" as="targetPoint"/></mxGeometry>
+    </mxCell></root></mxGraphModel>"#;
+    let d = from_drawio(doc).unwrap().diagrams.remove(0);
+    assert_eq!((d.nodes.len(), d.links.len()), (2, 1));
+    assert_eq!((d.nodes[0].x, d.nodes[1].y), (1., 8.));
+}
+
+#[test]
+fn rejects_external_entities_broken_graphs_and_cycles() {
+    for input in [
+        r#"<!DOCTYPE mxGraphModel [<!ENTITY x SYSTEM "bad">]><mxGraphModel><root>&x;</root></mxGraphModel>"#,
+        r#"<mxGraphModel><root><mxCell id="a" vertex="1" parent="a"/></root></mxGraphModel>"#,
+        r#"<mxGraphModel><root><mxCell id="x" vertex="1"><mxGeometry y="NaN"/></mxCell></root></mxGraphModel>"#,
+        r#"<mxGraphModel><root><mxCell id="x" edge="1"/></root></mxGraphModel>"#,
+        r#"<mxGraphModel><root><mxCell id="x"/><mxCell id="x"/></root></mxGraphModel>"#,
+        "<mxfile><diagram>bad!</diagram></mxfile>",
+    ] {
+        assert!(from_drawio(input).is_err(), "{input}")
+    }
+}
