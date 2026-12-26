@@ -257,6 +257,11 @@ impl Desk {
             match action {
                 PadAction::Emma => self.toggle_voice(crate::voice::Mode::Emma, ui.ctx()),
                 PadAction::Dictate => self.toggle_voice(crate::voice::Mode::Dictate, ui.ctx()),
+                PadAction::Help => {
+                    if self.dialog.is_none() && self.menu.is_none() && !self.wheel.open() {
+                        self.toggle_menu(Menu::Command, full.min);
+                    }
+                }
                 _ if self.dialog.is_some() || !drawing => continue,
                 PadAction::Fit => self.cameras.explicit = true,
                 PadAction::Zoom(k) => self.view.zoom(k, pad.reticle().unwrap_or(full.center())),
@@ -269,7 +274,6 @@ impl Desk {
                         -1
                     });
                 }
-                PadAction::Help => self.toggle_menu(Menu::Command, full.min),
                 PadAction::Quick => self.launch_wheel(true, pad.reticle().unwrap_or(full.center())),
             }
         }
@@ -288,6 +292,7 @@ impl Desk {
         }
         self.popup(ui.ctx());
         self.dialogs(ui.ctx());
+        pad.deck = matches!(self.menu, Some((Menu::Command, _)));
         if ui.input(|i| i.pointer.any_click()) {
             self.audio.cue(Cue::Select)
         }
