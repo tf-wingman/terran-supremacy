@@ -46,7 +46,9 @@ fn main() {
         .insert_non_send_resource(desk::Desk::default())
         .add_systems(bevy_egui::EguiPrimaryContextPass, desk::frame)
         .add_systems(Startup, |mut commands: Commands| {
-            commands.spawn(Camera2d);
+            // The whole map uses egui's single-sample pass. Skip Bevy's
+            // unused 4× scene attachment, which alone costs 127 MiB at 4K.
+            commands.spawn((Camera2d, Msaa::Off));
             #[cfg(target_arch = "wasm32")]
             if let Some(element) = web_sys::window()
                 .and_then(|w| w.document())
