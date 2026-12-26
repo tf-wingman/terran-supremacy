@@ -276,3 +276,89 @@ fn shrinking_nodes_at_overview_zoom_keeps_the_center_draggable() {
     assert_eq!(c.rect(1).center(), a + vec2(20., 0.));
     assert!(c.book.page().links.is_empty());
 }
+
+impl Canvas {
+    fn with_link() -> Self {
+        let mut c = Self::new();
+        let mut edge = Link::new(c.id(0), c.id(1));
+        edge.label = "RPC".into();
+        edge.note = "Use retries".into();
+        c.book.select(edge.id, false);
+        c.book.page_mut().links.push(edge);
+        c
+    }
+
+    fn bend(&self) -> Pos2 {
+        let d = self.book.page();
+        self.view.link_handle(d, &d.links[0]).unwrap()
+    }
+}
+
+#[test]
+fn edge_drag_uses_visible_bend_for_each_route_and_can_be_undone() {
+    use station::Route;
+    for route in [Route::Direct, Route::Curve, Route::Orthogonal] {
+        let mut c = Canvas::with_link();
+        c.book.page_mut().links[0].route = route;
+        let target = c.bend() - vec2(25., 135.);
+        assert_eq!(c.drag(c.bend(), target), [Event::Moved]);
+        assert_eq!(c.bend(), target);
+        assert_eq!(c.book.serial, 1);
+        c.book.undo(false).unwrap();
+        assert_eq!(c.book.page().links[0].bend, None);
+    }
+}
+
+#[test]
+fn reconnecting_either_end_preserves_connector_identity_and_notes() {
+    for source in [true, false] {
+        let mut c = Canvas::with_link();
+        let original = c.book.page().clone();
+        let start = if source {
+            c.rect(0).right_center()
+        } else {
+            c.rect(1).left_center()
+        };
+        assert_eq!(c.drag(start, c.rect(2).center()), [Event::Connected]);
+        let mut expected = original.clone();
+        if source {
+            expected.links[0].from = c.id(2);
+        } else {
+            expected.links[0].to = c.id(2);
+        }
+        assert_eq!(c.book.page(), &expected);
+        c.book.undo(false).unwrap();
+        assert_eq!(c.book.page(), &original);
+    }
+}
+
+#[test]
+fn reconnect_drop_on_empty_space_or_same_node_keeps_the_link() {
+    let mut c = Canvas::with_link();
+    let original = c.book.page().clone();
+    let start = c.rect(0).right_center();
+    assert!(c.drag(start, pos2(100., 130.)).is_empty());
+    assert!(matches!(
+        c.drag(start, c.rect(1).center()).as_slice(),
+        [Event::Error(_)]
+    ));
+    assert_eq!(c.book.page(), &original);
+    assert_eq!(c.book.serial, 0);
+}
+
+#[test]
+fn edge_label_double_click_and_locked_bend() {
+    let mut c = Canvas::with_link();
+    c.click(c.bend());
+    assert_eq!(
+        c.click(c.bend()),
+        [Event::Rename(c.book.page().links[0].id)]
+    );
+    c.book.page_mut().links[0].locked = true;
+    assert!(matches!(
+        c.drag(c.bend(), pos2(150., 135.)).as_slice(),
+        [Event::Error(_)]
+    ));
+    assert_eq!(c.book.page().links[0].bend, None);
+    assert_eq!(c.book.serial, 0);
+}

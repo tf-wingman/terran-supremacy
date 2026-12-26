@@ -9,7 +9,7 @@ use bevy_egui::egui::{CursorIcon, Key, Painter, PointerButton, Pos2, Rect, Sense
 use station::{Id, Kind, Link, Node, geometry};
 
 mod handles;
-use handles::{Corner, Handle};
+use handles::{Corner, EdgeHandles, Endpoint, Handle};
 
 #[cfg(test)]
 mod tests;
@@ -57,6 +57,7 @@ enum Action {
         source: Id,
         port: Option<Pos2>,
     },
+    Reconnect(Endpoint),
     Edit {
         before: Snapshot,
         transform: Transform,
@@ -66,6 +67,7 @@ enum Action {
 enum Transform {
     Move { anchor: Pos2, applied: Vec2 },
     Resize(Corner),
+    Bend { edge: Id, anchor: Pos2 },
 }
 
 impl Gesture {
@@ -139,6 +141,14 @@ impl Gesture {
         };
         let inside = response.contains_pointer() && view.area.contains(point);
         let hand = *tool == Tool::Hand || (space && !ui.ctx().wants_keyboard_input());
+        let edge = if !self.active() && !hand && *tool == Tool::Select {
+            EdgeHandles::new(view, book)
+        } else {
+            None
+        };
+        if let Some(edge) = &edge {
+            edge.paint(&painter);
+        }
         let middle = response.drag_started_by(PointerButton::Middle);
         if (middle || response.drag_started_by(PointerButton::Primary))
             && let Some(start) = origin.filter(|p| view.area.contains(*p))
@@ -149,7 +159,7 @@ impl Gesture {
                     center: view.center,
                 }))
             } else {
-                self.begin(view, book, *tool, start, additive)
+                self.begin(view, book, *tool, start, additive, edge.as_ref())
             };
             match action {
                 Ok(Some(action)) => self.drag = Some(Drag { start, action }),
@@ -184,7 +194,12 @@ impl Gesture {
             ui.ctx().request_repaint();
         }
         let hit = view.hit(book.page(), point);
-        let handle = Handle::at(view, book, point, hit);
+        let handle = Handle::at(view, book, point, hit, edge.as_ref());
+        let hit = match handle {
+            Some(Handle::Endpoint(e)) => Some(e.edge),
+            Some(Handle::Bend { edge, .. }) => Some(edge),
+            _ => hit,
+        };
         let cursor = if hand {
             CursorIcon::Grab
         } else if *tool != Tool::Select {
@@ -255,7 +270,7 @@ impl Gesture {
             }
         }
         if let Some(source) = self.source {
-            preview(&painter, view, book, source, None, point);
+            preview(&painter, view, book, source, None, point, false);
         }
         if !events.is_empty() {
             ui.ctx().request_repaint();
@@ -270,6 +285,7 @@ impl Gesture {
         tool: Tool,
         start: Pos2,
         additive: bool,
+        edge: Option<&EdgeHandles>,
     ) -> Result<Option<Action>, String> {
         let hit = view.hit(book.page(), start);
         if tool == Tool::Connect {
@@ -283,7 +299,7 @@ impl Gesture {
         if tool != Tool::Select {
             return Ok(None);
         }
-        if let Some(handle) = Handle::at(view, book, start, hit) {
+        if let Some(handle) = Handle::at(view, book, start, hit, edge) {
             return Ok(Some(match handle {
                 Handle::Port { source, port } => Action::Connect {
                     source,
@@ -293,6 +309,11 @@ impl Gesture {
                     before: book.before(),
                     transform: Transform::Resize(corner),
                 },
+                Handle::Endpoint(e) => Action::Reconnect(e),
+                Handle::Bend { edge, anchor } => Action::Edit {
+                    before: book.before(),
+                    transform: Transform::Bend { edge, anchor },
+                },
             }));
         }
         let Some(id) = hit else {
@@ -301,21 +322,22 @@ impl Gesture {
         if book.page().locked(id) {
             return Err("Unlock this item before moving it.".into());
         }
-        let Some(node) = book.page().node(id) else {
-            return Ok(None);
+        let transform = if let Some(node) = book.page().node(id) {
+            Transform::Move {
+                anchor: pos2(node.x, node.y),
+                applied: Vec2::ZERO,
+            }
+        } else {
+            Transform::Bend {
+                edge: id,
+                anchor: view.world(start),
+            }
         };
-        let anchor = pos2(node.x, node.y);
         let before = book.before();
         if !book.selection.contains(&id) {
             book.select(id, additive);
         }
-        Ok(Some(Action::Edit {
-            before,
-            transform: Transform::Move {
-                anchor,
-                applied: Vec2::ZERO,
-            },
-        }))
+        Ok(Some(Action::Edit { before, transform }))
     }
 }
 
@@ -334,7 +356,11 @@ impl Drag {
                 CursorIcon::Crosshair
             }
             Action::Connect { source, port } => {
-                preview(p, view, book, *source, *port, end);
+                preview(p, view, book, *source, *port, end, false);
+                CursorIcon::Crosshair
+            }
+            Action::Reconnect(e) => {
+                preview(p, view, book, e.other, Some(e.port), end, e.source);
                 CursorIcon::Crosshair
             }
             Action::Edit { transform, .. } => match transform {
@@ -348,6 +374,13 @@ impl Drag {
                     CursorIcon::Grabbing
                 }
                 Transform::Resize(corner) => corner.resize(view, book, delta),
+                Transform::Bend { edge, anchor } => {
+                    let q = snap_drag(view, *anchor, delta);
+                    if let Some(e) = book.page_mut().links.iter_mut().find(|e| e.id == *edge) {
+                        e.bend = Some([q.x, q.y]);
+                    }
+                    CursorIcon::Grabbing
+                }
             },
         }
     }
@@ -360,6 +393,14 @@ impl Drag {
         end: Pos2,
         inside: bool,
     ) -> Option<Event> {
+        let drop_target = |book: &Book| {
+            if inside {
+                view.hit(book.page(), end)
+                    .filter(|&i| book.page().node(i).is_some())
+            } else {
+                None
+            }
+        };
         match self.action {
             Action::Pan { .. } => None,
             Action::Marquee { additive } => {
@@ -392,14 +433,9 @@ impl Drag {
                 Some(Event::Selected)
             }
             Action::Connect { source, .. } => {
-                if !inside {
-                    return None;
-                }
-                let target = view
-                    .hit(book.page(), end)
-                    .filter(|&i| book.page().node(i).is_some())?;
-                Some(connect(book, tool, source, target))
+                drop_target(book).map(|id| connect(book, tool, source, id))
             }
+            Action::Reconnect(e) => drop_target(book).map(|id| e.reconnect(book, id)),
             Action::Edit { before, .. } => Some(match book.commit(before) {
                 Ok(()) => Event::Moved,
                 Err(e) => Event::Error(e),
@@ -421,7 +457,15 @@ fn connect(book: &mut Book, tool: &mut Tool, source: Id, target: Id) -> Event {
     }
 }
 
-fn preview(p: &Painter, view: &View, book: &Book, source: Id, port: Option<Pos2>, end: Pos2) {
+fn preview(
+    p: &Painter,
+    view: &View,
+    book: &Book,
+    source: Id,
+    port: Option<Pos2>,
+    end: Pos2,
+    reverse: bool,
+) {
     let d = book.page();
     let Some(n) = d.node(source) else { return };
     let target = view
@@ -441,7 +485,11 @@ fn preview(p: &Painter, view: &View, book: &Book, source: Id, port: Option<Pos2>
             .unwrap()
     });
     line(p, port, end, color, 2.);
-    arrow(p, end, end - port, 10., color);
+    if reverse {
+        arrow(p, port, port - end, 10., color);
+    } else {
+        arrow(p, end, end - port, 10., color);
+    }
 }
 
 // Preserve off-grid coordinates on an untouched axis, including imported diagrams.
