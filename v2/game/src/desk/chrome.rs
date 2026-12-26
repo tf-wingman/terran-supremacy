@@ -37,6 +37,7 @@ impl Desk {
     pub(super) fn hud(&mut self, ui: &mut Ui, full: Rect) {
         self.panels.begin();
         if self.panels.quiet {
+            self.mic_beacon(ui, full, false);
             return;
         }
         let p = ui.painter().clone();

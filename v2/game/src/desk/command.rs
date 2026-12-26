@@ -166,6 +166,7 @@ impl Desk {
                         if hot { WHITE } else { MUTED },
                     );
                 }
+                self.mic_beacon(ui, screen, false);
                 if click.clicked() && pick.is_none() {
                     pick = Some(0)
                 }

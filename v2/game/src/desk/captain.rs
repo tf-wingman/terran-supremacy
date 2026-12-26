@@ -21,7 +21,62 @@ fn overlap(a: Rect, b: Rect) -> f32 {
     if r.is_positive() { r.area() } else { 0. }
 }
 
+/// Use the gap below the fleet ribbon on compact screens. With the
+/// instruments down (or in the command deck), the corner itself is free.
+fn live_mic(
+    mode: Option<Mode>,
+    screen: Rect,
+    ribbon: bool,
+    s: f32,
+) -> Option<(Mode, Rect, &'static str)> {
+    let mode = mode?;
+    let caption = match mode {
+        Mode::Emma => "Stop Emma mic   F4",
+        Mode::Dictate => "Stop dictation   F3",
+        Mode::Text => return None,
+    };
+    let top = if ribbon { 46. } else { 12. };
+    let r = Rect::from_min_size(
+        screen.right_top() + vec2(-176., top) * s,
+        vec2(168., 30.) * s,
+    );
+    Some((mode, r, caption))
+}
+
 impl Desk {
+    pub(super) fn mic_beacon(&mut self, ui: &mut Ui, screen: Rect, ribbon: bool) {
+        let s = self.panels.scale();
+        let Some((mode, r, caption)) = live_mic(self.comms.voice.mode(), screen, ribbon, s) else {
+            return;
+        };
+        // The command deck consumes all input and keeps the previous HUD
+        // hit regions intact for the first frame after it closes.
+        if !matches!(self.menu, Some((Menu::Command, _))) {
+            self.panels.claim(r);
+        }
+        let hit = target(ui, r, "stop active microphone", "Stop microphone");
+        let p = ui.painter();
+        blade(p, r, 7. * s, true, hit.hovered());
+        glyph(
+            p,
+            Icon::Stop,
+            r.left_center() + vec2(21., 0.) * s,
+            15. * s,
+            WHITE,
+        );
+        title(
+            p,
+            r.left_center() + vec2(36., 0.) * s,
+            A::LEFT_CENTER,
+            caption,
+            13.5 * s,
+            WHITE,
+        );
+        if hit.clicked() {
+            self.toggle_voice(mode, ui.ctx());
+        }
+    }
+
     pub(super) fn focus_hull(&self) -> Option<Rect> {
         let d = self.book.page();
         let id = self.book.single()?;
@@ -144,6 +199,7 @@ impl Desk {
         let size = vec2(width, portrait * 0.845 + base * s);
         let bounds = screen.shrink2(vec2(9., 7.));
         if small && self.panels.visible(Side::Inspector) || bounds.height() < size.y + 35. {
+            self.mic_beacon(ui, screen, true);
             return;
         }
         let origin = self.captain_site(bounds, size, s);
@@ -399,6 +455,26 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_live_microphones_keep_a_stop_control_above_the_inspector() {
+        let mut panels = panels::Panels::default();
+        for width in [360., 640., 720., 1280.] {
+            let area = rect(0., 0., width, 405.);
+            panels.width = width;
+            let s = panels.scale();
+            for mode in [None, Some(Mode::Text)] {
+                assert!(live_mic(mode, area, false, s).is_none());
+            }
+            for mode in [Mode::Dictate, Mode::Emma] {
+                let (_, badge, _) = live_mic(Some(mode), area, true, s).unwrap();
+                assert!(area.contains_rect(badge));
+                assert!(badge.top() > 44. * s && badge.bottom() < 78. * s);
+                let (_, quiet, _) = live_mic(Some(mode), area, false, s).unwrap();
+                assert!(area.contains_rect(quiet) && quiet.top() < badge.top());
+            }
+        }
+    }
+
     #[test]
     fn a_focus_flight_holds_the_current_position_until_arrival() {
         let mut d = Desk::default();
