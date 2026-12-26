@@ -115,6 +115,53 @@ fn obstruction(candidate: Rect, occupied: &[Rect], routes: &[Vec<Pos2>], gap: f3
     overlap
 }
 
+/// Keep labels attached to their owners while panning. Only nudge a tag
+/// when a few points would otherwise be clipped by the viewport.
+fn near_edge(mut tag: Rect, area: Rect) -> Rect {
+    let inside = tag.min.max(area.min).min(area.max - tag.size());
+    let delta = inside - tag.min;
+    if delta.abs().max_elem() <= 10. {
+        tag = tag.translate(delta);
+    }
+    tag
+}
+
+fn clipped_area(tag: Rect, area: Rect) -> f32 {
+    let visible = tag.intersect(area);
+    tag.area()
+        - if visible.is_positive() {
+            visible.area()
+        } else {
+            0.
+        }
+}
+
+/// Preserve a centered call sign. An entry port on the lower edge gets a
+/// clear run to its arrow when the opposite side has enough room.
+fn place_name(
+    below: Rect,
+    node: Rect,
+    area: Rect,
+    occupied: &[Rect],
+    routes: &[Vec<Pos2>],
+) -> Rect {
+    let above = below.translate(vec2(0., 2. * (node.center().y - below.center().y)));
+    let mut best = below;
+    let mut least = f32::MAX;
+    for candidate in [below, above] {
+        let tag = near_edge(candidate, area);
+        let cost = obstruction(tag, occupied, routes, 5.) + clipped_area(tag, area) * 2.;
+        if cost < least {
+            best = tag;
+            least = cost;
+        }
+        if cost == 0. {
+            break;
+        }
+    }
+    best
+}
+
 /// Prefer the midpoint beside the run, then try both sides closer to each
 /// endpoint. In a crowded drawing retain the least obstructed label.
 fn link_caption(
@@ -123,11 +170,20 @@ fn link_caption(
     occupied: &[Rect],
     routes: &[Vec<Pos2>],
     gap: f32,
+    area: Rect,
 ) -> Option<Rect> {
     let mut best = None;
     let mut least_overlap = f32::MAX;
-    for extra in [0., size.y + 4.] {
-        for progress in [0.5, 0.37, 0.63, 0.23, 0.77] {
+    let (offsets, stops): (&[f32], &[f32]) = if area == Rect::EVERYTHING {
+        (&[0., size.y + 4.], &[0.5, 0.37, 0.63, 0.23, 0.77])
+    } else {
+        (
+            &[0., size.y + 4., size.y * 0.75],
+            &[0.5, 0.37, 0.63, 0.23, 0.77, 0.1, 0.9],
+        )
+    };
+    for &extra in offsets {
+        for &progress in stops {
             let (center, dir) = along(path, progress)?;
             let mut normal = dir.rot90();
             if normal.y > 0.5 {
@@ -135,8 +191,9 @@ fn link_caption(
             }
             let offset = normal * (gap + extra + normal.abs().dot(size) * 0.5);
             for pos in [center + offset, center - offset] {
-                let candidate = Rect::from_center_size(pos, size);
-                let overlap = obstruction(candidate, occupied, routes, gap * 0.55);
+                let candidate = near_edge(Rect::from_center_size(pos, size), area);
+                let overlap = obstruction(candidate, occupied, routes, gap * 0.55)
+                    + clipped_area(candidate, area) * 2.;
                 if overlap == 0. {
                     return Some(candidate);
                 }
@@ -451,9 +508,15 @@ impl View {
         d.id.hash(&mut graph);
         (d.locked, self.flat, self.labels).hash(&mut screen);
         let origin = self.at(Pos2::ZERO);
-        [origin.x, origin.y, self.scale]
-            .map(f32::to_bits)
-            .hash(&mut screen);
+        [
+            origin.x,
+            origin.y,
+            self.scale,
+            self.area.width(),
+            self.area.height(),
+        ]
+        .map(f32::to_bits)
+        .hash(&mut screen);
         for n in &d.nodes {
             (n.id, n.kind as u8).hash(&mut graph);
             [n.x, n.y, n.w, n.h].map(f32::to_bits).hash(&mut graph);
@@ -653,7 +716,12 @@ impl View {
             ..
         } = &mut *projection;
         tags.clear();
-        let mut occupied = Vec::new();
+        let field = if self.flat {
+            Rect::EVERYTHING
+        } else {
+            self.area.shrink(3.)
+        };
+        let mut occupied: Vec<_> = d.nodes.iter().map(|n| self.rect(n).expand(6.)).collect();
         let mut captions = HashMap::new();
         let mut hulls = HashMap::new();
         for n in &d.nodes {
@@ -663,8 +731,13 @@ impl View {
                 let depth = if n.kind == Kind::Server { 0.82 } else { 0.6 };
                 hulls.insert(n.id, (r.center(), depth));
             }
-            occupied.push(r.expand(6.));
-            if let Some(tag) = self.node_caption(p, n, d.locked || n.locked, size) {
+            if let Some(mut tag) = self.node_caption(p, n, d.locked || n.locked, size) {
+                if !self.flat && tag.text.is_some() {
+                    let placed = placements
+                        .entry(n.id)
+                        .or_insert_with(|| Some(place_name(tag.rect, r, field, &occupied, paths)));
+                    tag.rect = placed.unwrap_or(tag.rect);
+                }
                 occupied.push(tag.rect.expand(3.));
                 captions.insert(n.id, tag);
             }
@@ -723,7 +796,7 @@ impl View {
                 });
                 let mut tag = Caption::new(text, locked, size, padding);
                 let placed = placements.entry(e.id).or_insert_with(|| {
-                    link_caption(path, tag.rect.size(), &occupied, paths, 9. * size)
+                    link_caption(path, tag.rect.size(), &occupied, paths, 9. * size, field)
                 });
                 if let Some(rect) = *placed {
                     tag.rect = rect;
@@ -952,15 +1025,35 @@ mod tests {
     }
 
     #[test]
+    fn names_clear_vertical_ports_and_respect_sky_edges() {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(400., 510.));
+        let node = Rect::from_center_size(pos2(145., 161.), vec2(47., 34.));
+        let name = Rect::from_center_size(pos2(145., 197.), vec2(80., 21.));
+        let route = vec![node.center_bottom(), pos2(145., 224.)];
+        let above = place_name(name, node, area, &[node], std::slice::from_ref(&route));
+        assert!(above.bottom() + 6. < node.top());
+        assert_eq!(above.center().x, node.center().x);
+        assert!(!crosses(above, &route));
+        // In a crowded graph a neighboring title still takes priority.
+        assert_eq!(place_name(name, node, area, &[above], &[route]), name);
+        let side = name.translate(vec2(-110., 0.));
+        assert_eq!(near_edge(side, area).left(), area.left());
+        let offscreen = side.translate(vec2(-100., 0.));
+        assert_eq!(near_edge(offscreen, area), offscreen);
+    }
+
+    #[test]
     fn captions_leave_midpoint_clear_and_swap_sides_for_adjacent_links() {
         let path = [pos2(50., 100.), pos2(180., 100.)];
         let mid = pos2(115., 100.);
-        let first = link_caption(&path, vec2(70., 23.), &[], &[], 9.).unwrap();
-        let second = link_caption(&path, vec2(65., 25.), &[first.expand(3.)], &[], 9.).unwrap();
+        let area = Rect::EVERYTHING;
+        let first = link_caption(&path, vec2(70., 23.), &[], &[], 9., area).unwrap();
+        let second =
+            link_caption(&path, vec2(65., 25.), &[first.expand(3.)], &[], 9., area).unwrap();
         assert!(first.max.y < mid.y - 6.);
         assert!(second.min.y > mid.y + 6.);
         let routes = [vec![pos2(66., 70.), pos2(170., 85.)]];
-        let alternate = link_caption(&path, vec2(65., 25.), &[], &routes, 9.).unwrap();
+        let alternate = link_caption(&path, vec2(65., 25.), &[], &routes, 9., area).unwrap();
         assert_eq!(alternate, second);
     }
 
