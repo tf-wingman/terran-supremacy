@@ -161,15 +161,29 @@ impl Output {
     fn mix(&self, volume: [f32; 2], listening: bool) {
         let now = self.context.current_time();
         let tail = self.voices.back().map_or(now, |(_, end)| *end);
-        let gain = self.score.gain();
-        let _ = gain.cancel_scheduled_values(now);
-        if listening || tail > now {
-            let _ = gain.set_target_at_time(volume[0] * 0.12, now, 0.025);
+        let impact = self.director.impact_until;
+        // Schedule releases on the audio clock even if the game goes idle.
+        // A fresh packet of speech replaces the previous release time.
+        for (bus, gain) in [self.score.gain(), self.effects.gain()]
+            .into_iter()
+            .enumerate()
+        {
+            let _ = gain.cancel_scheduled_values(now);
+            let mut current = gain.value();
+            let mut schedule = |at| {
+                let target = self.director.targets(volume, listening, at < tail, at)[bus];
+                let time = Director::fade(bus, current, target);
+                let _ = gain.set_target_at_time(target, at, time.into());
+                current = target;
+            };
+            schedule(now);
+            if tail > now {
+                schedule(tail);
+            }
+            if !listening && impact > now.max(tail) {
+                schedule(impact);
+            }
         }
-        if !listening {
-            let _ = gain.set_target_at_time(volume[0], tail.max(now), 0.15);
-        }
-        self.effects.gain().set_value(volume[1]);
     }
 }
 
@@ -250,9 +264,7 @@ impl Audio {
         if output.queue(&self.speech.decode(pcm)).is_err() {
             self.error = Some("Could not play Emma’s audio.");
         }
-        if self.input.is_none() {
-            output.mix(self.volume, false)
-        }
+        output.mix(self.volume, self.input.is_some());
     }
 
     pub fn interrupt(&mut self) {
@@ -320,6 +332,7 @@ impl Audio {
             return;
         }
         let now = output.context.current_time();
+        let impact = output.director.impact_until;
         let mut bank = output.bank.borrow_mut();
         for layer in output.director.trigger(cue, pan, now) {
             let effect = &mut bank[layer.sample as usize];
@@ -328,6 +341,9 @@ impl Audio {
             } else if effect.pending.len() < 8 {
                 effect.pending.push((now, layer));
             }
+        }
+        if output.director.impact_until > impact {
+            output.mix(self.volume, self.input.is_some());
         }
     }
 

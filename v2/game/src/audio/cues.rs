@@ -176,6 +176,38 @@ pub struct Director {
 }
 
 impl Director {
+    /// Mix the two beds underneath the operator, Emma and major station events.
+    /// The strongest duck wins. Stacking all three would silence the score.
+    pub fn targets(
+        &self,
+        [score, fx]: [f32; 2],
+        listening: bool,
+        speaking: bool,
+        now: f64,
+    ) -> [f32; 2] {
+        if speaking {
+            [score * 0.12, fx * 0.32]
+        } else if listening {
+            [score * 0.32, fx * 0.62]
+        } else if fx > 0. && now < self.impact_until {
+            [score * 0.68, fx]
+        } else {
+            [score, fx]
+        }
+    }
+
+    /// Exponential fade time in seconds. Pull back promptly, then recover
+    /// gradually so the music doesn't pump between syllables or clicks.
+    pub fn fade(bus: usize, current: f32, target: f32) -> f32 {
+        if target == 0. {
+            0.007
+        } else if target < current {
+            [0.025, 0.010][bus]
+        } else {
+            [0.22, 0.14][bus]
+        }
+    }
+
     /// Use audio time. A click and the resulting domain action can both be
     /// reported by the editor within the same frame. Play the specific cue.
     pub fn trigger(&mut self, cue: Cue, pan: f32, now: f64) -> impl Iterator<Item = Layer> + use<> {
@@ -201,7 +233,9 @@ impl Director {
                 Cue::Complete | Cue::Alert => 0.31,
                 _ => 0.,
             };
-            self.impact_until = self.impact_until.max(now + hold);
+            if hold > 0. {
+                self.impact_until = self.impact_until.max(now + hold);
+            }
         }
         // Avoid identical transients during repeated tool or wheel movements.
         let speed = [1.018, 1., 0.972, 1.032, 0.989, 1.012, 0.98][self.serial % 7];
@@ -229,6 +263,19 @@ impl Director {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_takes_priority_over_impacts_and_releases_to_the_current_bed() {
+        let mut d = Director::default();
+        let volume = [0.5, 0.5];
+        assert!(d.trigger(Cue::Launch, 0., 1.).count() > 0);
+        assert_eq!(d.targets(volume, true, true, 1.1), [0.06, 0.16]);
+        assert_eq!(d.targets(volume, true, false, 1.2), [0.16, 0.31]);
+        assert_eq!(d.targets(volume, false, false, 1.4), [0.34, 0.5]);
+        assert_eq!(d.targets([0.5, 0.], false, false, 1.5), [0.5, 0.]);
+        assert_eq!(d.targets(volume, false, false, 1.83), volume);
+    }
+
     #[test]
     fn dense_impacts_attenuate_and_recover() {
         let mut d = Director::default();
@@ -251,6 +298,7 @@ mod tests {
         assert_eq!(d.trigger(Cue::Select, 0., 0.07).count(), 0);
         assert_eq!(d.impact_until, 0.43);
     }
+
     #[test]
     fn radial_steps_have_headroom_and_do_not_repeat_identically() {
         let mut d = Director::default();

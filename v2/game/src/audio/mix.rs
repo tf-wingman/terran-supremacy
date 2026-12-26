@@ -114,7 +114,7 @@ pub struct Mixer {
     director: Director,
     score: f64,
     chunk: usize,
-    gain: f32,
+    gains: [f32; 2],
     speech: VecDeque<f32>,
     phase: u32,
     power: f32,
@@ -174,11 +174,22 @@ impl Mixer {
     /// The meter taps speech only. Background audio never moves Emma's lips.
     pub fn frame(&mut self, rate: u32) -> [f32; 2] {
         let dt = 1. / rate as f64;
+        let targets = self.director.targets(
+            self.volume,
+            self.listening,
+            !self.speech.is_empty(),
+            self.clock,
+        );
+        if self.clock == 0. {
+            // Let the first action through even while the score fades in.
+            self.gains[1] = targets[1];
+        }
+        for (bus, target) in targets.into_iter().enumerate() {
+            let gain = &mut self.gains[bus];
+            let time = Director::fade(bus, *gain, target);
+            *gain += (target - *gain) * dt as f32 / time;
+        }
         self.clock += dt;
-        let duck = self.listening || !self.speech.is_empty();
-        let target = self.volume[0] * if duck { 0.12 } else { 1. };
-        let time = if target < self.gain { 0.025 } else { 0.22 };
-        self.gain += (target - self.gain) * dt as f32 / time;
         let voice = self.speech_sample(rate);
         let delta = voice - self.previous;
         let alpha = dt as f32 / 0.012;
@@ -201,8 +212,8 @@ impl Mixer {
                 continue;
             }
             let frame = music.sample(&mut self.score, dt);
-            out[0] += frame[0] * self.gain;
-            out[1] += frame[1] * self.gain;
+            out[0] += frame[0] * self.gains[0];
+            out[1] += frame[1] * self.gains[0];
             break;
         }
         self.voices.retain_mut(|voice| {
@@ -210,7 +221,7 @@ impl Mixer {
                 voice.waiting += dt;
                 return voice.waiting < 0.25;
             };
-            voice.add(clip, &mut out, self.volume[1], dt)
+            voice.add(clip, &mut out, self.gains[1], dt)
         });
         out.map(|s| s.clamp(-1., 1.))
     }
@@ -266,8 +277,39 @@ mod tests {
         for _ in 0..10_000 {
             mixer.frame(48_000);
         }
-        assert!(mixer.frame(48_000)[1] < 0.07);
+        assert!((mixer.frame(48_000)[1] - 0.16).abs() < 0.001);
+        mixer.voice(vec![0.; RATE as usize / 2]);
+        for _ in 0..10_000 {
+            mixer.frame(48_000);
+        }
+        assert!((mixer.frame(48_000)[1] - 0.06).abs() < 0.001);
         assert_eq!(mixer.level(), 0.);
+    }
+
+    #[test]
+    fn impact_ducks_the_score_and_mute_fades_without_a_step() {
+        let mut mixer = Mixer {
+            volume: [1., 1.],
+            gains: [1., 1.],
+            ..Mixer::default()
+        };
+        mixer.cue(Cue::Deploy, 0.);
+        for _ in 0..9_600 {
+            mixer.frame(48_000);
+        }
+        assert!((mixer.gains[0] - 0.68).abs() < 0.001);
+        assert_eq!(mixer.gains[1], 1.);
+        for _ in 0..60_000 {
+            mixer.frame(48_000);
+        }
+        assert!(mixer.gains[0] > 0.99);
+        mixer.volume = [0.; 2];
+        mixer.frame(48_000);
+        assert!(mixer.gains.iter().all(|&gain| gain > 0.98));
+        for _ in 0..3_360 {
+            mixer.frame(48_000);
+        }
+        assert!(mixer.gains.iter().all(|&gain| gain < 0.0001));
     }
 
     #[test]
@@ -323,7 +365,7 @@ mod tests {
         let mut mixer = Mixer {
             music: vec![clip(8192)],
             volume: [1., 0.],
-            gain: 1.,
+            gains: [1., 0.],
             ..Mixer::default()
         };
         assert_eq!(mixer.frame(48_000), [0.25, 0.]);
