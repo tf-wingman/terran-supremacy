@@ -33,6 +33,8 @@ impl Row {
 impl Desk {
     pub(super) fn toggle_menu(&mut self, menu: Menu, anchor: Pos2) {
         self.gesture.cancel(&mut self.book);
+        self.panels.command = 0;
+        self.panels.menu_fresh = true;
         self.menu = if self.menu.is_some_and(|m| m.0 == menu) {
             None
         } else {
@@ -51,7 +53,6 @@ impl Desk {
     }
     fn rows(&self, menu: Menu) -> Vec<Row> {
         use Act::*;
-        use editor::gesture::Tool as T;
         let r = Row::new;
         let lock = if self.selection_locked() {
             "Unlock"
@@ -148,21 +149,7 @@ impl Desk {
                 r("Animation", Motion, "").checked(self.view.motion),
                 r("View and sound…", Settings, "").group(),
             ],
-            Menu::Insert => Kind::ALL
-                .into_iter()
-                .map(|k| {
-                    r(
-                        k.name(),
-                        Tool(T::Place(k)),
-                        match k {
-                            Kind::Text => "T",
-                            Kind::Note => "N",
-                            _ => "",
-                        },
-                    )
-                    .checked(self.tool == T::Place(k))
-                })
-                .collect(),
+            Menu::Command => Vec::new(),
             Menu::Arrange => vec![
                 r("Bring to front", Front, ""),
                 r("Send to back", Back, ""),
@@ -198,6 +185,10 @@ impl Desk {
         let Some((menu, anchor)) = self.menu else {
             return;
         };
+        let fresh = std::mem::take(&mut self.panels.menu_fresh);
+        if menu == Menu::Command {
+            return self.command_deck(ctx);
+        }
         let rows = self.rows(menu);
         let screen = ctx.content_rect().shrink(6.);
         let width = 245.0_f32.min(screen.width() - 18.);
@@ -286,13 +277,15 @@ impl Desk {
             });
         if let Some(action) = selected {
             self.act(action)
-        } else if ctx.input(|i| {
-            i.key_pressed(Key::Escape)
-                || i.pointer.any_pressed()
-                    && i.pointer
-                        .interact_pos()
-                        .is_some_and(|p| !area.response.rect.contains(p))
-        }) {
+        } else if !fresh
+            && ctx.input(|i| {
+                i.key_pressed(Key::Escape)
+                    || i.pointer.any_pressed()
+                        && i.pointer
+                            .interact_pos()
+                            .is_some_and(|p| !area.response.rect.contains(p))
+            })
+        {
             self.menu = None
         }
     }

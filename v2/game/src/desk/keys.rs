@@ -110,14 +110,14 @@ impl Desk {
             self.audio.cue(Cue::Select);
             return;
         }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             if self.panels.quiet {
                 self.panels.quiet = false
             } else if self.tool != Tool::Select {
-                self.tool = Tool::Select;
+                self.act(Act::Tool(Tool::Select));
             } else if !self.panels.close() {
                 if self.book.selection.is_empty() {
-                    self.toggle_menu(Menu::File, pos2(4., 70.));
+                    self.toggle_menu(Menu::Command, pos2(4., 70.));
                 } else {
                     self.book.selection.clear();
                 }

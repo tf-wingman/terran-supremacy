@@ -2,6 +2,7 @@ mod actions;
 mod cameras;
 mod captain;
 mod chrome;
+mod command;
 mod comms;
 mod hangar;
 mod inspector;
@@ -267,13 +268,15 @@ impl Desk {
                         -1
                     });
                 }
-                PadAction::Help => self.act(Act::Help),
+                PadAction::Help => self.toggle_menu(Menu::Command, full.min),
                 PadAction::Quick => self.launch_wheel(true, pad.reticle().unwrap_or(full.center())),
             }
         }
         self.frame_page(full);
         self.canvas(ui, full, blocked);
-        self.hud(ui, full);
+        if !matches!(self.menu, Some((Menu::Command, _))) {
+            self.hud(ui, full);
+        }
         self.notice_banner(ui.painter(), full);
         if self.menu.is_none() && self.dialog.is_none() {
             self.show_wheel(ui.ctx(), pad);

@@ -47,7 +47,7 @@ pub(super) enum Menu {
     Edit,
     View,
     Arrange,
-    Insert,
+    Command,
     Pages,
     Export,
 }

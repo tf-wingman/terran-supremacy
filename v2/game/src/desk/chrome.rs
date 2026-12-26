@@ -105,7 +105,7 @@ impl Desk {
             C::WHITE,
         );
         if resp.clicked() {
-            self.toggle_menu(Menu::File, crest.left_bottom());
+            self.toggle_menu(Menu::Command, crest.left_bottom());
         }
 
         let name = rect(87. * s, 2. * s, (span_left - 91.) * s, 30. * s);

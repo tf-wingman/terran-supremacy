@@ -17,6 +17,8 @@ pub(super) struct Panels {
     pub build: Option<bool>,
     pub general: bool,
     pub mission: Option<bool>,
+    pub command: usize,
+    pub menu_fresh: bool,
 }
 
 pub(super) fn radar_rect(view: Rect, s: f32) -> Option<Rect> {
