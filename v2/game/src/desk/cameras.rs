@@ -1,10 +1,49 @@
 //! Manual diagram views survive navigation, even when it was Emma or undo
 //! that switched pages. Auto framing keeps room to draw on sparse pages.
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Pose(Pos2, f32);
+
+impl Pose {
+    fn read(view: &View) -> Self {
+        Self(view.center, view.scale)
+    }
+
+    fn apply(self, view: &mut View) {
+        (view.center, view.scale) = (self.0, self.1);
+    }
+}
+
+struct Flight {
+    from: Pose,
+    to: Pose,
+    last: Pose,
+    start: f64,
+    duration: f64,
+}
+
+impl Flight {
+    fn pose(&self, now: f64) -> Pose {
+        let t = ((now - self.start) / self.duration).clamp(0., 1.) as f32;
+        if t >= 1. {
+            return self.to;
+        }
+        let t = t * t * (3. - 2. * t);
+        let Pose(a, near) = self.from;
+        let Pose(b, far) = self.to;
+        let scale = near * (far / near).powf(t);
+        // Interpolate apparent position on screen. Simple world-space
+        // interpolation can first push a distant target farther off screen.
+        let pan = if (far - near).abs() < 0.001 {
+            t
+        } else {
+            (scale - near) / (far - near) * (far / scale)
+        };
+        Pose(a.lerp(b, pan), scale)
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Cameras {
@@ -13,6 +52,29 @@ pub(super) struct Cameras {
     automatic: Option<Pose>,
     refit: bool,
     pub explicit: bool,
+    flight: Option<Flight>,
+    focus: Option<(Pose, Pose)>,
+    absorb_press: bool,
+}
+
+impl Cameras {
+    fn go(&mut self, view: &mut View, target: Pose, now: f64) {
+        self.automatic = None;
+        let from = Pose::read(view);
+        self.flight = None;
+        if from == target || !view.motion || view.flat || now <= 0. {
+            target.apply(view);
+            return;
+        }
+        let octaves = (target.1 / from.1).log2().abs().min(3.);
+        self.flight = Some(Flight {
+            from,
+            to: target,
+            last: from,
+            start: now,
+            duration: 0.315 + 0.04 * f64::from(octaves),
+        });
+    }
 }
 
 // Use the spare width of a landscape viewport before sacrificing scale.
@@ -37,6 +99,102 @@ fn clear_radar(view: &mut View, diagram: &station::Diagram, s: f32) {
 }
 
 impl Desk {
+    pub(super) fn flying(&self) -> bool {
+        self.cameras.flight.is_some() || self.cameras.absorb_press
+    }
+
+    /// Focus includes the actual route and its endpoints for selected links.
+    /// A second visit to the same target returns to the previous view.
+    pub(super) fn focus_flight(&mut self) {
+        let area = self.view.area;
+        let page = self.book.page();
+        if !area.is_positive() || self.gesture.active() || self.cameras.page != Some(page.id) {
+            return;
+        }
+        let mut ids: HashSet<_> = self.book.selection.iter().copied().collect();
+        let mut bounds = Rect::NOTHING;
+        for e in &page.links {
+            if ids.contains(&e.id) {
+                ids.extend([e.from, e.to]);
+                for q in station::geometry::path(page, e) {
+                    bounds.extend_with(q.into());
+                }
+            }
+        }
+        for n in &page.nodes {
+            if ids.contains(&n.id) {
+                bounds = bounds.union(Rect::from_center_size(pos2(n.x, n.y), vec2(n.w, n.h)));
+            }
+        }
+        if !bounds.is_positive() {
+            self.show_notice("Select a ship or link to focus");
+            return;
+        }
+        let room = if ids.len() == 1 { 0.48 } else { 0.68 };
+        let scale = (area.size() * room / bounds.size())
+            .min_elem()
+            .clamp(0.08, 3.8);
+        let target = Pose(bounds.center(), scale);
+        let here = Pose::read(&self.view);
+        let camera = &mut self.cameras;
+        if camera.flight.as_ref().is_some_and(|f| f.to == target) {
+            return;
+        }
+        let next = if let Some((last, home)) = camera.focus.take()
+            && last == target
+            && here == target
+        {
+            home
+        } else {
+            camera.focus = Some((target, here));
+            target
+        };
+        camera.go(&mut self.view, next, self.time);
+    }
+
+    /// Called once per input frame before drawing. The first press stops
+    /// movement without placing a pending tool on a passing ship.
+    pub(super) fn flight_controls(&mut self, ctx: &Context) {
+        let (pressed, interrupt, delta) = ctx.input(|i| {
+            let pressed = i.pointer.any_pressed();
+            let interrupt = pressed
+                || i.pointer.any_down()
+                || !i.focused
+                || i.raw_scroll_delta != Vec2::ZERO
+                || i.events.iter().any(|e| matches!(e, Event::Zoom(_)));
+            let drive = |k| matches!(k, Key::W | Key::A | Key::S | Key::D);
+            let key = |k| if i.key_down(k) { 1. } else { 0. };
+            let delta = if !interrupt && !i.modifiers.any() && i.keys_down.iter().all(|&k| drive(k))
+            {
+                vec2(key(Key::D) - key(Key::A), key(Key::S) - key(Key::W)).normalized()
+                    * (i.stable_dt.min(0.05) * 660.)
+            } else {
+                Vec2::ZERO
+            };
+            (pressed, interrupt, delta)
+        });
+        let camera = &mut self.cameras;
+        camera.absorb_press = pressed && camera.flight.is_some();
+        if interrupt || self.gesture.active() {
+            camera.flight = None;
+            return;
+        }
+        if delta != Vec2::ZERO
+            && !ctx.wants_keyboard_input()
+            && self.menu.is_none()
+            && self.dialog.is_none()
+            && !self.wheel.open()
+            && self.view.area.is_positive()
+        {
+            camera.flight = None;
+            self.view.center += delta / self.view.scale;
+            ctx.request_repaint();
+        }
+        if camera.flight.is_some() || camera.explicit {
+            ctx.request_repaint();
+        }
+    }
+
     pub(super) fn reveal(&mut self, r: Rect) {
         if !self.view.area.contains_rect(r) {
             // Respect a manual zoom. Shift the camera only if the object
@@ -53,14 +211,32 @@ impl Desk {
         let s = self.panels.scale();
         let page = self.book.page();
         let camera = &mut self.cameras;
-        let pose = Pose(self.view.center, self.view.scale);
+        let mut pose = Pose::read(&self.view);
         let switched = camera.page != Some(page.id);
         let resized = area.size() != self.view.area.size();
         self.view.area = area;
+        // Radar, controller and wheel movements take precedence over a glide.
+        if let Some(f) = camera.flight.as_mut() {
+            if pose != f.last || self.gesture.active() {
+                camera.flight = None;
+            } else {
+                pose = if switched || self.view.flat || !self.view.motion {
+                    f.to
+                } else {
+                    f.pose(self.time)
+                };
+                pose.apply(&mut self.view);
+                f.last = pose;
+                if pose == f.to {
+                    camera.flight = None;
+                }
+            }
+        }
         if camera.automatic != Some(pose) {
             camera.automatic = None;
         }
         if switched {
+            camera.focus = None;
             if let Some(previous) = camera.page.replace(page.id)
                 && camera.automatic.is_none()
             {
@@ -75,6 +251,10 @@ impl Desk {
             }
         } else if resized && camera.automatic.is_some() {
             camera.refit = true;
+        }
+        // Never change the projection underneath a live drag.
+        if !switched && self.gesture.active() {
+            return;
         }
         if camera.refit || camera.explicit {
             // The map always occupies the window. Frame the ships a little
@@ -92,8 +272,15 @@ impl Desk {
             if !self.panels.quiet {
                 clear_radar(&mut self.view, page, s);
             }
-            camera.automatic =
-                (!camera.explicit).then_some(Pose(self.view.center, self.view.scale));
+            let target = Pose::read(&self.view);
+            camera.focus = None;
+            if camera.explicit && !switched {
+                pose.apply(&mut self.view);
+                camera.go(&mut self.view, target, self.time);
+            } else {
+                camera.flight = None;
+                camera.automatic = (!camera.explicit).then_some(target);
+            }
             camera.explicit = false;
             camera.refit = false;
         }
@@ -103,6 +290,136 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_approaches_screen_center_without_overshoot_then_returns() {
+        let mut d = Desk::default();
+        let area = rect(0., 0., 1280., 720.);
+        d.time = 1.;
+        d.frame_page(area);
+        assert!(!d.flying());
+        d.view.scale = 0.22;
+        d.view.center = pos2(2180., -600.);
+        let home = Pose::read(&d.view);
+        let node = &d.book.page().nodes[2];
+        let destination = pos2(node.x, node.y);
+        let mut last = d.view.at(destination).distance(area.center());
+        d.focus_flight();
+        for frame in 1..=30 {
+            d.time = 1. + f64::from(frame) / 60.;
+            d.frame_page(area);
+            let pose = Pose::read(&d.view);
+            d.frame_page(area);
+            assert_eq!(pose, Pose::read(&d.view));
+            let error = d.view.at(destination).distance(area.center());
+            assert!(error <= last + 0.001);
+            last = error;
+            if frame == 10 {
+                assert!(d.flying() && d.view.scale > home.1);
+            }
+        }
+        assert!(!d.flying());
+        assert_eq!(d.view.center, destination);
+        assert!(d.view.scale > 3.);
+        d.focus_flight();
+        d.time += 0.45;
+        d.frame_page(area);
+        assert_eq!(Pose::read(&d.view), home);
+    }
+
+    #[test]
+    fn fit_interpolates_once_and_manual_changes_win_immediately() {
+        let mut d = Desk::default();
+        let area = rect(0., 0., 1280., 720.);
+        d.time = 1.;
+        d.frame_page(area);
+        d.view.scale = 3.8;
+        d.act(Act::Fit);
+        d.frame_page(area);
+        assert!(d.flying());
+        d.time += 0.18;
+        d.frame_page(area);
+        assert!((1.0..3.8).contains(&d.view.scale));
+        d.view.center += vec2(40., -62.);
+        let manual = Pose::read(&d.view);
+        d.time += 0.3;
+        d.frame_page(area);
+        assert!(!d.flying());
+        assert_eq!(manual, Pose::read(&d.view));
+        for flat in [true, false] {
+            d.view.flat = flat;
+            d.view.motion = flat;
+            d.focus_flight();
+            assert!(!d.flying());
+            d.act(Act::Fit);
+            d.frame_page(area);
+            assert!(!d.flying());
+            assert!(d.view.scale < 1.5);
+        }
+    }
+
+    #[test]
+    fn wasd_respects_chords_editing_and_menus_and_interruption_masks_the_press() {
+        let mut d = Desk::default();
+        let area = rect(0., 0., 1280., 720.);
+        d.time = 1.;
+        d.frame_page(area);
+        let home = d.view.center;
+        let key = |modifiers| Event::Key {
+            key: Key::D,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let input = |d: &mut Desk, event, modifiers, editing| {
+            let _ = Context::default().run(
+                RawInput {
+                    screen_rect: Some(area),
+                    modifiers,
+                    events: vec![event],
+                    ..Default::default()
+                },
+                |ctx| {
+                    if editing {
+                        ctx.memory_mut(|m| m.request_focus(Id::new("note")));
+                    }
+                    d.flight_controls(ctx);
+                },
+            );
+        };
+        input(&mut d, key(Modifiers::COMMAND), Modifiers::COMMAND, false);
+        d.menu = Some((Menu::File, area.center()));
+        input(&mut d, key(Modifiers::NONE), Modifiers::NONE, false);
+        d.menu = None;
+        input(&mut d, key(Modifiers::NONE), Modifiers::NONE, true);
+        assert_eq!(home, d.view.center);
+        input(&mut d, key(Modifiers::NONE), Modifiers::NONE, false);
+        assert!(d.view.center.x > home.x && d.view.center.y == home.y);
+        d.focus_flight();
+        input(&mut d, Event::Zoom(1.2), Modifiers::NONE, false);
+        assert!(!d.flying());
+        d.focus_flight();
+        input(
+            &mut d,
+            Event::PointerButton {
+                pos: area.center(),
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+            Modifiers::NONE,
+            false,
+        );
+        assert!(d.flying() && d.cameras.flight.is_none());
+        input(
+            &mut d,
+            Event::PointerMoved(area.center()),
+            Modifiers::NONE,
+            false,
+        );
+        assert!(!d.flying());
+    }
 
     #[test]
     fn starter_hulls_and_their_tags_clear_the_radar() {
