@@ -2,4 +2,5 @@
 pub mod art;
 pub mod book;
 pub mod canvas;
+pub mod icons;
 pub mod net;
