@@ -1,0 +1,159 @@
+use super::*;
+use Button::*;
+use GamepadAxis::*;
+use egui::pos2;
+
+fn input() -> RawInput {
+    RawInput {
+        screen_rect: Some(Rect::from_min_max(Pos2::ZERO, pos2(1000., 800.))),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn dead_zone_preserves_mouse_then_discrete_steps_and_drag_use_egui() {
+    let mut device = Gamepad::default();
+    let mut pad = Pad::default();
+    let ctx = egui::Context::default();
+    device.analog_mut().set(LeftStickX, 0.08);
+    device.analog_mut().set(LeftZ, -1.);
+    let tick = |p: &mut Gamepad, pad: &mut Pad| {
+        let mut raw = input();
+        pad.update(&ctx, &mut raw, Some((Entity::PLACEHOLDER, p)), 1. / 60.);
+        p.digital_mut().clear();
+        let _ = ctx.run(raw, |_| {});
+    };
+    tick(&mut device, &mut pad);
+    assert!(!pad.active);
+    device.digital_mut().press(DPadUp);
+    tick(&mut device, &mut pad);
+    assert_eq!(ctx.pointer_hover_pos(), Some(pos2(500., 399.)));
+    device.digital_mut().release(DPadUp);
+    device.digital_mut().press(South);
+    tick(&mut device, &mut pad);
+    assert!(ctx.input(|i| i.pointer.primary_pressed()));
+    device.analog_mut().set(LeftStickX, 1.);
+    tick(&mut device, &mut pad);
+    assert!(ctx.input(|i| i.pointer.is_decidedly_dragging()));
+    assert!(ctx.pointer_hover_pos().unwrap().x > 500.);
+    device.digital_mut().release(South);
+    tick(&mut device, &mut pad);
+    assert!(ctx.input(|i| i.pointer.primary_released() && !i.pointer.any_click()));
+}
+
+#[test]
+fn short_taps_and_discrete_actions() {
+    let mut device = Gamepad::default();
+    let mut pad = Pad::default();
+    let ctx = egui::Context::default();
+    for b in [
+        West,
+        East,
+        North,
+        LeftTrigger,
+        RightTrigger,
+        LeftThumb,
+        RightThumb,
+        Start,
+        Select,
+    ] {
+        device.digital_mut().press(b);
+        device.digital_mut().release(b);
+    }
+    let mut raw = input();
+    pad.update(&ctx, &mut raw, Some((Entity::PLACEHOLDER, &device)), 0.01);
+    let _ = ctx.run(raw, |_| {});
+    assert!(ctx.input(|i| i.pointer.secondary_clicked() && i.key_pressed(Key::Escape)));
+    use PadAction::*;
+    assert_eq!(
+        pad.actions,
+        [Quick, Previous, Next, Fit, Dictate, Help, Emma]
+    );
+}
+
+#[test]
+fn losing_gamepad_or_focus_safely_releases_without_confirming() {
+    for disconnected in [true, false] {
+        let mut device = Gamepad::default();
+        let mut pad = Pad::default();
+        let ctx = egui::Context::default();
+        device.digital_mut().press(South);
+        let connected = Some((Entity::PLACEHOLDER, &device));
+        let mut raw = input();
+        pad.update(&ctx, &mut raw, connected, 0.01);
+        let _ = ctx.run(raw, |_| {});
+        assert!(ctx.input(|i| i.pointer.primary_down()));
+        let mut raw = input();
+        raw.focused = disconnected;
+        pad.update(
+            &ctx,
+            &mut raw,
+            if disconnected { None } else { connected },
+            0.01,
+        );
+        let _ = ctx.run(raw, |_| {});
+        assert!(ctx.input(|i| !i.pointer.any_down() && !i.pointer.any_click()));
+        assert!(!pad.active);
+    }
+}
+
+#[test]
+fn pan_zoom_scroll_and_hand_back_to_mouse() {
+    let mut device = Gamepad::default();
+    let mut pad = Pad::default();
+    let ctx = egui::Context::default();
+    device.analog_mut().set(RightStickY, 1.);
+    device.analog_mut().set(RightTrigger2, 0.5);
+    let connected = Some((Entity::PLACEHOLDER, &device));
+    pad.update(&ctx, &mut input(), connected, 0.01);
+    assert!(matches!(pad.actions[..], [PadAction::Zoom(z), PadAction::Pan(_,y)] if z>1. && y<0.));
+    pad.canvas = Some(Rect::NOTHING);
+    let mut raw = input();
+    pad.update(&ctx, &mut raw, connected, 0.01);
+    assert!(matches!(raw.events.last(),Some(Event::MouseWheel{delta,..}) if delta.y>0.));
+    let mouse = pos2(5., 7.);
+    let mut raw = input();
+    raw.events.push(Event::PointerMoved(mouse));
+    pad.update(&ctx, &mut raw, connected, 0.01);
+    let _ = ctx.run(raw, |_| {});
+    assert!(!pad.active);
+    assert_eq!(ctx.pointer_hover_pos(), Some(mouse));
+}
+
+#[test]
+fn plugin_injects_before_egui_and_restores_the_window_cursor() {
+    let mut app = App::new();
+    app.init_resource::<Time<Real>>()
+        .add_plugins(ControllerPlugin)
+        .add_systems(
+            PreUpdate,
+            bevy_egui::begin_pass_system.in_set(EguiPreUpdateSet::BeginPass),
+        )
+        .add_systems(PostUpdate, bevy_egui::end_pass_system);
+    let window = app
+        .world_mut()
+        .spawn((PrimaryWindow, CursorOptions::default()))
+        .id();
+    let view = app
+        .world_mut()
+        .spawn((PrimaryEguiContext, EguiInput(input())))
+        .id();
+    let mut device = Gamepad::default();
+    device.digital_mut().press(South);
+    let id = app.world_mut().spawn(device).id();
+    app.update();
+    assert!(app.world().resource::<Pad>().connected);
+    assert!(!app.world().get::<CursorOptions>(window).unwrap().visible);
+    let mut context = app.world_mut().get_mut::<EguiContext>(view).unwrap();
+    assert!(context.get_mut().input(|i| i.pointer.primary_down()));
+    app.world_mut().despawn(id);
+    app.update();
+    assert!(!app.world().resource::<Pad>().connected);
+    assert!(app.world().get::<CursorOptions>(window).unwrap().visible);
+    let mut context = app.world_mut().get_mut::<EguiContext>(view).unwrap();
+    assert!(
+        !context
+            .get_mut()
+            .input(|i| i.pointer.any_down() || i.pointer.any_click())
+    );
+}
