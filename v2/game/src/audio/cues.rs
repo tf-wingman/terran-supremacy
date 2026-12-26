@@ -1,0 +1,258 @@
+//! A shared cue sheet for CPAL and Web Audio. Each layer crops a recording,
+//! with its own onset, pitch, fader and location across the stereo field.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    Select,
+    Dock,
+    Confirm,
+    Servo,
+    Cancel,
+    Launch,
+    Radial,
+    Step,
+    Deploy,
+    Connect,
+    Assign,
+    Complete,
+    Alert,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sample {
+    Switch,
+    Clamp,
+    Ping,
+    Motor,
+    Chime,
+    Drive,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Layer {
+    pub sample: Sample,
+    pub delay: f64,
+    pub offset: f64,
+    pub duration: f64,
+    pub speed: f64,
+    pub gain: f32,
+    pub pan: f32,
+}
+
+impl Layer {
+    pub const ATTACK: f64 = 0.002;
+
+    pub fn release(self) -> f64 {
+        (self.duration * 0.31).min(0.23)
+    }
+}
+
+// Timing fields are milliseconds. Offset and length refer to the recording,
+// so changing playback speed also stretches the envelope.
+const fn layer(
+    sample: Sample,
+    delay: u16,
+    offset: u16,
+    length: u16,
+    speed: f64,
+    gain: f32,
+    pan: f32,
+) -> Layer {
+    Layer {
+        sample,
+        delay: delay as f64 / 1000.,
+        offset: offset as f64 / 1000.,
+        duration: length as f64 / 1000.,
+        speed,
+        gain,
+        pan,
+    }
+}
+
+impl Cue {
+    fn layers(self) -> &'static [Layer] {
+        use Sample::*;
+        match self {
+            Self::Select => const { &[layer(Switch, 0, 13, 155, 1.0, 0.58, 0.)] },
+            Self::Step => const { &[layer(Switch, 0, 13, 61, 1.17, 0.38, 0.)] },
+            Self::Radial => {
+                const {
+                    &[
+                        layer(Switch, 0, 13, 70, 0.91, 0.46, 0.),
+                        layer(Motor, 4, 38, 193, 1.19, 0.64, -0.15),
+                        layer(Ping, 88, 90, 330, 0.86, 0.59, 0.17),
+                    ]
+                }
+            }
+            Self::Dock => {
+                const {
+                    &[
+                        layer(Switch, 0, 14, 70, 0.8, 0.52, 0.),
+                        layer(Clamp, 3, 116, 665, 1.02, 0.75, 0.),
+                    ]
+                }
+            }
+            Self::Servo => const { &[layer(Motor, 0, 37, 494, 1.04, 0.73, 0.)] },
+            Self::Confirm => const { &[layer(Ping, 0, 8, 558, 1., 1., 0.)] },
+            Self::Cancel => const { &[layer(Chime, 0, 77, 338, 0.92, 0.75, 0.)] },
+            // The engine is wide and right-heavy. Bias the burn left and keep
+            // the immediate switch and clamp on the selected object.
+            Self::Launch => {
+                const {
+                    &[
+                        layer(Switch, 0, 12, 125, 0.88, 0.68, 0.),
+                        layer(Motor, 16, 44, 310, 0.9, 0.45, 0.16),
+                        layer(Drive, 0, 271, 2970, 1., 1., -0.34),
+                    ]
+                }
+            }
+            Self::Deploy => {
+                const {
+                    &[
+                        layer(Motor, 0, 39, 242, 0.93, 0.62, 0.09),
+                        layer(Drive, 1, 323, 1165, 0.9, 0.57, -0.29),
+                        layer(Clamp, 68, 142, 667, 0.88, 0.76, 0.),
+                        layer(Ping, 270, 88, 355, 1.02, 0.74, 0.),
+                    ]
+                }
+            }
+            Self::Connect => {
+                const {
+                    &[
+                        layer(Switch, 0, 13, 85, 0.94, 0.73, -0.18),
+                        layer(Motor, 25, 276, 180, 1.28, 0.55, 0.),
+                        layer(Ping, 105, 82, 394, 1.12, 1., 0.18),
+                    ]
+                }
+            }
+            Self::Assign => {
+                const {
+                    &[
+                        layer(Switch, 0, 13, 136, 1.04, 0.68, 0.),
+                        layer(Ping, 58, 85, 321, 0.82, 0.85, -0.17),
+                        layer(Drive, 28, 368, 1390, 1.19, 0.76, -0.13),
+                    ]
+                }
+            }
+            Self::Complete => {
+                const {
+                    &[
+                        layer(Ping, 0, 8, 380, 0.95, 0.95, -0.21),
+                        layer(Ping, 162, 79, 470, 1.23, 1.08, 0.21),
+                    ]
+                }
+            }
+            Self::Alert => {
+                const {
+                    &[
+                        layer(Chime, 0, 78, 165, 1.08, 0.85, -0.1),
+                        layer(Chime, 144, 78, 349, 0.73, 0.95, 0.1),
+                    ]
+                }
+            }
+        }
+    }
+
+    fn cooldown(self) -> f64 {
+        match self {
+            Self::Step => 0.037,
+            Self::Select => 0.048,
+            Self::Launch | Self::Assign | Self::Complete | Self::Alert => 0.36,
+            Self::Deploy | Self::Dock => 0.135,
+            _ => 0.083,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Director {
+    next: [f64; Cue::Alert as usize + 1],
+    serial: usize,
+    pub impact_until: f64,
+}
+
+impl Director {
+    /// Use audio time. A click and the resulting domain action can both be
+    /// reported by the editor within the same frame. Play the specific cue.
+    pub fn trigger(&mut self, cue: Cue, pan: f32, now: f64) -> impl Iterator<Item = Layer> + use<> {
+        let next = self.next[cue as usize];
+        let mut layers: &[Layer] = &[];
+        if now >= next {
+            self.next[cue as usize] = now + cue.cooldown();
+            self.next[Cue::Select as usize] = self.next[Cue::Select as usize].max(now + 0.032);
+            self.serial = self.serial.wrapping_add(1);
+            layers = cue.layers();
+            let hold = match cue {
+                Cue::Launch => 0.82,
+                Cue::Assign | Cue::Deploy => 0.43,
+                Cue::Complete | Cue::Alert => 0.31,
+                _ => 0.,
+            };
+            self.impact_until = self.impact_until.max(now + hold);
+        }
+        // Avoid identical transients during repeated tool or wheel movements.
+        let speed = [1.018, 1., 0.972, 1.032, 0.989, 1.012, 0.98][self.serial % 7];
+        let burst = if next > 0. && now - next < 0.12 {
+            0.67
+        } else {
+            1.
+        };
+        let location = if pan.is_finite() {
+            pan.clamp(-1., 1.) * 0.62
+        } else {
+            0.
+        };
+        layers.iter().copied().map(move |mut layer| {
+            layer.speed *= speed;
+            layer.duration /= layer.speed;
+            layer.pan = (layer.pan + location).clamp(-0.81, 0.81);
+            layer.gain *= burst * (1. - 0.28 * layer.pan.abs());
+            layer
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_action_beats_the_fallback_click() {
+        let mut d = Director::default();
+        assert_eq!(d.trigger(Cue::Deploy, 0., 0.).count(), 4);
+        assert_eq!(d.trigger(Cue::Select, 0., 0.).count(), 0);
+        assert_eq!(d.trigger(Cue::Deploy, 0., 0.06).count(), 0);
+        assert_eq!(d.trigger(Cue::Select, 0., 0.06).count(), 1);
+        assert_eq!(d.trigger(Cue::Select, 0., 0.07).count(), 0);
+        assert_eq!(d.impact_until, 0.43);
+    }
+    #[test]
+    fn radial_steps_have_headroom_and_do_not_repeat_identically() {
+        let mut d = Director::default();
+        let first = d.trigger(Cue::Step, -1., 0.).next().unwrap();
+        let second = d.trigger(Cue::Step, 1., 0.08).next().unwrap();
+        assert!(first.pan < 0. && second.pan > 0.);
+        assert!(second.gain < first.gain);
+        assert_ne!(first.speed, second.speed);
+        let center = d.trigger(Cue::Step, f32::NAN, 1.).next().unwrap();
+        assert_eq!(center.pan, 0.);
+    }
+
+    #[test]
+    fn each_action_has_an_immediate_attack_and_valid_fades() {
+        use Cue::*;
+        let cues = [
+            Select, Dock, Confirm, Servo, Cancel, Launch, Radial, Step, Deploy, Connect, Assign,
+            Complete, Alert,
+        ];
+        let mut d = Director::default();
+        for (i, cue) in cues.into_iter().enumerate() {
+            let mut layers = d.trigger(cue, 0., i as f64).peekable();
+            assert_eq!(layers.peek().unwrap().delay, 0.);
+            for layer in layers {
+                assert!(layer.duration > Layer::ATTACK + layer.release());
+                assert!(layer.offset >= 0.);
+                assert!(layer.gain > 0. && layer.speed > 0.);
+            }
+        }
+    }
+}
