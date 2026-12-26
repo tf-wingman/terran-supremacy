@@ -109,3 +109,74 @@ async fn release_gets_an_isolated_outer_page_and_no_control_plane_routes() {
         assert_eq!(request.send().await.unwrap().status(), status);
     }
 }
+
+/// Run with cargo test -p terran-server disposable_browser -- --ignored
+#[tokio::test]
+#[ignore = "requires agent-browser and /usr/bin/chromium"]
+async fn disposable_browser_operates_only_the_selected_release() {
+    let (temp, port, project, run) = fixture(
+        r#"<!doctype html>
+        <link rel="stylesheet" href="./assets/site.css">
+        <form id="form">
+          <label>Task<input id="task"></label>
+          <button>Add task</button>
+        </form>
+        <h1 id="summary"></h1>
+        <p id="scope"></p>
+        <script src="./assets/tasks.js"></script>"#,
+    )
+    .await;
+    let script = temp
+        .path()
+        .join(project.to_string())
+        .join(run.to_string())
+        .join("assets/tasks.js");
+    fs::write(script, r#"
+        const report = document.getElementById('scope');
+        report.textContent = getComputedStyle(document.body).color;
+        try { localStorage.setItem('key','demo') } catch { report.textContent += ' storage blocked' }
+        fetch('/api/other').catch(() => { report.textContent += ' network blocked' });
+        document.getElementById('form').onsubmit = event => {
+          event.preventDefault();
+          document.getElementById('summary').textContent = 'Added ' + document.getElementById('task').value;
+        };"#).unwrap();
+    let tree = browse(port, project, run, "open", "", "").await.unwrap();
+    let reference = |name: &str| {
+        let row = tree.lines().find(|line| line.contains(name)).unwrap();
+        let id = row.split_once("ref=").unwrap().1.split(']').next().unwrap();
+        format!("@{id}")
+    };
+    assert!(
+        tree.contains("rgb(0, 0, 128) storage blocked network blocked"),
+        "{tree}"
+    );
+    let field = reference("textbox \"Task\"");
+    let button = reference("button \"Add task\"");
+    assert!(
+        browse(port, project, Id::now_v7(), "snapshot", "", "")
+            .await
+            .is_err()
+    );
+    assert!(
+        browse(port, project, run, "fill", &button, "No")
+            .await
+            .is_err()
+    );
+    browse(port, project, run, "fill", &field, "Check orbit")
+        .await
+        .unwrap();
+    let updated = browse(port, project, run, "click", &button, "")
+        .await
+        .unwrap();
+    let next = browse(port, project, run, "snapshot", "", "")
+        .await
+        .unwrap();
+    browse(port, project, run, "close", "", "").await.unwrap();
+    assert!(updated.contains("Added Check orbit"), "{updated}");
+    assert!(next.contains("Added Check orbit"), "{next}");
+    assert!(
+        browse(port, project, run, "snapshot", "", "")
+            .await
+            .is_err()
+    );
+}

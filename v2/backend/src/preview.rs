@@ -4,6 +4,9 @@
 //! The trusted outer page contains only a sandboxed frame. Relative scripts,
 //! styles and images work. Storage, backend calls, popups and form submissions
 //! are disabled. The server never runs build commands or starts project code.
+mod browser;
+pub use browser::browse;
+
 use axum::{
     Router,
     extract::State,
