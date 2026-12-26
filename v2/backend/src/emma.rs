@@ -19,6 +19,9 @@ pub fn tools() -> Vec<Value> {
     let id = json!({"type":"string","description":"Exact label or ID in the current diagram."});
     let detail = json!({"type":"string","description":"Other diagram in this project by exact name or ID. Empty string detaches."});
     let kind = json!({"type":"string","enum":station::Kind::ALL});
+    let route = json!({"type":"string","enum":["Direct","Orthogonal","Curve"]});
+    let arrows = json!({"type":"string","enum":["Forward","Both","None"]});
+    let side = json!({"type":"string","enum":["Auto","Left","Top","Right","Bottom"]});
     vec![
         tool(
             "inspect",
@@ -47,15 +50,17 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "update",
-            "Edit only the supplied fields on a node or connection. Positions are absolute diagram units. Use note to replace its notes.",
+            "Patch a node or connection. Positions are absolute. Route, arrows and port sides apply only to connections. Auto unpins a side.",
             json!({"target":id,"label":text,"stack":text,"note":text,"x":number,"y":number,
-                "width":width,"height":height,"color":color,"kind":kind,"detail":detail}),
+                "width":width,"height":height,"color":color,"kind":kind,"detail":detail,
+                "route":route,"arrows":arrows,"from_port":side,"to_port":side}),
             &["target"],
         ),
         tool(
             "connect",
             "Connect two nodes in the current diagram, from source to destination.",
-            json!({"from":id,"to":id,"label":text,"note":text,"color":color}),
+            json!({"from":id,"to":id,"label":text,"note":text,"color":color,
+                "route":route,"arrows":arrows,"from_port":side,"to_port":side}),
             &["from", "to"],
         ),
         tool(
@@ -225,6 +230,22 @@ mod tests {
             assert_eq!(palette["type"], "integer");
             assert_eq!(palette["minimum"], 0);
             assert_eq!(palette["maximum"], 6);
+        }
+    }
+
+    #[test]
+    fn connector_properties_match_the_graph_enums() {
+        use station::{Arrows, Port, Route};
+        let routes = [Route::Direct, Route::Orthogonal, Route::Curve];
+        let arrows = [Arrows::Forward, Arrows::Both, Arrows::None];
+        let mut ports = vec![json!("Auto")];
+        ports.extend(Port::ALL.map(|p| json!(p)));
+        for tool in ["connect", "update"] {
+            let properties = &parameters(tool)["properties"];
+            assert_eq!(properties["route"]["enum"], json!(routes));
+            assert_eq!(properties["arrows"]["enum"], json!(arrows));
+            assert_eq!(properties["from_port"]["enum"], json!(ports));
+            assert_eq!(properties["to_port"]["enum"], json!(ports));
         }
     }
 

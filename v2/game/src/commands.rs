@@ -1,16 +1,45 @@
 //! Emma's editor tools. Edits use the same undo history and assignment guards
 //! as manual gestures. Network operations and view changes belong to the desk.
 use crate::book::Book;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use station::{
-    Diagram, Id, Kind, Link, Node, Project, Provider,
+    Arrows, Diagram, Id, Kind, Link, Node, Port, Project, Provider, Route,
     fleet::{Phase, Run},
     geometry,
 };
 use std::collections::HashSet;
 
 mod diagrams;
+
+// An omitted side leaves the endpoint untouched. Auto explicitly unpins it.
+#[derive(Deserialize, Serialize)]
+enum Side {
+    Auto,
+    #[serde(untagged)]
+    Pinned(Port),
+}
+
+fn routing(
+    link: &mut Link,
+    route: Option<Route>,
+    arrows: Option<Arrows>,
+    from_port: Option<Side>,
+    to_port: Option<Side>,
+) {
+    link.route = route.unwrap_or(link.route);
+    link.arrows = arrows.unwrap_or(link.arrows);
+    for (port, setting) in [
+        (&mut link.from_port, from_port),
+        (&mut link.to_port, to_port),
+    ] {
+        match setting {
+            Some(Side::Auto) => *port = None,
+            Some(Side::Pinned(side)) => *port = Some(side),
+            None => {}
+        }
+    }
+}
 
 #[derive(Debug)]
 pub enum Effect {
@@ -64,6 +93,10 @@ enum Command {
         label: Option<String>,
         note: Option<String>,
         color: Option<u8>,
+        route: Option<Route>,
+        arrows: Option<Arrows>,
+        from_port: Option<Side>,
+        to_port: Option<Side>,
     },
     Update {
         target: String,
@@ -77,6 +110,10 @@ enum Command {
         height: Option<f32>,
         color: Option<u8>,
         detail: Option<String>,
+        route: Option<Route>,
+        arrows: Option<Arrows>,
+        from_port: Option<Side>,
+        to_port: Option<Side>,
     },
     Select {
         items: Vec<String>,
@@ -176,6 +213,10 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             label,
             note,
             color,
+            route,
+            arrows,
+            from_port,
+            to_port,
         } => {
             let a = item(book.page(), &from, true)?;
             let b = item(book.page(), &to, true)?;
@@ -186,6 +227,7 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             link.label = label.unwrap_or_default();
             link.note = note.unwrap_or_default();
             link.color = color.unwrap_or(link.color);
+            routing(&mut link, route, arrows, from_port, to_port);
             let id = link.id;
             book.connect(link)?;
             json!({"id":id,"from":a,"to":b})
@@ -202,6 +244,10 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             height,
             color,
             detail,
+            route,
+            arrows,
+            from_port,
+            to_port,
         } => {
             let id = item(book.page(), &target, false)?;
             if book.page().locked(id) {
@@ -217,7 +263,12 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             if node_only && book.page().node(id).is_none() {
                 return Err("Only nodes have kind, position, size, stack or detail.".into());
             }
-            if !node_only && label.is_none() && note.is_none() && color.is_none() {
+            let link_only =
+                route.is_some() || arrows.is_some() || from_port.is_some() || to_port.is_some();
+            if link_only && book.page().link(id).is_none() {
+                return Err("Only connections have a route, arrows or port sides.".into());
+            }
+            if !node_only && !link_only && label.is_none() && note.is_none() && color.is_none() {
                 return Err("Provide a field to update.".into());
             }
             let detail = detail
@@ -247,6 +298,7 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
                     }
                 } else if let Some(e) = page.links.iter_mut().find(|e| e.id == id) {
                     e.color = color.unwrap_or(e.color);
+                    routing(e, route, arrows, from_port, to_port);
                     if let Some(v) = label {
                         e.label = v;
                     }
@@ -622,6 +674,8 @@ fn inspect(book: &Book, runs: &[Run], view: &str) -> Result<Value, String> {
                             "id":e.id,"label":e.label,"from":e.from,"to":e.to,
                             "note":short(&e.note,if priority { 2048 } else { 512 }),
                             "locked":e.locked,"arrows":e.arrows,"route":e.route,"color":e.color,
+                            "from_port":e.from_port.map_or(Side::Auto, Side::Pinned),
+                            "to_port":e.to_port.map_or(Side::Auto, Side::Pinned),
                         })
                     })
             });
