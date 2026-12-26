@@ -1,5 +1,6 @@
 //! Short dialogs keep their actions in view. Taller forms can scroll on a
 //! small display without covering the close and microphone controls.
+mod skies;
 use super::*;
 use crate::voice::Mode;
 use editor::icons::{Icon, icon_button};
@@ -223,19 +224,7 @@ impl Desk {
     }
 
     fn settings(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("Space background").color(MUTED));
-        ui.horizontal_wrapped(|ui| {
-            for (s, name) in [
-                (Sky::Orbit, "Black hole"),
-                (Sky::WhiteHole, "White hole"),
-                (Sky::Gravastar, "Gravastar"),
-                (Sky::DeepSpace, "Stars"),
-            ] {
-                if ui.selectable_value(&mut self.view.sky, s, name).clicked() {
-                    self.view.flat = false;
-                }
-            }
-        });
+        self.skies(ui);
         ui.checkbox(&mut self.view.motion, "Animate ships and traffic");
         ui.checkbox(&mut self.view.grid, "Show grid");
         ui.checkbox(&mut self.view.snap, "Snap to grid");

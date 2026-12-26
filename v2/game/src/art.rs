@@ -179,7 +179,7 @@ impl Art {
             outlines,
         }
     }
-    /// The two alternate skies are decoded only when the pilot selects them.
+    /// Decode alternate skies on first use in the sector or the sky picker.
     pub fn backdrop(
         &self,
         ctx: &Context,
