@@ -38,15 +38,32 @@ pub enum PadAction {
     Pan(f32, f32),
 }
 
+/// Screen-space directions point right and down. The editor resolves ship
+/// locations and available commands from the current diagram.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DialInput {
+    Hop(egui::Vec2),
+    Wheel { quick: bool, point: Pos2 },
+    Aim(egui::Vec2),
+    CommitWheel { held: bool },
+    DismissWheel,
+}
+
 #[derive(Resource, Default)]
 pub struct Pad {
     pub connected: bool,
     pub active: bool,
     /// Drained by the editor once per frame, including on multipass frames.
     pub actions: Vec<PadAction>,
+    pub dial: Vec<DialInput>,
+    /// Set by the editor while a radial menu owns the controls.
+    pub wheel: bool,
+    /// Keep D-pad pixel steps while placing ships or connecting ports.
+    pub precise: bool,
     /// Outside the canvas the right stick scrolls the panel under the cursor.
     pub canvas: Option<Rect>,
     cursor: Option<Pos2>,
+    warp: Option<Pos2>,
     capture: Option<Entity>,
     held: Option<(Button, PointerButton)>,
     nudge: Repeat,
@@ -140,6 +157,7 @@ fn read(
     mut pad: ResMut<Pad>,
 ) {
     pad.actions.clear();
+    pad.dial.clear();
     pad.connected = !devices.is_empty();
     let Ok((mut input, mut context)) = contexts.single_mut() else {
         return;
@@ -169,6 +187,20 @@ fn read(
 }
 
 impl Pad {
+    pub fn using_gamepad(&self) -> bool {
+        self.active
+    }
+
+    pub fn reticle(&self) -> Option<Pos2> {
+        self.warp.or(self.cursor)
+    }
+
+    /// Move the reticle now and bring egui's pointer along on the next input
+    /// pass, before a subsequent Cross press is dispatched.
+    pub fn warp(&mut self, pos: Pos2) {
+        self.warp = Some(pos);
+    }
+
     pub fn keyboard_open(&self) -> bool {
         self.keyboard.is_some()
     }
@@ -193,6 +225,7 @@ impl Pad {
         self.capture = None;
         self.keyboard = None;
         self.active = false;
+        self.warp = None;
         self.nudge = Repeat::default();
     }
 
@@ -248,12 +281,30 @@ impl Pad {
         }
         let bounds = input.screen_rect.unwrap_or_else(|| ctx.content_rect());
         let start = self
-            .cursor
+            .warp
+            .take()
+            .or(self.cursor)
             .or_else(|| ctx.pointer_hover_pos())
             .unwrap_or_else(|| bounds.center());
-        let step = self.nudge.step(dpad(p), dt, 0.025);
-        let motion = stick(p.left_stick()) * (dt * bounds.width().clamp(740., 1800.) * 0.78);
-        let pos = bounds.clamp(start + motion + vec2(step.x as f32, step.y as f32));
+        let hop = !self.precise
+            && self.held.is_none()
+            && !p.just_pressed(South)
+            && self.canvas.is_some_and(|area| area.contains(start));
+        let direction = dpad(p);
+        let step = self
+            .nudge
+            .step(direction, dt, if hop { 0.18 } else { 0.025 });
+        let pos = if hop && direction != IVec2::ZERO {
+            if step != IVec2::ZERO {
+                self.dial.push(DialInput::Hop(
+                    vec2(step.x as f32, step.y as f32).normalized(),
+                ));
+            }
+            bounds.clamp(start)
+        } else {
+            let motion = stick(p.left_stick()) * (dt * bounds.width().clamp(740., 1800.) * 0.78);
+            bounds.clamp(start + motion + vec2(step.x as f32, step.y as f32))
+        };
         if self.cursor != Some(pos) {
             self.cursor = Some(pos);
             input.events.push(Event::PointerMoved(pos));
@@ -391,7 +442,7 @@ fn overlay(pad: Res<Pad>, mut contexts: Query<&mut EguiContext, With<PrimaryEgui
         keyboard.draw(ctx);
         return;
     }
-    let Some(pos) = pad.cursor else { return };
+    let Some(pos) = pad.reticle() else { return };
     let p = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Tooltip,
         egui::Id::new("pad.cursor"),

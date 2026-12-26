@@ -10,6 +10,61 @@ fn input() -> RawInput {
     }
 }
 
+fn frame(ctx: &egui::Context, pad: &mut Pad, device: &mut Gamepad) {
+    let mut raw = input();
+    pad.actions.clear();
+    pad.dial.clear();
+    pad.update(ctx, &mut raw, Some((Entity::PLACEHOLDER, device)), 1. / 60.);
+    device.digital_mut().clear();
+    let _ = ctx.run(raw, |_| {});
+}
+
+#[test]
+fn dpad_hops_warp_egui_before_cross_then_drag_uses_pixels() {
+    let mut device = Gamepad::default();
+    let mut pad = Pad {
+        canvas: input().screen_rect,
+        ..Default::default()
+    };
+    let ctx = egui::Context::default();
+    device.digital_mut().press(DPadRight);
+    frame(&ctx, &mut pad, &mut device);
+    assert!(pad.using_gamepad());
+    assert_eq!(pad.dial, [DialInput::Hop(vec2(1., 0.))]);
+    assert_eq!(pad.reticle(), Some(pos2(500., 400.)));
+    let target = pos2(710., 335.);
+    pad.warp(target);
+    assert_eq!(pad.reticle(), Some(target));
+    device.digital_mut().release(DPadRight);
+    device.digital_mut().press(South);
+    frame(&ctx, &mut pad, &mut device);
+    assert_eq!(ctx.input(|i| i.pointer.press_origin()), Some(target));
+    device.digital_mut().press(DPadDown);
+    frame(&ctx, &mut pad, &mut device);
+    assert!(pad.dial.is_empty());
+    assert_eq!(ctx.pointer_hover_pos(), Some(target + vec2(0., 1.)));
+}
+
+#[test]
+fn dpad_keeps_pixel_steps_while_placing_or_outside_the_canvas() {
+    for precise in [true, false] {
+        let mut device = Gamepad::default();
+        let mut pad = Pad {
+            canvas: if precise {
+                input().screen_rect
+            } else {
+                Some(Rect::NOTHING)
+            },
+            precise,
+            ..Default::default()
+        };
+        device.digital_mut().press(DPadUp);
+        frame(&egui::Context::default(), &mut pad, &mut device);
+        assert!(pad.dial.is_empty());
+        assert_eq!(pad.reticle(), Some(pos2(500., 399.)));
+    }
+}
+
 #[test]
 fn dead_zone_preserves_mouse_then_discrete_steps_and_drag_use_egui() {
     let mut device = Gamepad::default();
