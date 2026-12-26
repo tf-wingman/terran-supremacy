@@ -1,5 +1,6 @@
 //! Short dialogs keep their actions in view. Taller forms can scroll on a
 //! small display without covering the close and microphone controls.
+mod manual;
 mod skies;
 use super::*;
 use crate::voice::Mode;
@@ -93,10 +94,10 @@ impl Desk {
         let dismissed = skin::console(ctx, Id::new(("dialog", title)), tint, |ui| {
             // ScrollArea otherwise inherits egui's 400-point popup height.
             ui.set_max_height((screen.height() - 54.).max(120.));
-            let width = if dialog == Dialog::Inventory {
-                698.
-            } else {
-                455.
+            let width = match dialog {
+                Dialog::Inventory => 698.,
+                Dialog::Help => 620.,
+                _ => 455.,
             };
             ui.set_width((screen.width() - 54.).clamp(208., width));
             ui.spacing_mut().item_spacing = vec2(8., 10.);
@@ -176,7 +177,7 @@ impl Desk {
                             }
                         }
                         Dialog::Settings => self.settings(ui),
-                        Dialog::Help => help(ui),
+                        Dialog::Help => manual::show(ui),
                     }
                     if !self.form_error.is_empty() {
                         ui.colored_label(RED, &self.form_error);
@@ -329,52 +330,6 @@ fn volume_slider(ui: &mut Ui, name: &str, value: &mut f32) {
         );
         ui.colored_label(skin::ICE, format!("{:.0}%", *value * 100.));
     });
-}
-
-fn help(ui: &mut Ui) {
-    for (input, result) in [
-        (
-            "Drag a shape",
-            "Add a component. Double-click a label to edit it.",
-        ),
-        (
-            "Drag a side port",
-            "Link nodes. Drop on a specific side to pin it, or on the body for automatic routing.",
-        ),
-        (
-            "Drag a handle",
-            "Use a corner to resize, the middle of a line to bend it or an endpoint to reconnect.",
-        ),
-        (
-            "Shift + click",
-            "Select several items for a group edit or a partial lock.",
-        ),
-        ("Wheel / Space + drag", "Zoom / pan"),
-        ("V  H  C  T  N", "Select, hand, connect, text, note"),
-        ("F / Ctrl + 0", "Fit diagram"),
-        ("Arrow keys", "Nudge selection. Shift for a larger step."),
-        ("Ctrl + C / X / V / D", "Copy, cut, paste, duplicate"),
-        ("Ctrl + Z / Ctrl + Shift + Z", "Undo / redo"),
-        ("Ctrl + L", "Lock or unlock selection, or the entire page"),
-        ("Ctrl + O / S", "Import / export draw.io"),
-        (
-            "Ctrl + K",
-            "Find projects and diagrams. Enter opens the first match.",
-        ),
-        ("F3 / F4", "Dictate into a field or note / Talk to Emma"),
-        (
-            "Controller",
-            "Left stick moves the cursor. Right stick pans. Cross selects or drags, Circle goes back, Square opens a menu, Triangle opens tools or the keyboard.",
-        ),
-        (
-            "L1 / R1  ·  L2 / R2",
-            "Switch diagrams and zoom. L3 fits the diagram, R3 dictates and Share opens live Emma.",
-        ),
-    ] {
-        ui.label(RichText::new(input).color(BLUE).strong());
-        ui.label(result);
-        ui.separator();
-    }
 }
 
 #[cfg(test)]
