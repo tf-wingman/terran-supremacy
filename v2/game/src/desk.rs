@@ -11,6 +11,7 @@ use panels::{Panels, Side};
 mod radio;
 mod report;
 mod review;
+mod skin;
 use crate::transfer::{Format, Transfer};
 use crate::{
     audio::{Audio, Cue},
@@ -282,25 +283,7 @@ impl Desk {
             self.tabs(ui, area);
         }
         let area = if area.width() < 350. { full } else { area };
-        if self.until > self.time {
-            let width = (area.width() - 20.).clamp(180., 520.);
-            let mut job = egui::text::LayoutJob::simple_singleline(
-                self.notice.clone(),
-                FontId::proportional(13.),
-                AMBER,
-            );
-            job.wrap.max_width = width - 24.;
-            job.wrap.max_rows = 3;
-            job.wrap.break_anywhere = true;
-            let g = p.layout_job(job);
-            let toast = Rect::from_center_size(
-                area.center_bottom() - vec2(0., g.size().y / 2. + 25.),
-                vec2(width, g.size().y + 18.),
-            );
-            p.rect_filled(toast, 6., PANEL);
-            outline(&p, toast, AMBER, 6.);
-            p.galley(toast.center() - g.size() * 0.5, g, AMBER);
-        }
+        self.notice_banner(&p, area);
         self.popup(ui.ctx());
         self.dialogs(ui.ctx());
         if ui.input(|i| i.pointer.any_click()) {
