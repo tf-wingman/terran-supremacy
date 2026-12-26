@@ -1,6 +1,6 @@
 use crate::art::*;
 use bevy_egui::egui::*;
-use station::{Diagram, Id as Key, Kind, Node, geometry};
+use station::{Diagram, Id as Key, Kind, Link, Node, geometry};
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Sky {
@@ -46,8 +46,8 @@ impl View {
             bounds = bounds.union(r);
         }
         for e in &d.links {
-            if let Some(b) = e.bend {
-                bounds.extend_with(b.into());
+            for point in geometry::path(d, e) {
+                bounds.extend_with(point.into());
             }
         }
         if !bounds.is_positive() {
@@ -56,9 +56,11 @@ impl View {
             return;
         }
         self.center = bounds.center();
-        self.scale = ((self.area.size() - vec2(74., 68.)) / bounds.size())
+        let available = self.area.size();
+        let padding = (available * 0.10).clamp(vec2(58., 56.), vec2(220., 180.));
+        self.scale = ((available - padding) / bounds.size())
             .min_elem()
-            .clamp(0.08, 1.5);
+            .clamp(0.08, 3.2);
     }
     pub fn at(&self, q: Pos2) -> Pos2 {
         self.area.center() + (q - self.center) * self.scale
@@ -83,6 +85,24 @@ impl View {
             r.center_bottom(),
         ]
     }
+    fn route(&self, d: &Diagram, edge: &Link) -> Vec<Pos2> {
+        geometry::path(d, edge)
+            .into_iter()
+            .map(|q| self.at(q.into()))
+            .collect()
+    }
+    fn handle(&self, edge: &Link, path: &[Pos2]) -> Option<Pos2> {
+        if path.len() < 2 {
+            return None;
+        }
+        edge.bend
+            .map(|b| self.at(b.into()))
+            .or_else(|| along(path, 0.5).map(|(q, _)| q))
+    }
+    /// Screen position shared by the visible handle and the gesture layer.
+    pub fn link_handle(&self, d: &Diagram, edge: &Link) -> Option<Pos2> {
+        self.handle(edge, &self.route(d, edge))
+    }
     pub fn hit(&self, d: &Diagram, pt: Pos2) -> Option<Key> {
         for n in d.nodes.iter().rev() {
             let mut r = self.rect(n).expand(6.);
@@ -94,10 +114,7 @@ impl View {
             }
         }
         for e in d.links.iter().rev() {
-            let path: Vec<_> = geometry::path(d, e)
-                .into_iter()
-                .map(|q| self.at(q.into()))
-                .collect();
+            let path = self.route(d, e);
             if !e.label.is_empty()
                 && let Some((c, _)) = along(&path, 0.5)
                 && Rect::from_center_size(
@@ -219,10 +236,7 @@ impl View {
         for (i, e) in d.links.iter().enumerate() {
             let chosen = selected.contains(&e.id);
             let c = if chosen { AMBER } else { color(e.color) };
-            let path: Vec<_> = geometry::path(d, e)
-                .into_iter()
-                .map(|q| self.at(q.into()))
-                .collect();
+            let path = self.route(d, e);
             if path.len() < 2 {
                 continue;
             }
@@ -271,10 +285,13 @@ impl View {
                     outline(p, label, c.gamma_multiply(0.42), 4.);
                     p.galley(mid - g.size() * 0.5, g, c);
                 }
-                if chosen {
-                    let q = e.bend.map(|b| self.at(b.into())).unwrap_or(mid);
-                    p.circle(q, 4., AMBER, Stroke::new(1.0_f32, DEEP));
-                }
+            }
+            if chosen
+                && !d.locked(e.id)
+                && let Some(q) = self.handle(e, &path)
+            {
+                p.circle(q, 5., DEEP, Stroke::new(2.0_f32, AMBER));
+                p.circle_filled(q, 2., FG);
             }
         }
         for (i, n) in d.nodes.iter().enumerate() {
@@ -399,5 +416,33 @@ mod tests {
         view.zoom(1.7, q);
         assert!(view.world(q).distance(world) < 0.001);
         assert_eq!(view.hit(d, q), Some(d.nodes[0].id));
+    }
+
+    #[test]
+    fn fit_includes_routed_extents_and_large_canvas_cap() {
+        let mut view = View {
+            area: Rect::from_min_size(pos2(210., 104.), vec2(1500., 880.)),
+            ..Default::default()
+        };
+        let mut d = Diagram::new("Path");
+        d.nodes.push(Node::new(Kind::App, 10., 10.));
+        view.fit(&d);
+        assert_eq!(view.scale, 3.2);
+        d.nodes.push(Node::new(Kind::Server, 250., 10.));
+        let mut edge = Link::new(d.nodes[0].id, d.nodes[1].id);
+        edge.route = station::Route::Curve;
+        edge.bend = Some([470., -620.]);
+        d.links.push(edge);
+        view.fit(&d);
+        for point in view.route(&d, &d.links[0]) {
+            assert!(view.area.shrink(23.).contains(point));
+        }
+        assert_eq!(
+            view.link_handle(&d, &d.links[0]),
+            Some(view.at(pos2(470., -620.)))
+        );
+        d.links[0].bend = None;
+        let point = view.link_handle(&d, &d.links[0]).unwrap();
+        assert_eq!(view.hit(&d, point), Some(d.links[0].id));
     }
 }
