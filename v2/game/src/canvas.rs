@@ -4,6 +4,7 @@ mod docks;
 mod draft;
 mod operations;
 mod targeting;
+mod tender;
 
 use crate::art::*;
 use crate::icons::{Icon, glyph};
@@ -952,7 +953,20 @@ impl View {
                 if let Some(age) = feedback.ignition(n.id, t) {
                     targeting::ignite(p, r, c, age);
                 }
-                art.ship(p, n.kind, frame.translate(vec2(0., offset)));
+                let hull = frame.translate(vec2(0., offset));
+                let draw = || art.ship(p, n.kind, hull);
+                // Active work already has a dedicated construction drone.
+                if sel
+                    && !locked
+                    && selected.len() == 1
+                    && self.motion
+                    && self.scale > 1.85
+                    && span >= 130.
+                {
+                    tender::inspect(p, hull, t, self.scale, draw);
+                } else {
+                    draw();
+                }
             } else if n.kind == Kind::Decision && !self.flat {
                 let inlay = captions.get(&n.id).is_some_and(|tag| tag.inlay);
                 targeting::decision(p, r, c, inlay);
