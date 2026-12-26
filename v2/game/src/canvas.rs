@@ -1,0 +1,403 @@
+use crate::art::*;
+use bevy_egui::egui::*;
+use station::{Diagram, Id as Key, Kind, Node, geometry};
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Sky {
+    #[default]
+    Orbit,
+    WhiteHole,
+    Gravastar,
+    DeepSpace,
+}
+pub struct View {
+    pub scale: f32,
+    pub center: Pos2,
+    pub area: Rect,
+    pub flat: bool,
+    pub sky: Sky,
+    pub grid: bool,
+    pub motion: bool,
+    pub snap: bool,
+    pub labels: bool,
+}
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            scale: 1.,
+            center: Pos2::ZERO,
+            area: Rect::NOTHING,
+            flat: false,
+            sky: Sky::Orbit,
+            grid: true,
+            motion: true,
+            snap: true,
+            labels: true,
+        }
+    }
+}
+
+impl View {
+    pub fn fit(&mut self, d: &Diagram) {
+        let mut bounds = Rect::NOTHING;
+        for n in &d.nodes {
+            let mut r = Rect::from_center_size(pos2(n.x, n.y), vec2(n.w, n.h));
+            r.max.y += 40.;
+            bounds = bounds.union(r);
+        }
+        for e in &d.links {
+            if let Some(b) = e.bend {
+                bounds.extend_with(b.into());
+            }
+        }
+        if !bounds.is_positive() {
+            self.center = Pos2::ZERO;
+            self.scale = 1.;
+            return;
+        }
+        self.center = bounds.center();
+        self.scale = ((self.area.size() - vec2(74., 68.)) / bounds.size())
+            .min_elem()
+            .clamp(0.08, 1.5);
+    }
+    pub fn at(&self, q: Pos2) -> Pos2 {
+        self.area.center() + (q - self.center) * self.scale
+    }
+    pub fn world(&self, q: Pos2) -> Pos2 {
+        self.center + (q - self.area.center()) / self.scale
+    }
+    pub fn zoom(&mut self, factor: f32, focus: Pos2) {
+        let before = self.world(focus);
+        self.scale = (self.scale * factor).clamp(0.08, 4.);
+        self.center += before - self.world(focus);
+    }
+    pub fn rect(&self, n: &Node) -> Rect {
+        Rect::from_center_size(self.at(pos2(n.x, n.y)), vec2(n.w, n.h) * self.scale)
+    }
+    pub fn ports(&self, n: &Node) -> [Pos2; 4] {
+        let r = self.rect(n);
+        [
+            r.left_center(),
+            r.center_top(),
+            r.right_center(),
+            r.center_bottom(),
+        ]
+    }
+    pub fn hit(&self, d: &Diagram, pt: Pos2) -> Option<Key> {
+        for n in d.nodes.iter().rev() {
+            let mut r = self.rect(n).expand(6.);
+            if self.labels {
+                r.max.y += 27. * self.scale
+            }
+            if r.contains(pt) {
+                return Some(n.id);
+            }
+        }
+        for e in d.links.iter().rev() {
+            let path: Vec<_> = geometry::path(d, e)
+                .into_iter()
+                .map(|q| self.at(q.into()))
+                .collect();
+            if !e.label.is_empty()
+                && let Some((c, _)) = along(&path, 0.5)
+                && Rect::from_center_size(
+                    c,
+                    vec2((e.label.len() as f32 * 8.).clamp(46., 145.), 26.),
+                )
+                .contains(pt)
+            {
+                return Some(e.id);
+            }
+            if path.windows(2).any(|w| {
+                let d = w[1] - w[0];
+                let t = ((pt - w[0]).dot(d) / d.length_sq().max(0.001)).clamp(0., 1.);
+                pt.distance(w[0] + d * t) < 8.
+            }) {
+                return Some(e.id);
+            }
+        }
+        None
+    }
+    fn background(&self, p: &Painter, art: &Art, t: f32) {
+        let r = self.area;
+        p.rect_filled(r, 0., if self.flat { PANEL } else { DEEP });
+        if !self.flat {
+            if self.sky == Sky::Orbit {
+                p.image(
+                    art.sky.id(),
+                    r,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+                p.rect_filled(r, 0., Color32::from_rgba_unmultiplied(6, 19, 37, 72));
+            } else if self.sky != Sky::DeepSpace {
+                let c = r.min + r.size() * vec2(0.8, 0.18);
+                let radius = r.width().min(r.height()) * 0.10;
+                let color = if self.sky == Sky::WhiteHole {
+                    BLUE
+                } else {
+                    TINTS[5]
+                };
+                for i in (1..=36).rev() {
+                    let x = i as f32 / 36.;
+                    p.circle_filled(
+                        c,
+                        radius * (0.9 + 3. * x),
+                        color.gamma_multiply(0.07 * (1. - x)),
+                    );
+                }
+                p.circle(
+                    c,
+                    radius,
+                    if self.sky == Sky::WhiteHole { FG } else { DEEP },
+                    Stroke::new(2.0_f32, color),
+                );
+                for i in 0..18 {
+                    let rot = emath::Rot2::from_angle(-0.28);
+                    let a = 0.4 * t + i as f32 * 2.4;
+                    let pts = (0..48)
+                        .map(|j| {
+                            let b = a + j as f32 * 0.032;
+                            c + rot
+                                * vec2(b.cos(), b.sin() * 0.14)
+                                * radius
+                                * (1.7 + i as f32 * 0.14)
+                        })
+                        .collect();
+                    p.add(Shape::line(
+                        pts,
+                        Stroke::new(1.0_f32, color.gamma_multiply(0.38)),
+                    ));
+                }
+            }
+            stars(p, r, t);
+        }
+        if self.grid {
+            let mut step = 32. * self.scale;
+            while step < 22. {
+                step *= 2.
+            }
+            let origin = self.at(Pos2::ZERO) - r.min;
+            let mut x = origin.x.rem_euclid(step);
+            let tint =
+                Color32::from_rgba_unmultiplied(137, 185, 225, if self.flat { 28 } else { 16 });
+            while x < r.width() {
+                line(
+                    p,
+                    r.min + vec2(x, 0.),
+                    r.left_bottom() + vec2(x, 0.),
+                    tint,
+                    1.,
+                );
+                x += step;
+            }
+            let mut y = origin.y.rem_euclid(step);
+            while y < r.height() {
+                line(
+                    p,
+                    r.min + vec2(0., y),
+                    r.right_top() + vec2(0., y),
+                    tint,
+                    1.,
+                );
+                y += step;
+            }
+        }
+    }
+    pub fn draw(
+        &self,
+        p: &Painter,
+        art: &Art,
+        d: &Diagram,
+        selected: &[Key],
+        hover: Option<Key>,
+        time: f32,
+    ) {
+        let t = if self.motion { time } else { 0. };
+        self.background(p, art, t);
+        let size = self.scale.clamp(0.78, 1.3);
+        for (i, e) in d.links.iter().enumerate() {
+            let chosen = selected.contains(&e.id);
+            let c = if chosen { AMBER } else { color(e.color) };
+            let path: Vec<_> = geometry::path(d, e)
+                .into_iter()
+                .map(|q| self.at(q.into()))
+                .collect();
+            if path.len() < 2 {
+                continue;
+            }
+            let width = if chosen || hover == Some(e.id) {
+                3.
+            } else {
+                1.75
+            };
+            if !self.flat {
+                p.add(Shape::line(
+                    path.clone(),
+                    Stroke::new(8.0_f32, c.gamma_multiply(0.13)),
+                ));
+                p.add(Shape::line(path.clone(), Stroke::new(4.0_f32, DEEP)));
+            }
+            p.add(Shape::line(
+                path.clone(),
+                Stroke::new(width as f32, c.gamma_multiply(0.88)),
+            ));
+            if e.arrows != station::Arrows::None {
+                let end = path.len() - 1;
+                arrow(p, path[end], path[end] - path[end - 1], 10. * size, c);
+                if e.arrows == station::Arrows::Both {
+                    arrow(p, path[0], path[0] - path[1], 10. * size, c)
+                }
+            }
+            if !self.flat
+                && self.motion
+                && let Some((q, dir)) = along(&path, (t * 0.33 + i as f32 * 0.38).fract())
+            {
+                halo(p, q, 11., c);
+                line(p, q - dir * 6., q, FG, 3.);
+            }
+            if self.labels
+                && self.scale > 0.34
+                && let Some((mid, _)) = along(&path, 0.5)
+            {
+                if !e.label.is_empty() {
+                    let g = p.layout_no_wrap(
+                        shorten(&e.label, 22),
+                        FontId::proportional(12.5 * size),
+                        c,
+                    );
+                    let label = Rect::from_center_size(mid, g.size() + vec2(13., 5.));
+                    p.rect_filled(label, 4., Color32::from_rgb(9, 23, 37));
+                    outline(p, label, c.gamma_multiply(0.42), 4.);
+                    p.galley(mid - g.size() * 0.5, g, c);
+                }
+                if chosen {
+                    let q = e.bend.map(|b| self.at(b.into())).unwrap_or(mid);
+                    p.circle(q, 4., AMBER, Stroke::new(1.0_f32, DEEP));
+                }
+            }
+        }
+        for (i, n) in d.nodes.iter().enumerate() {
+            let r = self.rect(n);
+            let sel = selected.contains(&n.id);
+            let hot = hover == Some(n.id);
+            let c = if d.locked(n.id) {
+                AMBER
+            } else {
+                color(n.color)
+            };
+            if !self.area.intersects(r.expand(68.)) {
+                continue;
+            }
+            let standard = self.flat
+                || matches!(
+                    n.kind,
+                    Kind::Rectangle | Kind::Ellipse | Kind::Decision | Kind::Note | Kind::Text
+                );
+            if !standard {
+                let offset = if self.motion {
+                    (t * 1.34 + i as f32 * 2.7).sin() * 2.0
+                } else {
+                    0.
+                };
+                halo(p, r.center(), r.height() * 0.83, c);
+                art.ship(p, n.kind, r.translate(vec2(0., offset)));
+            } else if n.kind == Kind::Note {
+                conventional(p, n.kind, r, AMBER, Color32::from_rgb(58, 45, 30));
+                let p = p.with_clip_rect(r.shrink(6.));
+                title(
+                    &p,
+                    r.min + vec2(5., 3.),
+                    Align2::LEFT_TOP,
+                    &n.label,
+                    15. * size,
+                    AMBER,
+                );
+                let g = p.layout(
+                    n.note.clone(),
+                    FontId::proportional(12.5 * size),
+                    FG,
+                    (r.width() - 15.).max(4.),
+                );
+                p.galley(r.min + vec2(8., 24. * size), g, FG);
+            } else if n.kind == Kind::Text {
+                text(
+                    p,
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    &n.label,
+                    17. * size,
+                    if n.color == 0 { FG } else { c },
+                );
+            } else {
+                conventional(p, n.kind, r, c, Color32::from_rgb(15, 39, 59));
+            }
+            if self.labels && !matches!(n.kind, Kind::Text | Kind::Note) && self.scale >= 0.28 {
+                let name = shorten(&n.label, 26);
+                let g = p.layout_no_wrap(name, font(16. * size), FG);
+                let anchor = r.center_bottom() + vec2(0., g.size().y * 0.5 + 9. * size);
+                let tag = Rect::from_center_size(anchor, g.size() + vec2(17., 6.));
+                p.rect_filled(tag, 4., Color32::from_rgba_unmultiplied(7, 14, 24, 245));
+                outline(p, tag, if sel { c } else { LINE }, 4.);
+                p.galley(anchor - g.size() * 0.5, g, FG);
+                if d.locked(n.id) {
+                    text(
+                        p,
+                        tag.right_center() + vec2(6., 0.),
+                        Align2::LEFT_CENTER,
+                        "L",
+                        11.,
+                        AMBER,
+                    )
+                }
+            }
+            if sel || hot {
+                outline(p, r, if sel { c } else { c.gamma_multiply(0.65) }, 4.);
+                if sel && !d.locked(n.id) {
+                    for q in [r.min, r.max, r.right_top(), r.left_bottom()] {
+                        let handle = Rect::from_center_size(q, Vec2::splat(7.));
+                        p.rect_filled(handle, 1., DEEP);
+                        outline(p, handle, c, 1.);
+                    }
+                }
+                if !d.locked {
+                    for q in self.ports(n) {
+                        p.circle(q, 4.0, PANEL, Stroke::new(1.6_f32, c));
+                    }
+                }
+            }
+        }
+    }
+}
+pub fn along(path: &[Pos2], fraction: f32) -> Option<(Pos2, Vec2)> {
+    let mut left = fraction * path.windows(2).map(|ab| ab[0].distance(ab[1])).sum::<f32>();
+    for w in path.windows(2) {
+        let delta = w[1] - w[0];
+        let length = delta.length();
+        if left <= length && length > 0.001 {
+            return Some((w[0] + delta * left / length, delta / length));
+        }
+        left -= length;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn zoom_keeps_cursor_anchored_and_labels_clickable() {
+        let mut view = View {
+            area: Rect::from_min_size(Pos2::ZERO, vec2(850., 650.)),
+            ..Default::default()
+        };
+        let p = station::examples::atlas();
+        let d = &p.diagrams[0];
+        view.fit(d);
+        let q = view.at(pos2(d.nodes[0].x, d.nodes[0].y));
+        let world = view.world(q);
+        view.zoom(1.7, q);
+        assert!(view.world(q).distance(world) < 0.001);
+        assert_eq!(view.hit(d, q), Some(d.nodes[0].id));
+    }
+}
