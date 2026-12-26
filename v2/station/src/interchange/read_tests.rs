@@ -92,6 +92,21 @@ fn bare_models_can_preserve_both_free_endpoints() {
 }
 
 #[test]
+fn long_foreign_annotations_keep_the_original_text_and_the_note() {
+    let full = "語".repeat(190);
+    let input = format!(
+        r#"<mxGraphModel><root>
+       <object id="x" label="{full}" note="original"><mxCell vertex="1"/></object>
+    </root></mxGraphModel>"#
+    );
+    let design = from_drawio(&input).unwrap();
+    let n = &design.diagrams[0].nodes[0];
+    assert!(n.label.len() <= 512 && n.label.ends_with('…'));
+    assert_eq!(n.note, format!("{full}\n\noriginal"));
+    assert_eq!(design, from_drawio(&drawio(&design)).unwrap());
+}
+
+#[test]
 fn rejects_external_entities_broken_graphs_and_cycles() {
     for input in [
         r#"<!DOCTYPE mxGraphModel [<!ENTITY x SYSTEM "bad">]><mxGraphModel><root>&x;</root></mxGraphModel>"#,

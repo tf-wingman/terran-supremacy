@@ -295,6 +295,26 @@ fn point(el: Option<Xml<'_>>) -> Result<[f64; 2], String> {
     Ok([number(el, "x", 0.)?, number(el, "y", 0.)?])
 }
 
+// Rich-text annotations can be much longer than a Terran label, especially
+// when a short visible string contains multi-byte characters.
+fn split_label(label: &mut String, note: &mut String) -> Result<(), String> {
+    if label.len() <= 512 {
+        return Ok(());
+    }
+    let full = if note.is_empty() {
+        label.clone()
+    } else {
+        format!("{label}\n\n{note}")
+    };
+    if full.len() > 65536 {
+        return Err("A label and its note exceed 64 KiB".into());
+    }
+    *note = full;
+    label.truncate(label.floor_char_boundary(509));
+    label.push('…');
+    Ok(())
+}
+
 // Vertex positions belong to their parent. Flatten nested groups into the
 // shared world plane. A depth limit also rejects cyclic parent references.
 fn origin<'a>(mut c: Cell<'a>, cells: &HashMap<&str, Cell<'a>>) -> Result<[f64; 2], String> {
@@ -370,6 +390,7 @@ fn read_page(
         n.h = h.max(24.) as f32;
         n.label = c.label();
         n.note = c.note();
+        split_label(&mut n.label, &mut n.note)?;
         n.stack = c
             .data
             .attribute("tsStack")
@@ -428,6 +449,7 @@ fn read_page(
             }
         }
         e.note = c.note();
+        split_label(&mut e.label, &mut e.note)?;
         e.color = c.color();
         e.locked = is_locked(*c);
         if e.from == e.to {
