@@ -76,6 +76,7 @@ enum Command {
     },
     Edit {
         action: String,
+        name: Option<String>,
     },
     Plan {
         provider: Provider,
@@ -241,8 +242,8 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             book.selection = ids;
             selection(book)
         }
-        Command::Edit { action } => {
-            edit(book, &action)?;
+        Command::Edit { action, name } => {
+            edit(book, &action, name.as_deref())?;
             selection(book)
         }
         Command::Plan {
@@ -454,8 +455,21 @@ fn place(node: &mut Node, page: &Diagram, fixed_x: bool, fixed_y: bool) -> Resul
     Err("No free slot nearby. Supply both x and y.".into())
 }
 
-fn edit(book: &mut Book, action: &str) -> Result<(), String> {
+fn edit(book: &mut Book, action: &str, name: Option<&str>) -> Result<(), String> {
     match action {
+        "rename_project" | "rename_diagram" => {
+            let name = name.unwrap_or_default().trim();
+            if name.is_empty() || name.len() > 256 || name.contains('\0') {
+                return Err("Supply a new name of up to 256 bytes.".into());
+            }
+            if action == "rename_project" {
+                book.edit(|b| b.project_mut().name = name.into())
+            } else {
+                book.writable()?;
+                book.edit(|b| b.page_mut().name = name.into())
+            }
+        }
+        _ if name.is_some() => Err("Only rename actions accept a name.".into()),
         "undo" if !book.can_undo() => Err("Nothing to undo.".into()),
         "redo" if !book.can_redo() => Err("Nothing to redo.".into()),
         "undo" | "redo" => book.undo(action == "redo"),

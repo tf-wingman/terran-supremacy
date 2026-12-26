@@ -101,3 +101,57 @@ fn detail_requires_one_unlocked_source_for_mutations() {
     call(&mut b, "navigate", json!({"target":"detail","name":"API"}));
     assert_eq!(b.page().name, "Flow");
 }
+
+#[test]
+fn rename_only_changes_active_names_and_undo_restores_links_and_selection() {
+    let mut b = pair();
+    let first = b.project().clone();
+    call(&mut b, "create", json!({"kind":"project","name":"Beta"}));
+    call(&mut b, "add_node", json!({"kind":"App","label":"Portal"}));
+    let original = b.data.clone();
+    let selected = b.single();
+    let page = b.page().id;
+    let project = b.project().id;
+    let renamed = call(
+        &mut b,
+        "edit",
+        json!({"action":"rename_project","name":"  Gamma  "}),
+    );
+    assert_eq!(renamed["project"], "Gamma");
+    assert_eq!(renamed["project_id"], json!(project));
+    let renamed = call(
+        &mut b,
+        "edit",
+        json!({"action":"rename_diagram","name":"Modules"}),
+    );
+    assert_eq!(renamed["diagram"], "Modules");
+    assert_eq!(renamed["diagram_id"], json!(page));
+    assert_eq!(b.data.projects[0], first);
+    assert_eq!(b.single(), selected);
+    call(&mut b, "edit", json!({"action":"undo"}));
+    assert_eq!(b.project().name, "Gamma");
+    call(&mut b, "edit", json!({"action":"undo"}));
+    assert_eq!(b.data, original);
+}
+
+#[test]
+fn invalid_renames_and_destructive_inventory_actions_are_rejected() {
+    let mut b = pair();
+    for args in [
+        json!({"action":"rename_diagram"}),
+        json!({"action":"rename_project","name":"  "}),
+        json!({"action":"rename_project","name":"船".repeat(86)}),
+        json!({"action":"rename_project","name":"Other","target":"Alpha"}),
+        json!({"action":"delete","name":"Alpha"}),
+        json!({"action":"delete_project"}),
+        json!({"action":"delete_diagram"}),
+    ] {
+        reject(&mut b, "edit", args);
+    }
+    call(&mut b, "edit", json!({"action":"lock_page"}));
+    reject(
+        &mut b,
+        "edit",
+        json!({"action":"rename_diagram","name":"Locked"}),
+    );
+}

@@ -60,8 +60,8 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "edit",
-            "Manipulate selected items or diagram. Use lock_page only for the entire diagram. Never unlock to bypass an active assignment.",
-            json!({"action":{"type":"string","enum":["undo","redo","delete","duplicate","layout","lock","lock_page","unlock","unlock_page"]}}),
+            "Edit the selection or page. Only rename actions take a new name, for the active diagram or project. Never bypass an assignment lock.",
+            json!({"action":{"type":"string","enum":["undo","redo","delete","duplicate","layout","lock","lock_page","unlock","unlock_page","rename_diagram","rename_project"]},"name":text}),
             &["action"],
         ),
         tool(
@@ -185,6 +185,18 @@ mod tests {
                     .unwrap()
                     .contains(&json!("detail"))
             );
+        }
+    }
+
+    #[test]
+    fn rename_is_scoped_to_the_active_project_or_diagram() {
+        let edit = parameters("edit");
+        assert_eq!(edit["required"], json!(["action"]));
+        assert_eq!(edit["properties"]["name"]["type"], "string");
+        let actions = edit["properties"]["action"]["enum"].as_array().unwrap();
+        for kind in ["project", "diagram"] {
+            assert!(actions.contains(&json!(format!("rename_{kind}"))));
+            assert!(!actions.contains(&json!(format!("delete_{kind}"))));
         }
     }
 
