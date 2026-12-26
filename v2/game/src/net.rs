@@ -81,7 +81,10 @@ impl Net {
     /// These are the only model-facing POST routes. Approval stays on the
     /// separate human control, even if a model supplies an unexpected path.
     pub fn tool(&mut self, call_id: String, path: &str, args: serde_json::Value) {
-        if matches!(path, "/api/file" | "/api/browser" | "/api/search") {
+        if matches!(
+            path,
+            "/api/file" | "/api/browser" | "/api/search" | "/api/manifest"
+        ) {
             self.tools
                 .push((call_id, Pending::post(path, &args, self.now)));
         } else {

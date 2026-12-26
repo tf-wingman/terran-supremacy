@@ -81,6 +81,9 @@ enum Command {
         action: String,
         run: Id,
     },
+    ListFiles {
+        run: Id,
+    },
     ReadCode {
         run: Id,
         path: String,
@@ -312,6 +315,13 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
                     );
                 }
             }
+        }
+        Command::ListFiles { run } => {
+            assignment(book, runs, run, true)?;
+            return Ok(Effect::Tool {
+                path: "/api/manifest",
+                args: json!({"run":run}),
+            });
         }
         Command::ReadCode { run, path } => {
             assignment(book, runs, run, true)?;
@@ -648,8 +658,8 @@ fn report(run: &Run) -> Value {
     out["items"] = rows(nodes.chain(links), 3072);
     out["item_count"] = json!(scope.nodes.len() + scope.links.len());
     out["instruction"] = json!(short(&run.instruction, 1024));
-    out["files"] = rows(run.files.iter().map(|path| json!(path)), 4096);
-    out["file_count"] = json!(run.files.len());
+    out["changed_files"] = rows(run.files.iter().map(|path| json!(path)), 4096);
+    out["changed_count"] = json!(run.files.len());
     out["documents"] = run.documents.as_ref().map_or(Value::Null, |d| {
         let mut docs = json!({});
         for (name, text) in d.sections() {
@@ -890,6 +900,16 @@ mod tests {
         };
         assert_eq!(output["documents"]["checks"], "Test browser");
         assert!(!output.to_string().contains("internal"));
+        assert_eq!(output["changed_files"][0], "index.html");
+        assert!(matches!(
+            apply(&mut b, &runs, "list_files", json!({"run":id})).unwrap(),
+            Effect::Tool {
+                path: "/api/manifest",
+                ..
+            }
+        ));
+        // A ZIP export is an operator action.
+        assert!(apply(&mut b, &runs, "snapshot", json!({"run":id})).is_err());
         let source = json!({"run":id,"path":"src/lib.rs"});
         let browser = json!({"run":id,"action":"fill","target":"@e2","text":"Hello"});
         assert!(matches!(
@@ -916,11 +936,13 @@ mod tests {
             .is_err()
         );
         runs[0].phase = Phase::Building;
+        assert!(apply(&mut b, &runs, "list_files", json!({"run":id})).is_err());
         assert!(apply(&mut b, &runs, "browser", browser.clone()).is_err());
         assert!(apply(&mut b, &runs, "read_code", source.clone()).is_err());
         runs[0].phase = Phase::Complete;
         call(&mut b, "create", json!({"kind":"project","name":"Beta"}));
         assert!(apply(&mut b, &runs, "agent", report).is_err());
+        assert!(apply(&mut b, &runs, "list_files", json!({"run":id})).is_err());
         assert!(apply(&mut b, &runs, "browser", browser).is_err());
         assert!(apply(&mut b, &runs, "read_code", source).is_err());
         let Effect::Reply(fleet) =
