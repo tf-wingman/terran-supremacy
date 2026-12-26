@@ -59,6 +59,8 @@ pub struct Pad {
     pub dial: Vec<DialInput>,
     /// Set by the editor while a radial menu owns the controls.
     pub wheel: bool,
+    /// The command deck uses row focus, independent of the diagram pointer.
+    pub deck: bool,
     /// Keep D-pad pixel steps while placing ships or connecting ports.
     pub precise: bool,
     /// Outside the canvas the right stick scrolls the panel under the cursor.
@@ -284,6 +286,11 @@ impl Pad {
             return;
         }
         self.active = true;
+        if self.deck && self.held.is_none() {
+            self.command_deck(p, input, dt);
+            self.voice(p);
+            return;
+        }
         if self.held.is_none() && !self.wheel && self.type_with_controller(ctx, id, p, input, dt) {
             self.voice(p);
             return;
@@ -349,6 +356,37 @@ impl Pad {
         }
         if p.just_pressed(Button::Select) {
             self.actions.push(PadAction::Emma);
+        }
+    }
+
+    fn command_deck(&mut self, p: &Gamepad, input: &mut RawInput, dt: f32) {
+        use Button::*;
+        // Share the deck's keyboard path. In particular, Cross should pick
+        // the highlighted row even when the reticle is still over a ship.
+        if p.any_just_pressed([East, Start]) {
+            tap(input, Key::Escape);
+            self.wait_for_neutral = true;
+            return;
+        }
+        let mut y = dpad(p).y;
+        let stick = p.left_stick().y;
+        if y == 0 && stick.abs() > 0.55 {
+            y = -stick.signum() as i32;
+        }
+        let step = self.nudge.step(IVec2::new(0, y), dt, 0.14);
+        if step.y != 0 {
+            tap(
+                input,
+                if step.y > 0 {
+                    Key::ArrowDown
+                } else {
+                    Key::ArrowUp
+                },
+            );
+        }
+        if p.just_pressed(South) {
+            tap(input, Key::Enter);
+            self.wait_for_neutral = true;
         }
     }
 
@@ -423,7 +461,6 @@ impl Pad {
                 (LeftTrigger, PadAction::Previous),
                 (RightTrigger, PadAction::Next),
                 (LeftThumb, PadAction::Fit),
-                (Start, PadAction::Help),
             ] {
                 if p.just_pressed(button) {
                     self.actions.push(action);
@@ -433,6 +470,9 @@ impl Pad {
             if zoom != 0. {
                 self.actions.push(PadAction::Zoom((zoom * dt * 1.8).exp()));
             }
+        }
+        if self.held.is_none() && p.just_pressed(Start) {
+            self.actions.push(PadAction::Help);
         }
         let pan = stick(p.right_stick()) * (dt * 800.);
         if pan != egui::Vec2::ZERO {
@@ -454,6 +494,9 @@ fn overlay(pad: Res<Pad>, mut contexts: Query<&mut EguiContext, With<PrimaryEgui
         return;
     };
     let ctx = context.get_mut();
+    if pad.deck {
+        return;
+    }
     if let Some(keyboard) = &pad.keyboard {
         keyboard.draw(ctx);
         return;

@@ -22,6 +22,69 @@ fn frame(ctx: &egui::Context, pad: &mut Pad, device: &mut Gamepad) {
 }
 
 #[test]
+fn command_deck_focus_confirm_and_back_do_not_touch_the_cursor() {
+    let ctx = egui::Context::default();
+    let mut pad = Pad {
+        canvas: Some(Rect::NOTHING),
+        ..Default::default()
+    };
+    let mut device = Gamepad::default();
+    device.digital_mut().press(Start);
+    frame(&ctx, &mut pad, &mut device);
+    assert_eq!(pad.actions, [PadAction::Help]);
+    let cursor = pad.reticle();
+    pad.deck = true;
+    for (button, key) in [
+        (DPadDown, Key::ArrowDown),
+        (DPadUp, Key::ArrowUp),
+        (South, Key::Enter),
+        (East, Key::Escape),
+        (Start, Key::Escape),
+    ] {
+        device.digital_mut().reset_all();
+        device.digital_mut().press(button);
+        frame(&ctx, &mut pad, &mut device);
+        assert!(ctx.input(|i| i.key_pressed(key) && !i.pointer.any_down()));
+        assert_eq!(pad.reticle(), cursor);
+        assert!(pad.actions.is_empty() && pad.dial.is_empty());
+        frame(&ctx, &mut pad, &mut device);
+        assert!(!ctx.input(|i| i.key_pressed(key)));
+    }
+}
+
+#[test]
+fn deck_stick_repeats_and_confirm_cannot_spill_into_canvas_movement() {
+    let ctx = egui::Context::default();
+    let mut pad = Pad {
+        deck: true,
+        canvas: Some(Rect::NOTHING),
+        ..Default::default()
+    };
+    let mut device = Gamepad::default();
+    device.analog_mut().set(LeftStickY, -0.25);
+    frame(&ctx, &mut pad, &mut device);
+    assert!(!ctx.input(|i| i.key_pressed(Key::ArrowDown)));
+    device.analog_mut().set(LeftStickY, -1.);
+    let mut moves = 0;
+    for _ in 0..25 {
+        frame(&ctx, &mut pad, &mut device);
+        moves += ctx.input(|i| i.num_presses(Key::ArrowDown));
+    }
+    assert_eq!(moves, 2);
+    device.digital_mut().press(South);
+    frame(&ctx, &mut pad, &mut device);
+    pad.deck = false;
+    pad.canvas = input().screen_rect;
+    device.digital_mut().release(South);
+    frame(&ctx, &mut pad, &mut device);
+    assert!(pad.reticle().is_none());
+    assert!(!ctx.input(|i| i.pointer.any_click()));
+    device.analog_mut().set(LeftStickY, 0.);
+    frame(&ctx, &mut pad, &mut device);
+    assert_eq!(pad.reticle(), Some(pos2(500., 400.)));
+}
+
+#[test]
 fn dpad_hops_warp_egui_before_cross_then_drag_uses_pixels() {
     let mut device = Gamepad::default();
     let mut pad = Pad {
