@@ -117,8 +117,13 @@ impl Voice {
             self.start(Mode::Text, audio);
         }
         if let Some(link) = &mut self.active {
-            audio.interrupt();
-            link.say(text);
+            if link.say(&text) {
+                audio.interrupt();
+            } else {
+                self.events.push(Event::Error(
+                    "Message too long. Send a shorter instruction.".into(),
+                ));
+            }
         }
     }
 

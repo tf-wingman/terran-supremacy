@@ -10,6 +10,7 @@ use std::{collections::HashSet, time::Duration};
 const CONTEXT_INTERVAL: Duration = Duration::from_millis(300);
 const FRAME_BYTES: usize = 2_400; // 50 ms of mono PCM16 at 24 kHz.
 const MAX_PRE_ROLL: usize = 48_000 * 15;
+const MAX_FRAME: usize = 256 * 1024; // Axum /api/voice message limit.
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -50,20 +51,51 @@ fn text(value: Value) -> WsMessage {
     WsMessage::Text(value.to_string())
 }
 
+/// Tool results are JSON inside a JSON string. Account for both rounds of
+/// escaping, and mark a partial result so Emma cannot mistake it for a file.
+fn result_frame(id: &str, output: &str) -> WsMessage {
+    let encode = |value: &str| json!({"type":"result","call_id":id,"output":value}).to_string();
+    if output.len() <= MAX_FRAME {
+        let frame = encode(output);
+        if frame.len() <= MAX_FRAME {
+            return WsMessage::Text(frame);
+        }
+    }
+    let preview = json!({
+        "truncated":true, "total_bytes":output.len(),
+        "excerpt":&output[..output.floor_char_boundary(48 * 1024)],
+    });
+    WsMessage::Text(encode(&preview.to_string()))
+}
+
 impl Outbox {
+    fn queue_text(&mut self, message: &str) -> bool {
+        let before = self.text.len();
+        if before > 0 {
+            self.text.push('\n');
+        }
+        self.text.push_str(message);
+        // A truncated instruction can reverse the operator's intent.
+        if self.text.len() > MAX_FRAME || json!(self.text).to_string().len() > MAX_FRAME - 128 {
+            self.text.truncate(before);
+            return false;
+        }
+        true
+    }
+
     fn flush(&mut self, mode: Mode, ctx: &str, finish: bool, mut send: impl FnMut(WsMessage)) {
         if mode != Mode::Dictate {
             let due = self
                 .last_update
                 .is_none_or(|t| t.elapsed() >= CONTEXT_INTERVAL);
             if ctx != self.context && (due || !self.text.is_empty() || !self.results.is_empty()) {
-                let excerpt = &ctx[..ctx.floor_char_boundary(ctx.len().min(65536))];
+                let excerpt = &ctx[..ctx.floor_char_boundary(MAX_FRAME / 6 - 128)];
                 send(text(json!({"type":"context","text":excerpt})));
                 self.context = ctx.to_owned();
                 self.last_update = Some(Instant::now());
             }
             for (id, output) in self.results.drain(..) {
-                send(text(json!({"type":"result","call_id":id,"output":output})));
+                send(result_frame(&id, &output));
             }
             if !self.text.is_empty() {
                 send(text(
@@ -153,11 +185,8 @@ impl Link {
         self.flush("");
     }
 
-    pub fn say(&mut self, message: String) {
-        if !self.outbox.text.is_empty() {
-            self.outbox.text.push('\n');
-        }
-        self.outbox.text.push_str(&message);
+    pub fn say(&mut self, message: &str) -> bool {
+        self.outbox.queue_text(message)
     }
 
     pub fn answer(&mut self, id: String, result: Value) {
@@ -325,6 +354,23 @@ mod tests {
         assert_eq!(frames.len(), 2);
         assert!(matches!(&frames[0],WsMessage::Binary(b) if b==&[0,1]));
         assert!(matches!(&frames[1],WsMessage::Text(t) if t==r#"{"type":"finish"}"#));
+    }
+
+    #[test]
+    fn flag_oversized_tool_results_but_never_truncate_an_instruction() {
+        let output = json!({"source":"\"🚀".repeat(MAX_FRAME / 6)}).to_string();
+        let WsMessage::Text(frame) = result_frame("123", &output) else {
+            panic!()
+        };
+        assert!(frame.len() <= MAX_FRAME);
+        let envelope: Value = serde_json::from_str(&frame).unwrap();
+        let body: Value = serde_json::from_str(envelope["output"].as_str().unwrap()).unwrap();
+        assert_eq!(body["truncated"], true);
+        assert_eq!(body["total_bytes"], output.len());
+        let mut q = Outbox::default();
+        assert!(q.queue_text("First request"));
+        assert!(!q.queue_text(&"\n".repeat(MAX_FRAME / 2)));
+        assert_eq!(q.text, "First request");
     }
 
     #[test]
