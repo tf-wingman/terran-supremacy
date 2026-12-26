@@ -767,6 +767,8 @@ impl View {
                     c.gamma_multiply(if sel || hot { 0.24 } else { 0.145 }),
                 );
                 art.ship(p, n.kind, frame.translate(vec2(0., offset)));
+            } else if n.kind == Kind::Note && !self.flat {
+                targeting::note(p, n, r, tube_scale, locked);
             } else if n.kind == Kind::Note {
                 note(p, n, r, size);
             } else if n.kind == Kind::Text {
