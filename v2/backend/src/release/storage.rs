@@ -1,13 +1,18 @@
 //! Linux descriptor-relative I/O. Every lookup inside a release rejects symlinks
 //! and mount crossings in the same syscall that opens the file.
 use super::*;
-use rustix::fs::{Dir, Mode, OFlags, ResolveFlags, mkdirat, openat2};
+use rustix::fs::{
+    Dir, Mode, OFlags, RenameFlags, ResolveFlags, fchmod, mkdirat, openat2, renameat_with,
+};
 use rustix::io::Errno;
 use std::{
     ffi::OsStr,
-    fs::File,
-    io::Read,
-    os::{fd::AsRawFd, unix::fs::MetadataExt},
+    fs::{File, Permissions},
+    io::{Read, Write},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, PermissionsExt},
+    },
     path::{Component, Path},
 };
 
@@ -205,4 +210,100 @@ fn snapshot(project: &File, run: Id, history: bool) -> Result<Tree> {
 pub fn source(root: &Path, project: Id, run: Id) -> Result<Vec<(String, String)>> {
     let dir = project_dir(root, project, false)?;
     Ok(snapshot(&dir, run, false)?.into_iter().collect())
+}
+
+fn write_new(stage: &File, path: &str, body: &str) -> Result<()> {
+    let mut dir = stage.try_clone()?;
+    let mut parts = path.rsplitn(2, '/');
+    let name = parts.next().context("Missing release file name")?;
+    if let Some(parent) = parts.next() {
+        for part in parent.split('/') {
+            dir = directory(&dir, OsStr::new(part), true, WITHIN)?;
+        }
+    }
+    // This descriptor is the only writer. Each new inode starts read-only.
+    let mut file = File::from(openat2(
+        &dir,
+        name,
+        OFlags::WRONLY | OFlags::EXCL | OFlags::CREATE | OFlags::CLOEXEC,
+        Mode::RUSR,
+        WITHIN,
+    )?);
+    file.write_all(body.as_bytes())?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// Seal from the bottom up. On a failed commit, restore owner access only
+/// inside this private staging area so that TempDir can clean it up.
+fn directories(stage: &File, tree: &Tree, mode: Mode) -> Result<()> {
+    let mut parents = BTreeSet::new();
+    for path in tree.keys() {
+        for (i, _) in path.match_indices('/') {
+            parents.insert(&path[..i]);
+        }
+    }
+    for parent in parents.into_iter().rev() {
+        let dir = directory(stage, OsStr::new(parent), false, WITHIN)?;
+        fchmod(&dir, mode)?;
+        dir.sync_all()?;
+    }
+    fchmod(stage, mode)?;
+    stage.sync_all()?;
+    Ok(())
+}
+
+/// Materialize a fully validated snapshot in a private sibling directory.
+/// The single no-replace rename is the commit point for concurrent publishers.
+/// The caller owns approval and baseline selection. No project code is executed.
+pub fn publish(
+    root: &Path,
+    project: Id,
+    run: Id,
+    baseline: Option<Id>,
+    output: &Value,
+    documents: &[(&str, &str)],
+) -> Result<Vec<String>> {
+    let project = project_dir(root, project, true)?;
+    let mut tree = match baseline {
+        Some(id) => {
+            snapshot(&project, id, true).context("Cannot seed this release from its baseline")?
+        }
+        None => Tree::new(),
+    };
+    let changed = merge(&mut tree, output)?;
+    add_documents(&mut tree, run, documents)?;
+
+    let temporary = tempfile::Builder::new()
+        .prefix(".stage-")
+        .rand_bytes(16)
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in(fd_path(&project))?;
+    let name = temporary
+        .path()
+        .file_name()
+        .context("Missing staging directory")?;
+    let stage = directory(&project, name, false, WITHIN)?;
+    for (path, body) in &tree {
+        write_new(&stage, path, body).with_context(|| format!("Cannot stage {path}"))?;
+    }
+    let commit = directories(&stage, &tree, Mode::RUSR | Mode::XUSR).and_then(|()| {
+        renameat_with(
+            &project,
+            name,
+            &project,
+            run.to_string(),
+            RenameFlags::NOREPLACE,
+        )
+        .context("Cannot publish this run. Existing releases cannot be overwritten")
+    });
+    if let Err(error) = commit {
+        let _ = directories(&stage, &tree, Mode::RWXU);
+        return Err(error);
+    }
+    let _ = temporary.keep();
+    project
+        .sync_all()
+        .context("Release is visible but directory sync failed")?;
+    Ok(changed)
 }

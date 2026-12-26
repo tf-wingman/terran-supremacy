@@ -6,7 +6,7 @@ use station::Id;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod storage;
-pub use storage::{file, source};
+pub use storage::{file, publish, source};
 
 type Tree = BTreeMap<String, String>;
 const MAX_FILES: usize = 256;
