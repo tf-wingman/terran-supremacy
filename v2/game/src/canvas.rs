@@ -1,6 +1,21 @@
 use crate::art::*;
 use bevy_egui::egui::*;
 use station::{Diagram, Id as Key, Kind, Link, Node, geometry};
+use std::{
+    cell::{RefCell, RefMut},
+    hash::{DefaultHasher, Hash, Hasher},
+};
+
+/// The same projected routes drive drawing and hit-testing.
+#[derive(Default)]
+pub struct GeometryCache(RefCell<Projection>);
+
+#[derive(Default)]
+struct Projection {
+    stamp: Option<u64>,
+    paths: Vec<Vec<Pos2>>,
+    tags: Vec<(Key, Rect)>,
+}
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Sky {
@@ -20,6 +35,8 @@ pub struct View {
     pub motion: bool,
     pub snap: bool,
     pub labels: bool,
+    #[doc(hidden)]
+    pub cache: GeometryCache,
 }
 impl Default for View {
     fn default() -> Self {
@@ -33,6 +50,7 @@ impl Default for View {
             motion: true,
             snap: true,
             labels: true,
+            cache: GeometryCache::default(),
         }
     }
 }
@@ -91,6 +109,32 @@ impl View {
             .map(|q| self.at(q.into()))
             .collect()
     }
+    fn projection(&self, d: &Diagram) -> RefMut<'_, Projection> {
+        // Live drags can move geometry between saved revisions. Only the
+        // visible inputs belong in this fingerprint, never the note bodies.
+        let mut state = DefaultHasher::new();
+        (d.id, d.locked, self.flat, self.labels).hash(&mut state);
+        let origin = self.at(Pos2::ZERO);
+        [origin.x, origin.y, self.scale]
+            .map(f32::to_bits)
+            .hash(&mut state);
+        for n in &d.nodes {
+            (n.id, n.kind as u8, n.locked, &n.label).hash(&mut state);
+            [n.x, n.y, n.w, n.h].map(f32::to_bits).hash(&mut state);
+        }
+        for e in &d.links {
+            (e.id, e.from, e.to, e.route as u8, e.locked, &e.label).hash(&mut state);
+            e.bend.map(|b| b.map(f32::to_bits)).hash(&mut state);
+        }
+        let mut view = self.cache.0.borrow_mut();
+        let stamp = Some(state.finish());
+        if view.stamp != stamp {
+            view.paths = d.links.iter().map(|e| self.route(d, e)).collect();
+            view.tags.clear();
+            view.stamp = stamp;
+        }
+        view
+    }
     fn handle(&self, edge: &Link, path: &[Pos2]) -> Option<Pos2> {
         if path.len() < 2 {
             return None;
@@ -104,27 +148,19 @@ impl View {
         self.handle(edge, &self.route(d, edge))
     }
     pub fn hit(&self, d: &Diagram, pt: Pos2) -> Option<Key> {
+        // Resize and connection handles have priority over nearby labels.
         for n in d.nodes.iter().rev() {
-            let mut r = self.rect(n).expand(6.);
-            if self.labels {
-                r.max.y += 27. * self.scale
-            }
-            if r.contains(pt) {
+            if self.rect(n).expand(6.).contains(pt) {
                 return Some(n.id);
             }
         }
-        for e in d.links.iter().rev() {
-            let path = self.route(d, e);
-            if !e.label.is_empty()
-                && let Some((c, _)) = along(&path, 0.5)
-                && Rect::from_center_size(
-                    c,
-                    vec2((e.label.len() as f32 * 8.).clamp(46., 145.), 26.),
-                )
-                .contains(pt)
-            {
-                return Some(e.id);
+        let projection = self.projection(d);
+        for &(id, tag) in projection.tags.iter().rev() {
+            if tag.expand(2.).contains(pt) {
+                return Some(id);
             }
+        }
+        for (e, path) in d.links.iter().zip(&projection.paths).rev() {
             if path.windows(2).any(|w| {
                 let d = w[1] - w[0];
                 let t = ((pt - w[0]).dot(d) / d.length_sq().max(0.001)).clamp(0., 1.);
@@ -233,10 +269,12 @@ impl View {
         let t = if self.motion { time } else { 0. };
         self.background(p, art, t);
         let size = self.scale.clamp(0.78, 1.3);
-        for (i, e) in d.links.iter().enumerate() {
+        let mut projection = self.projection(d);
+        let Projection { paths, tags, .. } = &mut *projection;
+        tags.clear();
+        for (i, (e, path)) in d.links.iter().zip(paths.iter()).enumerate() {
             let chosen = selected.contains(&e.id);
             let c = if chosen { AMBER } else { color(e.color) };
-            let path = self.route(d, e);
             if path.len() < 2 {
                 continue;
             }
@@ -265,14 +303,14 @@ impl View {
             }
             if !self.flat
                 && self.motion
-                && let Some((q, dir)) = along(&path, (t * 0.33 + i as f32 * 0.38).fract())
+                && let Some((q, dir)) = along(path, (t * 0.33 + i as f32 * 0.38).fract())
             {
                 halo(p, q, 11., c);
                 line(p, q - dir * 6., q, FG, 3.);
             }
             if self.labels
                 && self.scale > 0.34
-                && let Some((mid, _)) = along(&path, 0.5)
+                && let Some((mid, _)) = along(path, 0.5)
             {
                 if !e.label.is_empty() {
                     let g = p.layout_no_wrap(
@@ -281,6 +319,7 @@ impl View {
                         c,
                     );
                     let label = Rect::from_center_size(mid, g.size() + vec2(13., 5.));
+                    tags.push((e.id, label));
                     p.rect_filled(label, 4., Color32::from_rgb(9, 23, 37));
                     outline(p, label, c.gamma_multiply(0.42), 4.);
                     p.galley(mid - g.size() * 0.5, g, c);
@@ -288,7 +327,7 @@ impl View {
             }
             if chosen
                 && !d.locked(e.id)
-                && let Some(q) = self.handle(e, &path)
+                && let Some(q) = self.handle(e, path)
             {
                 p.circle(q, 5., DEEP, Stroke::new(2.0_f32, AMBER));
                 p.circle_filled(q, 2., FG);
@@ -354,6 +393,7 @@ impl View {
                 let g = p.layout_no_wrap(name, font(16. * size), FG);
                 let anchor = r.center_bottom() + vec2(0., g.size().y * 0.5 + 9. * size);
                 let tag = Rect::from_center_size(anchor, g.size() + vec2(17., 6.));
+                tags.push((n.id, tag));
                 p.rect_filled(tag, 4., Color32::from_rgba_unmultiplied(7, 14, 24, 245));
                 outline(p, tag, if sel { c } else { LINE }, 4.);
                 p.galley(anchor - g.size() * 0.5, g, FG);
@@ -444,5 +484,25 @@ mod tests {
         d.links[0].bend = None;
         let point = view.link_handle(&d, &d.links[0]).unwrap();
         assert_eq!(view.hit(&d, point), Some(d.links[0].id));
+    }
+
+    #[test]
+    fn hit_areas_track_dragged_routes_between_revisions() {
+        let view = View {
+            area: Rect::from_min_size(Pos2::ZERO, vec2(1000., 700.)),
+            ..Default::default()
+        };
+        let mut d = station::examples::atlas().diagrams.remove(0);
+        let edge = d.links[0].id;
+        let mid = view.link_handle(&d, &d.links[0]).unwrap();
+        assert_eq!(view.hit(&d, mid), Some(edge));
+        let tag = mid - vec2(0., 42.);
+        view.projection(&d)
+            .tags
+            .push((edge, Rect::from_center_size(tag, vec2(55., 18.))));
+        assert_eq!(view.hit(&d, tag), Some(edge));
+        d.nodes[0].y -= 200.;
+        assert_eq!(view.hit(&d, tag), None);
+        assert_eq!(view.hit(&d, mid), None);
     }
 }
