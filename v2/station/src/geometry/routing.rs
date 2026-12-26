@@ -87,8 +87,44 @@ fn curve(a: Point, through: Point, b: Point) -> Vec<Point> {
         .collect()
 }
 
-fn elbow(a: &Node, b: &Node, bend: Option<Point>, lane: f32) -> Vec<Point> {
-    let horizontal = (a.x - b.x).abs() >= (a.y - b.y).abs();
+// Padded node bounds for axis-aligned paths. The bottom includes the tag
+// immediately below a ship. Manual bends always take priority.
+#[derive(Clone, Copy)]
+struct Bounds {
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+}
+impl Bounds {
+    fn around(n: &Node) -> Self {
+        Self {
+            left: n.x - n.w * 0.5 - 16.,
+            right: n.x + n.w * 0.5 + 16.,
+            top: n.y - n.h * 0.5 - 16.,
+            bottom: n.y + n.h * 0.5 + 16. + super::CAPTION,
+        }
+    }
+    fn include(&mut self, b: Self) {
+        self.left = self.left.min(b.left);
+        self.right = self.right.max(b.right);
+        self.top = self.top.min(b.top);
+        self.bottom = self.bottom.max(b.bottom);
+    }
+    fn crosses(self, points: &[Point]) -> bool {
+        points.windows(2).any(|p| {
+            p[0][0].max(p[1][0]) > self.left
+                && p[0][0].min(p[1][0]) < self.right
+                && p[0][1].max(p[1][1]) > self.top
+                && p[0][1].min(p[1][1]) < self.bottom
+        })
+    }
+}
+
+fn elbow(d: &Diagram, a: &Node, b: &Node, bend: Option<Point>, lane: f32) -> Vec<Point> {
+    let gap_x = (a.x - b.x).abs() - (a.w + b.w) * 0.5;
+    let gap_y = (a.y - b.y).abs() - (a.h + b.h) * 0.5;
+    let horizontal = gap_x >= gap_y;
     let mut s = [a.x, a.y];
     let mut t = [b.x, b.y];
     let limit = if horizontal {
@@ -97,7 +133,7 @@ fn elbow(a: &Node, b: &Node, bend: Option<Point>, lane: f32) -> Vec<Point> {
         a.w.min(b.w)
     } * 0.4;
     let axis = usize::from(horizontal);
-    let offset = lane.clamp(-limit, limit);
+    let offset = limit * lane / (limit + lane.abs());
     s[axis] += offset;
     t[axis] += offset;
     if let Some([x, y]) = bend {
@@ -115,17 +151,104 @@ fn elbow(a: &Node, b: &Node, bend: Option<Point>, lane: f32) -> Vec<Point> {
         result.dedup();
         return result;
     }
-    if s[0] == t[0] || s[1] == t[1] {
-        return vec![s, t];
-    }
-    let [x, y] = mix(s, t, 0.5);
-    let mut result = if horizontal {
-        vec![s, [x, s[1]], [x, t[1]], t]
-    } else {
-        vec![s, [s[0], y], [t[0], y], t]
+    // Center the trunk in the actual gap between faces of differently sized shapes.
+    let nudge = |space: f32| {
+        let margin = space.max(0.) * 0.3;
+        offset.clamp(-margin, margin)
     };
-    result.dedup();
-    result
+    let x = (s[0] + t[0]) * 0.5 + (t[0] - s[0]).signum() * (a.w - b.w) * 0.25 + nudge(gap_x);
+    let y = (s[1] + t[1]) * 0.5 + (t[1] - s[1]).signum() * (a.h - b.h) * 0.25 + nudge(gap_y);
+    let via_x = |x| vec![s, [x, s[1]], [x, t[1]], t];
+    let via_y = |y| vec![s, [s[0], y], [t[0], y], t];
+    let mut best = if s[0] == t[0] || s[1] == t[1] {
+        vec![s, t]
+    } else if horizontal {
+        via_x(x)
+    } else {
+        via_y(y)
+    };
+    let obstacles = || {
+        d.nodes
+            .iter()
+            .filter(|n| n.id != a.id && n.id != b.id)
+            .map(Bounds::around)
+    };
+    let mut blocked = false;
+    let mut span = Bounds::around(a);
+    span.include(Bounds::around(b));
+    for bounds in obstacles() {
+        if bounds.crosses(&best) {
+            span.include(bounds);
+            blocked = true;
+        }
+    }
+    if !blocked {
+        return best;
+    }
+
+    // Try a fixed number of channels instead of a full visibility grid on
+    // every frame. Prefer short routes with few elbows, keep the original
+    // when every route is blocked (e.g. overlapping user-placed shapes).
+    let mut cost = f32::INFINITY;
+    let mut consider = |mut points: Vec<Point>| {
+        points.dedup();
+        let length: f32 = points
+            .windows(2)
+            .map(|p| (p[1][0] - p[0][0]).abs() + (p[1][1] - p[0][1]).abs())
+            .sum();
+        let score = length + 24. * points.len() as f32;
+        if score < cost && !obstacles().any(|b| b.crosses(&points)) {
+            cost = score;
+            best = points;
+        }
+    };
+    if gap_x > 0. && gap_y > 0. {
+        consider(if horizontal { via_y(y) } else { via_x(x) });
+        consider(vec![s, [s[0], t[1]], t]);
+        consider(vec![s, [t[0], s[1]], t]);
+    }
+    let extra = if lane == 0. {
+        0.
+    } else {
+        20. + 20. * lane / (20. + lane.abs())
+    };
+    if gap_x > 0. {
+        for y in [span.top - extra, span.bottom + extra] {
+            consider(via_y(y));
+            if gap_x > 48. {
+                let dir = (b.x - a.x).signum();
+                let start_x = a.x + dir * (a.w * 0.5 + 20.);
+                let end_x = b.x - dir * (b.w * 0.5 + 20.);
+                consider(vec![
+                    s,
+                    [start_x, s[1]],
+                    [start_x, y],
+                    [end_x, y],
+                    [end_x, t[1]],
+                    t,
+                ]);
+            }
+        }
+    }
+    if gap_y > 0. {
+        for x in [span.left - extra, span.right + extra] {
+            consider(via_x(x));
+            if gap_y > 48. {
+                let dir = (b.y - a.y).signum();
+                let start_y = a.y + dir * (a.h * 0.5 + 20.);
+                let end_y = b.y - dir * (b.h * 0.5 + 20.);
+                consider(vec![
+                    s,
+                    [s[0], start_y],
+                    [x, start_y],
+                    [x, end_y],
+                    [t[0], end_y],
+                    t,
+                ]);
+            }
+        }
+    }
+    best
 }
 
 /// A single geometry for drawing, pointer hit-testing and direction arrows.
@@ -158,7 +281,7 @@ pub fn path(diagram: &Diagram, edge: &Link) -> Vec<[f32; 2]> {
         Route::Curve => curve(s, bend, t),
         Route::Direct if edge.bend.is_some() || lane != 0. => vec![s, bend, t],
         Route::Direct => vec![s, t],
-        Route::Orthogonal => elbow(a, b, edge.bend, lane),
+        Route::Orthogonal => elbow(diagram, a, b, edge.bend, lane),
     };
     let from_visible = trim(a, &mut points);
     points.reverse();
@@ -263,5 +386,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn elbow_bypasses_horizontal_and_vertical_obstacles_and_their_captions() {
+        let mut d = pair();
+        d.links.push(Link::new(d.nodes[1].id, d.nodes[0].id));
+        for link in &mut d.links {
+            link.route = Route::Orthogonal;
+        }
+        d.nodes.push(Node::new(Kind::Server, 260., 0.));
+        for [x, y] in [
+            [520., 0.],
+            [0., 490.],
+            [-520., 0.],
+            [0., -490.],
+            [510., 100.],
+        ] {
+            d.nodes[1].x = x;
+            d.nodes[1].y = y;
+            d.nodes[2].x = x * 0.5;
+            d.nodes[2].y = y * 0.5;
+            for edge in &d.links {
+                check(&d, edge);
+                let points = path(&d, edge);
+                assert!(!Bounds::around(&d.nodes[2]).crosses(&points), "{points:?}");
+            }
+            let mut reversed = path(&d, &d.links[1]);
+            reversed.reverse();
+            assert_ne!(path(&d, &d.links[0]), reversed);
+        }
+    }
+
+    #[test]
+    fn automatic_routing_does_not_replace_a_manual_anchor() {
+        let mut d = pair();
+        d.nodes[1].x = 600.;
+        d.nodes.push(Node::new(Kind::Server, 300., 0.));
+        d.links[0].route = Route::Orthogonal;
+        let auto = path(&d, &d.links[0]);
+        assert_eq!(auto.len(), 4);
+        assert!(auto[1][1] < 0.);
+        let anchor = [275., 220.];
+        d.links[0].bend = Some(anchor);
+        let manual = path(&d, &d.links[0]);
+        assert!(manual.contains(&anchor));
+        check(&d, &d.links[0]);
     }
 }

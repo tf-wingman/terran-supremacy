@@ -1,7 +1,7 @@
+use super::CAPTION;
 use crate::{Diagram, Node};
 use std::collections::HashMap;
 
-const CAPTION: f32 = 42.;
 const ROW_GAP: f32 = CAPTION + 52.;
 const COLUMN_GAP: f32 = 124.;
 

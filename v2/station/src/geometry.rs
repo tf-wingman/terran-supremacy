@@ -7,6 +7,8 @@ pub use routing::path;
 use crate::{Diagram, Id, Node};
 use std::collections::HashSet;
 
+const CAPTION: f32 = 42.;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
     Left,
