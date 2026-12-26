@@ -1,6 +1,7 @@
 //! Trusted CLI transport for the fleet. Every assignment has a fresh session.
 //! The caller owns the approval gate, graph snapshot and release filesystem.
 mod codex;
+mod opencode;
 mod response;
 mod transport;
 
