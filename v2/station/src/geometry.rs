@@ -97,8 +97,20 @@ pub fn align(diagram: &mut Diagram, ids: &[Id], action: Align) {
             .iter()
             .map(|n| center(n) + radius(n))
             .fold(f32::NEG_INFINITY, f32::max);
-        (lo + hi + side * (hi - lo)) * 0.5
+        match action {
+            Align::Left | Align::Top => lo,
+            Align::Right | Align::Bottom => hi,
+            _ => (lo + hi) * 0.5,
+        }
     };
+    // Matching the edge of an unusually large shape at a canvas limit can
+    // push a narrower shape's center outside the persistable range.
+    if shapes
+        .iter()
+        .any(|n| !n.locked && !crate::position(reference - side * radius(n)))
+    {
+        return;
+    }
     for node in shapes {
         if !node.locked {
             set(node, reference - side * radius(node));
@@ -150,5 +162,19 @@ mod tests {
         let snapshot = d.clone();
         align(&mut d, &ids, Align::Right);
         assert_eq!(d, snapshot);
+    }
+
+    #[test]
+    fn alignment_is_atomic_at_the_canvas_boundary() {
+        let mut d = row();
+        d.nodes[0].x = 1_000_000.;
+        d.nodes[0].w = 4096.;
+        d.nodes[1].w = 4096.;
+        let ids: Vec<_> = d.ids().collect();
+        let before = d.clone();
+        align(&mut d, &ids, Align::Right);
+        assert_eq!(d, before);
+        align(&mut d, &ids, Align::Center);
+        assert!(d.nodes.windows(2).all(|p| p[0].x == p[1].x));
     }
 }
