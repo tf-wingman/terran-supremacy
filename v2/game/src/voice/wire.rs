@@ -1,6 +1,6 @@
 //! Typed local protocol. Keep all project data out of transcription sessions.
 //! Context and keystrokes may arrive before the gateway acknowledges setup.
-use super::{Event, Mode};
+use super::{Event, Mode, Transcript, targets::Targets};
 use bevy::platform::time::Instant;
 use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
 use serde::Deserialize;
@@ -22,6 +22,9 @@ enum Notice {
     },
     User {
         text: String,
+        item_id: Option<String>,
+        audio_start_ms: Option<u64>,
+        prefix_padding_ms: Option<u64>,
     },
     Emma {
         text: String,
@@ -46,6 +49,7 @@ struct Outbox {
     text: String,
     results: Vec<(String, String)>,
     pcm: Vec<u8>,
+    targets: Targets,
 }
 
 fn text(value: Value) -> WsMessage {
@@ -70,6 +74,18 @@ fn result_frame(id: &str, output: &str) -> WsMessage {
 }
 
 impl Outbox {
+    fn capture(&mut self, mode: Mode, bytes: Vec<u8>) {
+        let len = bytes.len();
+        self.pcm.extend(bytes);
+        let dropped = self.pcm.len().saturating_sub(MAX_PRE_ROLL);
+        if dropped > 0 {
+            self.pcm.drain(..dropped);
+        }
+        if mode == Mode::Dictate {
+            self.targets.capture(len, dropped);
+        }
+    }
+
     fn queue_text(&mut self, message: &str) -> bool {
         let before = self.text.len();
         if before > 0 {
@@ -110,6 +126,9 @@ impl Outbox {
                 send(WsMessage::Binary(chunk.to_vec()));
             }
             self.pcm.clear();
+            if mode == Mode::Dictate {
+                self.targets.flush();
+            }
         }
         if finish && mode == Mode::Dictate {
             send(text(json!({"type":"finish"})));
@@ -173,12 +192,11 @@ impl Link {
     }
 
     pub fn capture(&mut self, bytes: Vec<u8>) {
-        self.outbox.pcm.extend(bytes);
-        if self.outbox.pcm.len() > MAX_PRE_ROLL {
-            self.outbox
-                .pcm
-                .drain(..self.outbox.pcm.len() - MAX_PRE_ROLL);
-        }
+        self.outbox.capture(self.mode, bytes);
+    }
+
+    pub fn set_target(&mut self, token: u64) {
+        self.outbox.targets.set(token);
     }
 
     pub fn finish(&mut self) {
@@ -208,6 +226,7 @@ impl Link {
         self.outbox.text.clear();
         self.outbox.results.clear();
         self.outbox.pcm.clear();
+        self.outbox.targets.discard_pending();
         self.calls.clear();
         if self.ready && self.mode != Mode::Dictate && !self.interrupted {
             self.interrupted = true;
@@ -241,8 +260,19 @@ impl Link {
                 self.status = "Error".into();
                 events.push(Event::Error(text));
             }
-            Notice::User { text } => events.push(if self.mode == Mode::Dictate {
-                Event::Dictation(text)
+            Notice::User {
+                text,
+                item_id,
+                audio_start_ms,
+                prefix_padding_ms,
+            } => events.push(if self.mode == Mode::Dictate {
+                let target = match (item_id, audio_start_ms, prefix_padding_ms) {
+                    (Some(id), Some(start), Some(prefix)) if !id.is_empty() => {
+                        self.outbox.targets.resolve(start, prefix, self.finish_sent)
+                    }
+                    _ => 0,
+                };
+                Event::Dictation(Transcript { target, text })
             } else {
                 Event::User(text)
             }),
@@ -352,10 +382,11 @@ mod tests {
     #[test]
     fn dictation_flushes_a_partial_frame_without_editor_context() {
         let mut queue = Outbox {
-            pcm: vec![0, 1],
             text: "sensitive".into(),
             ..Default::default()
         };
+        queue.targets.set(72931);
+        queue.capture(Mode::Dictate, vec![0, 1]);
         let mut frames = vec![];
         queue.flush(Mode::Dictate, "private notes", false, |m| frames.push(m));
         assert!(frames.is_empty());
@@ -363,6 +394,7 @@ mod tests {
         assert_eq!(frames.len(), 2);
         assert!(matches!(&frames[0],WsMessage::Binary(b) if b==&[0,1]));
         assert!(matches!(&frames[1],WsMessage::Text(t) if t==r#"{"type":"finish"}"#));
+        assert_eq!(queue.targets.resolve(0, 320, true), 72931);
     }
 
     #[test]

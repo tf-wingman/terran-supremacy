@@ -1,6 +1,7 @@
 //! One transport spans tabs, diagrams and project switches. Changing from
 //! dictation to Emma closes the microphone immediately, then drains only the
 //! old transcript. Never replay a submission or action after reconnecting.
+mod targets;
 mod wire;
 
 use crate::audio::Audio;
@@ -15,10 +16,30 @@ pub enum Mode {
 }
 
 #[derive(Debug, PartialEq)]
+pub struct Transcript {
+    /// Zero means the origin could not be determined. Retain the text only.
+    pub target: u64,
+    pub text: String,
+}
+
+impl std::ops::Deref for Transcript {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl From<&Transcript> for String {
+    fn from(value: &Transcript) -> Self {
+        value.text.clone()
+    }
+}
+
+#[derive(Debug, PartialEq)]
 pub enum Event {
     User(String),
     Emma(String),
-    Dictation(String),
+    Dictation(Transcript),
     Call {
         id: String,
         name: String,
@@ -42,6 +63,16 @@ pub struct Voice {
 }
 
 impl Voice {
+    /// Set a local destination token just after starting dictation and before
+    /// each poll. Already stopped sessions keep their own audio timelines.
+    pub fn set_target(&mut self, token: u64) {
+        if let Some(link) = &mut self.active
+            && link.mode == Mode::Dictate
+        {
+            link.set_target(token);
+        }
+    }
+
     pub fn mode(&self) -> Option<Mode> {
         self.active.as_ref().map(|link| link.mode)
     }
@@ -201,7 +232,10 @@ mod tests {
     #[test]
     fn disconnect_cancels_only_undispatched_actions() {
         let mut events = vec![
-            Event::Dictation("A note".into()),
+            Event::Dictation(Transcript {
+                target: 42,
+                text: "A note".into(),
+            }),
             Event::Call {
                 id: "c".into(),
                 name: "plan".into(),
@@ -213,7 +247,10 @@ mod tests {
         assert_eq!(
             events,
             [
-                Event::Dictation("A note".into()),
+                Event::Dictation(Transcript {
+                    target: 42,
+                    text: "A note".into()
+                }),
                 Event::User("Plan the diagram".into()),
             ]
         );
