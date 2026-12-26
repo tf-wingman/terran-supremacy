@@ -483,6 +483,23 @@ mod tests {
     }
 
     #[test]
+    fn a_curve_bows_outwards_even_when_the_pinned_faces_point_away() {
+        let d = pair();
+        let mut e = d.links[0].clone();
+        e.route = Route::Curve;
+        for (a, b) in [(Port::Top, Port::Top), (Port::Left, Port::Right)] {
+            e.from_port = Some(a);
+            e.to_port = Some(b);
+            let p = path(&d, &e);
+            assert!(p.len() > 12, "{p:?}");
+            assert!(p.iter().any(|q| q[1] < -70.));
+            for q in &p[1..p.len() - 1] {
+                assert!(d.nodes.iter().all(|n| radius(n, *q) >= 1.));
+            }
+        }
+    }
+
+    #[test]
     fn reciprocal_links_and_coincident_centers_are_visible() {
         let mut d = pair();
         d.links.push(Link::new(d.nodes[1].id, d.nodes[0].id));

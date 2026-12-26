@@ -168,6 +168,33 @@ fn leg(
     best
 }
 
+/// Round sharp transitions where a curve joins the leads or has to follow an
+/// exterior channel. Keep enough of each straight approach for its arrow.
+fn rounded(points: &[Point], bend: Option<Point>) -> Vec<Point> {
+    let mut result = vec![points[0]];
+    for (i, w) in points.windows(3).enumerate() {
+        let [a, b, c] = [w[0], w[1], w[2]];
+        let first = delta(a, b);
+        let last = delta(b, c);
+        let (l, r) = (length(first), length(last));
+        let dot = first[0] * last[0] + first[1] * last[1];
+        if Some(b) == bend || dot > 0.96 * l * r || l.min(r) < 1. {
+            result.push(b);
+            continue;
+        }
+        let trim = |len: f32, lead: bool| (len * 0.45).min(if lead { 12. } else { 32. }) / len;
+        let p = mix(b, a, trim(l, i == 0));
+        let q = mix(b, c, trim(r, i + 3 == points.len()));
+        for j in 0..=8 {
+            let t = j as f32 / 8.;
+            result.push(mix(mix(p, b, t), mix(b, q, t), t));
+        }
+    }
+    result.push(points[points.len() - 1]);
+    result.dedup();
+    result
+}
+
 pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> Vec<Point> {
     let (pa, pb) = if a.id == link.from {
         (link.from_port, link.to_port)
@@ -199,18 +226,23 @@ pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> 
     };
     let through = link.bend.or_else(|| (lane != 0.).then(|| offset(lane)));
     let mut points = vec![start[0]];
-    if link.route == Route::Curve {
-        let bend = link
-            .bend
-            .unwrap_or_else(|| offset(lane + (distance * 0.18).clamp(20., 90.)));
-        let arc = curve(s, bend, t);
-        if s != t
-            && !obstacles.iter().any(|&r| crosses(r, &arc))
-            && !arc.windows(3).any(|w| retraces(w[0], w[1], w[2]))
-            && !retraces(start[0], s, arc[1])
-            && !retraces(arc[arc.len() - 2], t, end[0])
-        {
-            points.extend(arc);
+    if link.route == Route::Curve && s != t {
+        // A pair of top ports needs the opposite bow from two bottom ports.
+        let bow = (distance * 0.18).clamp(20., 90.);
+        for side in [bow, -bow] {
+            let bend = link.bend.unwrap_or_else(|| offset(lane + side));
+            let arc = curve(s, bend, t);
+            if !obstacles.iter().any(|&r| crosses(r, &arc))
+                && !arc.windows(3).any(|w| retraces(w[0], w[1], w[2]))
+                && !retraces(start[0], s, arc[1])
+                && !retraces(arc[arc.len() - 2], t, end[0])
+            {
+                points.extend(arc);
+                break;
+            }
+            if link.bend.is_some() {
+                break;
+            }
         }
     }
     if points.len() == 1 {
@@ -225,5 +257,9 @@ pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> 
     }
     points.push(end[0]);
     points.dedup();
-    points
+    if link.route == Route::Curve {
+        rounded(&points, link.bend)
+    } else {
+        points
+    }
 }
