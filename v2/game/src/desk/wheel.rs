@@ -20,6 +20,7 @@ struct Dial {
     page: KeyId,
     selection: Vec<KeyId>,
     sector: Option<usize>,
+    keyboard: bool,
     opened: f64,
     fresh: bool,
 }
@@ -306,10 +307,11 @@ impl Ring {
         };
         let prompt = match dial.sector.map(|i| slots[i]) {
             Some(slot) if !slot.enabled => "Unavailable",
+            Some(_) if dial.keyboard => "Enter to use",
             Some(_) if pad => "Cross to use",
             Some(_) => "Click to use",
             None if pad => "Circle to exit",
-            None => "Esc to exit",
+            None => "Arrows / Esc",
         };
         title(
             p,
@@ -379,6 +381,7 @@ impl Desk {
             page: self.book.page().id,
             selection: self.book.selection.clone(),
             sector: None,
+            keyboard: false,
             opened: self.time,
             fresh: true,
         });
@@ -406,7 +409,7 @@ impl Desk {
                 dial.mode = Mode::Build { here: false };
                 dial.opened = self.time;
                 dial.fresh = true;
-                if !pad {
+                if !pad && !dial.keyboard {
                     dial.sector = None;
                 }
                 self.wheel.0 = Some(dial);
@@ -471,6 +474,7 @@ impl Desk {
                 DialInput::Aim(direction) => {
                     if let Some(dial) = &mut self.wheel.0 {
                         dial.sector = sector(direction);
+                        dial.keyboard = false;
                         if dial.sector.is_some() {
                             self.audio.cue_at(Cue::Step, direction.x)
                         }
@@ -514,6 +518,7 @@ impl Desk {
                 )
             });
             if moved || clicked {
+                dial.keyboard = false;
                 let hover = point.and_then(|pos| ring.hit(pos));
                 if hover != dial.sector
                     && let Some(i) = hover
@@ -529,9 +534,47 @@ impl Desk {
                 }
                 confirm = Some(false);
             }
-            if dial.sector.is_some_and(|i| choices[i].enabled) {
+            if !dial.keyboard && dial.sector.is_some_and(|i| choices[i].enabled) {
                 ctx.set_cursor_icon(CursorIcon::PointingHand);
             }
+        }
+        if let Some(i) = ctx.input(|input| {
+            if input.key_pressed(Key::ArrowUp) {
+                Some(0)
+            } else if input.key_pressed(Key::ArrowDown) {
+                Some(4)
+            } else if input.key_pressed(Key::ArrowRight) {
+                Some(dial.sector.map_or(2, |i| (i + 1) % 8))
+            } else if input.key_pressed(Key::ArrowLeft) {
+                Some(dial.sector.map_or(6, |i| (i + 7) % 8))
+            } else {
+                None
+            }
+        }) {
+            if dial.sector != Some(i) {
+                self.audio.cue_at(Cue::Step, axis(i).x);
+            }
+            dial.sector = Some(i);
+            dial.keyboard = true;
+        }
+        // Consume Enter before opening a form so the same event cannot also
+        // submit that form. Repeating a held key must not pick a second item.
+        if dial.keyboard
+            && ctx.input_mut(|input| {
+                input.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        Event::Key {
+                            key: Key::Enter,
+                            pressed: true,
+                            repeat: false,
+                            ..
+                        }
+                    )
+                }) && input.consume_key(Modifiers::NONE, Key::Enter)
+            })
+        {
+            confirm = Some(false);
         }
         dial.fresh = false;
         if let (Some(held), Some(i)) = (confirm, dial.sector)
@@ -588,6 +631,46 @@ mod tests {
             });
         });
         click
+    }
+
+    #[test]
+    fn arrow_keys_navigate_nested_tools_without_an_accidental_second_choice() {
+        let (ctx, mut desk, mut pad) = scene();
+        desk.launch_wheel(true, desk.view.area.center());
+        let key = |key, repeat| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers: Modifiers::NONE,
+        };
+        frame(
+            &ctx,
+            &mut desk,
+            &mut pad,
+            vec![key(Key::ArrowUp, false), key(Key::Enter, false)],
+        );
+        assert!(desk.wheel.open() && desk.tool == Tool::Select);
+        frame(&ctx, &mut desk, &mut pad, vec![key(Key::Enter, true)]);
+        assert!(desk.wheel.open() && desk.tool == Tool::Select);
+        frame(
+            &ctx,
+            &mut desk,
+            &mut pad,
+            vec![
+                key(Key::ArrowLeft, false),
+                Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed: false,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        frame(&ctx, &mut desk, &mut pad, vec![key(Key::Enter, false)]);
+        assert!(!desk.wheel.open());
+        assert_eq!(desk.tool, Tool::Place(Kind::Database));
     }
 
     #[test]
