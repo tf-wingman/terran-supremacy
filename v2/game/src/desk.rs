@@ -1,5 +1,6 @@
 mod actions;
 mod keys;
+mod menus;
 use crate::transfer::{Format, Transfer};
 use crate::{
     audio::{Audio, Cue},
@@ -139,10 +140,13 @@ impl Desk {
         self.audio.cue(Cue::Servo);
     }
     fn show(&mut self, ui: &mut Ui, pad: &mut Pad) {
-        for event in self
-            .net
-            .poll(&mut self.book, self.time, self.gesture.active())
-        {
+        for event in self.net.poll(
+            &mut self.book,
+            self.time,
+            self.gesture.active()
+                || self.menu.is_some()
+                || matches!(self.dialog, Some(Dialog::Name(_) | Dialog::Delete(_))),
+        ) {
             match event {
                 editor::net::Event::Loaded => self.fit = true,
                 editor::net::Event::Notice(s) | editor::net::Event::Error(s) => self.show_notice(s),
@@ -389,6 +393,7 @@ impl Desk {
                 AMBER,
             );
         }
+        self.popup(ui.ctx());
         self.dialogs(ui.ctx());
         if ui.input(|i| i.pointer.any_click()) {
             self.audio.cue(Cue::Select)
