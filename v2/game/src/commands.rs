@@ -53,6 +53,9 @@ enum Command {
         note: Option<String>,
         x: Option<f32>,
         y: Option<f32>,
+        width: Option<f32>,
+        height: Option<f32>,
+        color: Option<u8>,
         detail: Option<String>,
     },
     Connect {
@@ -60,6 +63,7 @@ enum Command {
         to: String,
         label: Option<String>,
         note: Option<String>,
+        color: Option<u8>,
     },
     Update {
         target: String,
@@ -69,6 +73,9 @@ enum Command {
         note: Option<String>,
         x: Option<f32>,
         y: Option<f32>,
+        width: Option<f32>,
+        height: Option<f32>,
+        color: Option<u8>,
         detail: Option<String>,
     },
     Select {
@@ -141,9 +148,15 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             note,
             x,
             y,
+            width,
+            height,
+            color,
             detail,
         } => {
             let mut n = Node::new(kind, x.unwrap_or_default(), y.unwrap_or_default());
+            n.w = width.unwrap_or(n.w);
+            n.h = height.unwrap_or(n.h);
+            n.color = color.unwrap_or(n.color);
             n.label = label;
             n.stack = stack.unwrap_or_default();
             n.note = note.unwrap_or_default();
@@ -162,6 +175,7 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             to,
             label,
             note,
+            color,
         } => {
             let a = item(book.page(), &from, true)?;
             let b = item(book.page(), &to, true)?;
@@ -171,6 +185,7 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             let mut link = Link::new(a, b);
             link.label = label.unwrap_or_default();
             link.note = note.unwrap_or_default();
+            link.color = color.unwrap_or(link.color);
             let id = link.id;
             book.connect(link)?;
             json!({"id":id,"from":a,"to":b})
@@ -183,18 +198,26 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             note,
             x,
             y,
+            width,
+            height,
+            color,
             detail,
         } => {
             let id = item(book.page(), &target, false)?;
             if book.page().locked(id) {
                 return Err("The item is locked.".into());
             }
-            let node_only =
-                kind.is_some() || stack.is_some() || x.is_some() || y.is_some() || detail.is_some();
+            let node_only = kind.is_some()
+                || stack.is_some()
+                || x.is_some()
+                || y.is_some()
+                || width.is_some()
+                || height.is_some()
+                || detail.is_some();
             if node_only && book.page().node(id).is_none() {
-                return Err("Connections accept label and note only.".into());
+                return Err("Only nodes have kind, position, size, stack or detail.".into());
             }
-            if !node_only && label.is_none() && note.is_none() {
+            if !node_only && label.is_none() && note.is_none() && color.is_none() {
                 return Err("Provide a field to update.".into());
             }
             let detail = detail
@@ -207,6 +230,9 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
                     n.kind = kind.unwrap_or(n.kind);
                     n.x = x.unwrap_or(n.x);
                     n.y = y.unwrap_or(n.y);
+                    n.w = width.unwrap_or(n.w);
+                    n.h = height.unwrap_or(n.h);
+                    n.color = color.unwrap_or(n.color);
                     if let Some(link) = detail {
                         n.detail = link;
                     }
@@ -220,6 +246,7 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
                         n.stack = v;
                     }
                 } else if let Some(e) = page.links.iter_mut().find(|e| e.id == id) {
+                    e.color = color.unwrap_or(e.color);
                     if let Some(v) = label {
                         e.label = v;
                     }
@@ -579,7 +606,8 @@ fn inspect(book: &Book, runs: &[Run], view: &str) -> Result<Value, String> {
                         json!({
                             "id":n.id,"label":n.label,"kind":n.kind,"stack":n.stack,
                             "note":short(&n.note,if priority { 2048 } else { 512 }),
-                            "x":n.x,"y":n.y,"w":n.w,"h":n.h,"locked":n.locked,"detail":n.detail,
+                            "x":n.x,"y":n.y,"width":n.w,"height":n.h,"color":n.color,
+                            "locked":n.locked,"detail":n.detail,
                         })
                     })
             });
@@ -593,7 +621,7 @@ fn inspect(book: &Book, runs: &[Run], view: &str) -> Result<Value, String> {
                         json!({
                             "id":e.id,"label":e.label,"from":e.from,"to":e.to,
                             "note":short(&e.note,if priority { 2048 } else { 512 }),
-                            "locked":e.locked,"arrows":e.arrows,"route":e.route,
+                            "locked":e.locked,"arrows":e.arrows,"route":e.route,"color":e.color,
                         })
                     })
             });
@@ -679,6 +707,7 @@ fn report(run: &Run) -> Value {
 mod tests {
     use super::*;
     mod diagrams;
+    mod properties;
     use station::{
         Library,
         fleet::{Brief, Documents},

@@ -12,6 +12,10 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 pub fn tools() -> Vec<Value> {
     let text = json!({"type":"string"});
     let number = json!({"type":"number"});
+    let width = json!({"type":"number","minimum":32,"maximum":4096});
+    let height = json!({"type":"number","minimum":24,"maximum":4096});
+    let color = json!({"type":"integer","minimum":0,"maximum":6,
+        "description":"0 blue, 1 cyan, 2 mint, 3 amber, 4 red, 5 violet, 6 gray."});
     let id = json!({"type":"string","description":"Exact label or ID in the current diagram."});
     let detail = json!({"type":"string","description":"Other diagram in this project by exact name or ID. Empty string detaches."});
     let kind = json!({"type":"string","enum":station::Kind::ALL});
@@ -37,19 +41,21 @@ pub fn tools() -> Vec<Value> {
         tool(
             "add_node",
             "Place a component or a free note. Omit x and y for automatic placement.",
-            json!({"kind":kind,"label":text,"x":number,"y":number,"stack":text,"note":text,"detail":detail}),
+            json!({"kind":kind,"label":text,"x":number,"y":number,
+                "width":width,"height":height,"color":color,"stack":text,"note":text,"detail":detail}),
             &["kind", "label"],
         ),
         tool(
             "update",
             "Edit only the supplied fields on a node or connection. Positions are absolute diagram units. Use note to replace its notes.",
-            json!({"target":id,"label":text,"stack":text,"note":text,"x":number,"y":number,"kind":kind,"detail":detail}),
+            json!({"target":id,"label":text,"stack":text,"note":text,"x":number,"y":number,
+                "width":width,"height":height,"color":color,"kind":kind,"detail":detail}),
             &["target"],
         ),
         tool(
             "connect",
             "Connect two nodes in the current diagram, from source to destination.",
-            json!({"from":id,"to":id,"label":text,"note":text}),
+            json!({"from":id,"to":id,"label":text,"note":text,"color":color}),
             &["from", "to"],
         ),
         tool(
@@ -197,6 +203,28 @@ mod tests {
         for kind in ["project", "diagram"] {
             assert!(actions.contains(&json!(format!("rename_{kind}"))));
             assert!(!actions.contains(&json!(format!("delete_{kind}"))));
+        }
+    }
+
+    #[test]
+    fn dimensions_and_palette_use_inspector_bounds_without_changing_required_fields() {
+        let add = parameters("add_node");
+        let update = parameters("update");
+        let connect = parameters("connect");
+        assert_eq!(add["required"], json!(["kind", "label"]));
+        assert_eq!(update["required"], json!(["target"]));
+        assert_eq!(connect["required"], json!(["from", "to"]));
+        for (field, min) in [("width", 32), ("height", 24)] {
+            let size = &add["properties"][field];
+            assert_eq!(size, &json!({"type":"number","minimum":min,"maximum":4096}));
+            assert_eq!(update["properties"][field], *size);
+            assert!(connect["properties"].get(field).is_none());
+        }
+        for schema in [add, update, connect] {
+            let palette = &schema["properties"]["color"];
+            assert_eq!(palette["type"], "integer");
+            assert_eq!(palette["minimum"], 0);
+            assert_eq!(palette["maximum"], 6);
         }
     }
 
