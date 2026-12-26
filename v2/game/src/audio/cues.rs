@@ -1,6 +1,50 @@
 //! A shared cue sheet for CPAL and Web Audio. Each layer crops a recording,
 //! with its own onset, pitch, fader and location across the stereo field.
 
+/// Equal-power transition between the two scores. Only select a track when
+/// its first samples are available. Reversing a fade picks up where it was.
+#[derive(Default)]
+pub struct Crossfade {
+    target: Option<usize>,
+    start: f64,
+    from: f64,
+}
+
+impl Crossfade {
+    pub const SECONDS: f64 = 1.5;
+
+    pub fn select(&mut self, index: usize, now: f64) -> bool {
+        if index > 1 || self.target == Some(index) {
+            return false;
+        }
+        self.from = self.position(now).unwrap_or(index as f64);
+        self.target = Some(index);
+        self.start = now;
+        true
+    }
+
+    fn position(&self, now: f64) -> Option<f64> {
+        let end = self.target? as f64;
+        if self.from == end || now >= self.start + Self::SECONDS {
+            return Some(end);
+        }
+        let progress = ((now - self.start) / Self::SECONDS).clamp(0., 1.);
+        Some(self.from + (end - self.from) * progress)
+    }
+
+    pub fn gains(&self, now: f64) -> [f32; 2] {
+        match self.position(now) {
+            None => [0., 0.],
+            Some(0.) => [1., 0.],
+            Some(1.) => [0., 1.],
+            Some(position) => {
+                let (second, first) = (position * std::f64::consts::FRAC_PI_2).sin_cos();
+                [first as f32, second as f32]
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
     Select,
@@ -263,6 +307,27 @@ impl Director {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn soundtrack_changes_are_equal_power_and_reversible_without_a_jump() {
+        let mut fade = Crossfade::default();
+        assert_eq!(fade.gains(0.), [0., 0.]);
+        assert!(fade.select(1, 0.));
+        assert_eq!(fade.gains(0.), [0., 1.]);
+        assert!(fade.select(0, 1.));
+        assert!(!fade.select(0, 1.5));
+        let half = fade.gains(1.75);
+        assert!((half[0] - half[1]).abs() < 1e-6);
+        assert!(fade.select(1, 1.75));
+        assert_eq!(fade.gains(1.75), half);
+        for step in 0..=150 {
+            let [left, right] = fade.gains(1.75 + step as f64 * 0.01);
+            assert!((left * left + right * right - 1.).abs() < 1e-6);
+        }
+        assert_eq!(fade.gains(3.25), [0., 1.]);
+        assert!(!fade.select(99, 4.));
+        assert_eq!(fade.gains(6.), [0., 1.]);
+    }
 
     #[test]
     fn speech_takes_priority_over_impacts_and_releases_to_the_current_bed() {
