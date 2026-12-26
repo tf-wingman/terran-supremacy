@@ -151,12 +151,13 @@ fn preview_rect(pt: Pos2, size: Vec2, area: Rect, occupied: &[Rect], routes: &[V
     best
 }
 
-/// Walk back from a port along the actual route, clearing any intervening
-/// caption. This also handles bottom-entry curves and reversed arrows.
+/// Walk back from a port along the actual route, clearing the node caption
+/// and the bend handle. This works for bottom-entry curves and both directions.
 fn arrow_site(
     path: &[Pos2],
     reverse: bool,
     caption: Option<Rect>,
+    handle: Option<Pos2>,
     size: f32,
 ) -> Option<(Pos2, Vec2)> {
     let length = path_length(path);
@@ -167,9 +168,12 @@ fn arrow_site(
     loop {
         let fraction = distance / length;
         let (tip, dir) = along(path, if reverse { fraction } else { 1. - fraction })?;
-        if distance >= length * 0.70 || !caption.is_some_and(|r| r.expand(6. * size).contains(tip))
-        {
-            return Some((tip, if reverse { -dir } else { dir }));
+        let dir = if reverse { -dir } else { dir };
+        let under_name = caption.is_some_and(|r| r.expand(6. * size).contains(tip));
+        let under_handle =
+            handle.is_some_and(|q| q.distance(tip - dir * (5. * size)) < 9. + 5. * size);
+        if distance >= length * 0.70 || !(under_name || under_handle) {
+            return Some((tip, dir));
         }
         distance = (distance + 3.).min(length * 0.70);
     }
@@ -693,10 +697,16 @@ impl View {
                 let pulse = self.motion.then(|| (t * 0.33 + i as f32 * 0.38).fract());
                 orbit_link(p, path, docks, c, tube_scale, hot, pulse);
             }
+            let locked = d.locked || e.locked;
+            let handle = if chosen && !locked {
+                self.handle(e, path)
+            } else {
+                None
+            };
             if e.arrows != station::Arrows::None {
                 let point_to = |key, reverse| {
                     let tag = captions.get(&key).map(|tag| tag.rect);
-                    if let Some((tip, dir)) = arrow_site(path, reverse, tag, size) {
+                    if let Some((tip, dir)) = arrow_site(path, reverse, tag, handle, size) {
                         if self.flat {
                             arrow(p, tip, dir, 11. * size, c);
                         } else {
@@ -709,7 +719,6 @@ impl View {
                     point_to(e.from, true);
                 }
             }
-            let locked = d.locked || e.locked;
             let show = self.labels && self.scale > 0.34 && !e.label.is_empty();
             if show || locked {
                 let text = show.then(|| {
@@ -726,10 +735,7 @@ impl View {
                     link_labels.push((tag, c));
                 }
             }
-            if chosen
-                && !locked
-                && let Some(q) = self.handle(e, path)
-            {
+            if let Some(q) = handle {
                 p.circle(q, 5., DEEP, Stroke::new(2.0_f32, AMBER));
                 p.circle_filled(q, 2., FG);
             }
@@ -935,13 +941,16 @@ mod tests {
     fn arrows_entering_a_bottom_port_clear_the_name_in_both_directions() {
         let path = [pos2(100., 230.), pos2(100., 134.)];
         let tag = Rect::from_center_size(pos2(100., 155.), vec2(110., 26.));
-        let (tip, dir) = arrow_site(&path, false, Some(tag), 1.).unwrap();
+        let (tip, dir) = arrow_site(&path, false, Some(tag), None, 1.).unwrap();
         assert!(tip.y > tag.bottom() + 5.);
         assert_eq!(dir, Vec2::UP);
         let inverted = [path[1], path[0]];
-        let (reverse, dir) = arrow_site(&inverted, true, Some(tag), 1.).unwrap();
+        let (reverse, dir) = arrow_site(&inverted, true, Some(tag), None, 1.).unwrap();
         assert!(tip.distance(reverse) < 0.001);
         assert_eq!(dir, Vec2::UP);
+        let handle = path[0].lerp(path[1], 0.5);
+        let (selected, _) = arrow_site(&path, false, Some(tag), Some(handle), 1.).unwrap();
+        assert!(selected.y > handle.y + 8.);
     }
 
     #[test]
