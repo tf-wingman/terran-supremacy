@@ -283,6 +283,30 @@ fn reticle(p: &Painter, rect: Rect, tint: Color32) {
     }
 }
 
+fn note(p: &Painter, n: &Node, rect: Rect, scale: f32) {
+    conventional(p, n.kind, rect, AMBER, Color32::from_rgb(58, 45, 30));
+    let body = rect.shrink2(vec2(8., 5.));
+    if !body.is_positive() {
+        return;
+    }
+    let p = p.with_clip_rect(body);
+    // The fold scales with the note, while type scales more slowly with zoom.
+    let fold = rect.min + rect.size() * vec2(0.78, 0.23);
+    let title_width = (fold.x - body.left() - 4.).max(1.);
+    let mut title = text::LayoutJob::simple(n.label.clone(), font(15. * scale), AMBER, title_width);
+    title.wrap.max_rows = 1;
+    let heading = p.layout_job(title);
+    let y = (body.top() + heading.size().y).max(fold.y) + 3.;
+    p.galley(body.min, heading, AMBER);
+    let font = FontId::proportional(12.5 * scale);
+    let rows = (body.bottom() - y) / p.fonts_mut(|fonts| fonts.row_height(&font));
+    if rows >= 1. {
+        let mut job = text::LayoutJob::simple(n.note.clone(), font, FG, body.width());
+        job.wrap.max_rows = rows as usize;
+        p.galley(pos2(body.left(), y), p.layout_job(job), FG);
+    }
+}
+
 fn idle_pointer(ctx: &Context) -> Option<Pos2> {
     if ctx.wants_keyboard_input() {
         return None;
@@ -739,23 +763,7 @@ impl View {
                 );
                 art.ship(p, n.kind, frame.translate(vec2(0., offset)));
             } else if n.kind == Kind::Note {
-                conventional(p, n.kind, r, AMBER, Color32::from_rgb(58, 45, 30));
-                let p = p.with_clip_rect(r.shrink(6.));
-                title(
-                    &p,
-                    r.min + vec2(5., 3.),
-                    Align2::LEFT_TOP,
-                    &n.label,
-                    15. * size,
-                    AMBER,
-                );
-                let g = p.layout(
-                    n.note.clone(),
-                    FontId::proportional(12.5 * size),
-                    FG,
-                    (r.width() - 15.).max(4.),
-                );
-                p.galley(r.min + vec2(8., 24. * size), g, FG);
+                note(p, n, r, size);
             } else if n.kind == Kind::Text {
                 text(
                     p,
