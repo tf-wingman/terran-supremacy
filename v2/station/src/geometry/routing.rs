@@ -54,19 +54,22 @@ fn lane(diagram: &Diagram, link: &Link) -> f32 {
     }
     let mut position = None;
     let mut count = 0;
+    let ends = (link.from, link.from_port, link.to, link.to_port);
     for other in &diagram.links {
-        if other.route == link.route
+        // A reconnect preview replaces its existing slot before grouping.
+        // A new preview takes the same lane it will occupy when appended.
+        if other.id == link.id {
+            position = Some(count);
+            count += 1;
+        } else if other.route == link.route
             && other.bend.is_none()
-            && ((other.from, other.to) == (link.from, link.to)
-                || (other.to, other.from) == (link.from, link.to))
+            && ((other.from, other.from_port, other.to, other.to_port) == ends
+                || (other.to, other.to_port, other.from, other.from_port) == ends)
         {
-            if other.id == link.id {
-                position = Some(count);
-            }
             count += 1;
         }
     }
-    position.map_or(0., |i| (2 * i + 1 - count) as f32 * 15.)
+    position.map_or(count as f32, |i| (2 * i + 1 - count) as f32) * 15.
 }
 
 fn curve(a: Point, through: Point, b: Point) -> Vec<Point> {
@@ -404,6 +407,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn drafts_preview_their_committed_lane_without_shifting_unrelated_ports() {
+        let mut d = pair();
+        let mut draft = Link::new(d.nodes[1].id, d.nodes[0].id);
+        let preview = path(&d, &draft);
+        d.links.push(draft.clone());
+        assert_eq!(path(&d, &draft), preview);
+        draft.to_port = Some(crate::Port::Right);
+        let preview = path(&d, &draft);
+        d.links[1] = draft.clone();
+        assert_eq!(path(&d, &draft), preview);
+        assert_eq!(lane(&d, &d.links[0]), 0.);
+        let mut replacement = d.links[0].clone();
+        replacement.from_port = Some(crate::Port::Right);
+        let preview = path(&d, &replacement);
+        d.links[0] = replacement;
+        assert_eq!(lane(&d, &d.links[0]), -15.);
+        assert_eq!(path(&d, &d.links[0]), preview);
     }
 
     #[test]
