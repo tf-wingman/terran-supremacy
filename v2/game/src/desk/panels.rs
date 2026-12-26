@@ -89,6 +89,16 @@ mod tests {
     }
 
     #[test]
+    fn a_second_press_dismisses_the_current_dossier() {
+        let mut desk = Desk::default();
+        for kind in [Panel::Properties, Panel::Fleet, Panel::Emma] {
+            desk.toggle_dossier(kind);
+            assert!(desk.panels.visible(Side::Inspector) && desk.panel == kind);
+            desk.toggle_dossier(kind);
+            assert!(!desk.panels.visible(Side::Inspector));
+        }
+    }
+    #[test]
     fn one_instrument_opens_at_a_time() {
         let mut p = Panels {
             quiet: true,

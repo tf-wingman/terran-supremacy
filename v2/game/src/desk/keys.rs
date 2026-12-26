@@ -88,11 +88,7 @@ impl Desk {
             return;
         }
         if ctx.input(|i| !i.modifiers.any() && i.key_pressed(Key::E)) {
-            if self.panels.visible(Side::Inspector) && self.panel == Panel::Properties {
-                self.panels.close();
-            } else {
-                self.inspect(Panel::Properties);
-            }
+            self.toggle_dossier(Panel::Properties);
             return;
         }
         if ctx.input(|i| !i.modifiers.any() && i.key_pressed(Key::M)) {

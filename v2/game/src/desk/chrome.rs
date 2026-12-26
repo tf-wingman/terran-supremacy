@@ -240,9 +240,9 @@ impl Desk {
             Icon::Fleet,
             &format!("FLEET  {busy}"),
             "Agent fleet",
-            reviews > 0,
+            reviews > 0 || self.panel == Panel::Fleet && self.panels.visible(Side::Inspector),
         ) {
-            self.inspect(Panel::Fleet)
+            self.toggle_dossier(Panel::Fleet)
         }
         if span > 582. {
             let plan = rect(fleet.left() - 121. * s, 0., 125. * s, 44. * s);
@@ -421,12 +421,14 @@ impl Desk {
             let active = match action {
                 Act::Tool(t) => t == self.tool,
                 Act::Left => self.panels.visible(Side::Shapes),
-                Act::Right => self.panels.visible(Side::Inspector),
+                Act::Right => {
+                    self.panels.visible(Side::Inspector) && self.panel == Panel::Properties
+                }
                 _ => false,
             };
             if self.flight_key(ui, at, icon, tip, active) {
                 if action == Act::Right {
-                    self.inspect(Panel::Properties)
+                    self.toggle_dossier(Panel::Properties)
                 } else {
                     self.act(action)
                 }

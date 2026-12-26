@@ -160,45 +160,52 @@ pub(super) fn scroll(ui: &mut Ui, r: Rect, id: impl std::hash::Hash, f: impl FnO
 
 impl Desk {
     pub(super) fn inspector(&mut self, ui: &mut Ui, r: Rect) {
+        use skin::*;
         let p = ui.painter().clone();
-        p.rect_filled(r, 0., PANEL);
-        line(&p, r.left_top(), r.left_bottom(), LINE, 1.);
-        let head = rect(r.left(), r.top(), r.width(), 42.);
-        line(&p, head.left_bottom(), head.right_bottom(), LINE, 1.);
-        let tabs = [
-            (Panel::Properties, "Properties", Icon::Inspector),
-            (Panel::Emma, "Emma", Icon::Headset),
-            (Panel::Fleet, "Fleet", Icon::Fleet),
-        ];
-        let width = head.width() / tabs.len() as f32;
-        for (i, (panel, label, icon)) in tabs.into_iter().enumerate() {
-            let r = rect(
-                head.left() + width * i as f32,
-                head.top(),
-                width,
-                head.height(),
-            );
-            let resp = ui
-                .interact(r, ui.make_persistent_id(("panel", panel)), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-            if resp.clicked() {
-                self.panel = panel;
-                self.audio.cue(Cue::Servo)
+        let (icon, label, tint) = match self.panel {
+            Panel::Emma => (Icon::Headset, "CAPTAIN'S CHANNEL", ICE),
+            Panel::Fleet => (Icon::Fleet, "FLEET OPERATIONS", GOLD),
+            Panel::Properties => {
+                let contact = self.book.single().and_then(|id| self.book.page().node(id));
+                if contact.is_some() {
+                    (Icon::Orbit, "SYSTEM DETAILS", ICE)
+                } else if self.book.single().is_some() {
+                    (Icon::Route, "LINK DETAILS", ICE)
+                } else if self.book.selection.is_empty() {
+                    (Icon::Master, "SECTOR DETAILS", ICE)
+                } else {
+                    (Icon::Layout, "GROUP ORDERS", ICE)
+                }
             }
-            let on = panel == self.panel;
-            if resp.hovered() {
-                p.rect_filled(r.shrink(1.), 2., RAISED);
-            }
-            if on {
-                line(&p, r.left_bottom(), r.right_bottom(), BLUE, 2.)
-            }
-            let c = if on { BLUE } else { MUTED };
-            let g = p.layout_no_wrap(label.into(), FontId::proportional(14.), c);
-            let half = g.size() * 0.5;
-            glyph(&p, icon, r.center() - vec2(half.x + 3., 0.), 16., c);
-            p.galley(r.center() - half + vec2(11., 0.), g, c);
+        };
+        plate(&p, r, 15., tint);
+        let head = rect(r.left(), r.top(), r.width(), 48.);
+        let left = head.left_center();
+        glyph(&p, icon, left + vec2(28., 0.), 23., tint);
+        nameplate(&p, head.shrink2(vec2(52., 0.)), label, 17., WHITE);
+        line(
+            &p,
+            head.left_bottom(),
+            head.right_bottom(),
+            STEEL.gamma_multiply(0.62),
+            1.,
+        );
+        let x = rect(head.right() - 44., head.top() + 7., 37., 34.);
+        let close = target(ui, x, "dismiss dossier", "Close  ·  Esc");
+        blade(&p, x, 6., false, close.hovered());
+        glyph(
+            &p,
+            Icon::Close,
+            x.center(),
+            20.,
+            if close.hovered() { GOLD } else { WHITE },
+        );
+        if close.clicked() {
+            self.panels.close();
+            self.audio.cue(Cue::Servo);
+            return;
         }
-        let body = Rect::from_min_max(head.left_bottom(), r.right_bottom());
+        let body = Rect::from_min_max(head.left_bottom(), r.right_bottom() - vec2(0., 10.));
         let id = self.book.single().unwrap_or(self.book.page().id);
         match self.panel {
             Panel::Properties => scroll(ui, body, ("properties", id), |ui| self.properties(ui)),

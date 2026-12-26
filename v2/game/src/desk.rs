@@ -154,6 +154,14 @@ impl Desk {
         self.panel = panel;
         self.panels.show(Side::Inspector);
     }
+    fn toggle_dossier(&mut self, panel: Panel) {
+        if self.panels.visible(Side::Inspector) && self.panel == panel {
+            self.panels.close();
+        } else {
+            self.inspect(panel);
+        }
+        self.audio.cue(Cue::Servo);
+    }
     fn done(&mut self, result: Result<(), String>) {
         if let Err(e) = result {
             self.show_notice(e)

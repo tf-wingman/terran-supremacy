@@ -148,7 +148,7 @@ impl Desk {
             self.companion.pinned = None;
             self.audio.cue(Cue::Servo);
         } else if touch.clicked() {
-            self.inspect(Panel::Emma);
+            self.toggle_dossier(Panel::Emma);
         }
         let light = if touch.hovered() { 0.08 } else { 0.033 } + speaking * 0.17;
         for (n, a) in [(1., 0.62), (0.8, 0.64), (0.61, 0.85)] {
@@ -209,11 +209,7 @@ impl Desk {
             tint,
         );
         if name.clicked() {
-            if self.panels.visible(Side::Inspector) && self.panel == Panel::Emma {
-                self.panels.close();
-            } else {
-                self.inspect(Panel::Emma)
-            }
+            self.toggle_dossier(Panel::Emma)
         }
         for (i, (mode, icon, tip)) in [
             (
@@ -321,7 +317,7 @@ impl Desk {
             WHITE,
         );
         if inspect.clicked() {
-            self.inspect(Panel::Properties)
+            self.toggle_dossier(Panel::Properties)
         }
         for (i, (icon, tip)) in [
             (
