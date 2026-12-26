@@ -93,10 +93,18 @@ mod tests {
             assert_eq!(bytes.len(), 2 * RATE as usize);
             assert!(
                 bytes[..RATE as usize]
-                    .chunks_exact(2)
-                    .all(|p| p == [0, 192])
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .all(|p| *p == [0, 192])
             );
-            assert!(bytes[RATE as usize..].chunks_exact(2).all(|p| p == [0, 32]));
+            assert!(
+                bytes[RATE as usize..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .all(|p| *p == [0, 32])
+            );
         }
     }
 
