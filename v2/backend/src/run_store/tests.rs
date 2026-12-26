@@ -2,7 +2,7 @@
 //! cargo test -p terran-server run_store::tests:: -- --ignored
 use super::*;
 use sqlx::{Connection, PgPool};
-use station::{Diagram, Kind, Node, fleet::Documents};
+use station::{Diagram, Kind, Library, Node, Project, fleet::Documents};
 
 fn brief() -> Brief {
     let mut diagram = Diagram::new("Checkout");
@@ -29,6 +29,13 @@ async fn review(c: &mut PgConnection, brief: &Brief) -> Result<Run> {
         checks: "Verify total".into(),
     });
     update(c, &run, Phase::Planning).await
+}
+
+async fn publish(c: &mut PgConnection, mut run: Run) -> Result<Run> {
+    run.phase = Phase::Building;
+    let mut build = update(c, &run, Phase::Review).await?;
+    build.phase = Phase::Complete;
+    update(c, &build, Phase::Building).await
 }
 
 #[sqlx::test]
@@ -138,14 +145,32 @@ async fn canonical_schema_preserves_pending_reviews_and_caps_history(pool: PgPoo
     assert_eq!(interrupted.phase, Phase::Failed);
     assert_eq!(interrupted.approved_at, build.approved_at);
 
-    // The published release will fall off the visible history. Both the
-    // original proposal and one using this release must remain actionable.
+    // A project without pending work must keep its latest release even if
+    // many newer assignments belong to a different project.
+    let quiet = brief();
+    let library = Library {
+        revision: project.revision,
+        projects: [&project, &quiet]
+            .into_iter()
+            .map(|b| Project {
+                id: b.project_id,
+                name: b.project.clone(),
+                diagrams: vec![b.diagram.clone()],
+            })
+            .collect(),
+    };
+    crate::store::seed(&pool, &library).await?;
     let mut tx = c.begin().await?;
-    let mut published = review(&mut tx, &project).await?;
-    published.phase = Phase::Building;
-    published = update(&mut tx, &published, Phase::Review).await?;
-    published.phase = Phase::Complete;
-    update(&mut tx, &published, Phase::Building).await?;
+    let first = review(&mut tx, &quiet).await?;
+    let second = review(&mut tx, &quiet).await?;
+    let previous = publish(&mut tx, second).await?;
+    let latest = publish(&mut tx, first).await?;
+    let removed = review(&mut tx, &brief()).await?;
+    let archived = publish(&mut tx, removed).await?;
+    let current = review(&mut tx, &project).await?;
+    let published = publish(&mut tx, current).await?;
+    let recent = list(&mut tx).await?;
+    assert_eq!(recent.iter().filter(|r| r.id == latest.id).count(), 1);
     let mut fresh = create(&mut tx, &project, Provider::Codex, "", Some(published.id)).await?;
     fresh.phase = Phase::Review;
     fresh.documents = waiting.documents.clone();
@@ -158,11 +183,13 @@ async fn canonical_schema_preserves_pending_reviews_and_caps_history(pool: PgPoo
         assert!(update(&mut tx, &run, Phase::Planning).await.is_err());
     }
     let history = list(&mut tx).await?;
-    assert_eq!(history.len(), 82);
+    assert_eq!(history.len(), 80 + 2 + 2);
     assert_eq!(history.first(), last.as_ref());
     assert_eq!(history.last(), Some(&waiting));
     assert!(!history.iter().any(|r| r.id == build.id));
-    assert!(!history.iter().any(|r| r.id == published.id));
+    assert!(history.contains(&published) && history.contains(&latest));
+    assert!(!history.contains(&previous) && !history.contains(&archived));
+    assert_eq!(get(&mut tx, archived.id).await?, archived);
     let stale: Vec<_> = listing(&mut tx)
         .await?
         .into_iter()

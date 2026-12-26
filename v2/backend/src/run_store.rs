@@ -27,20 +27,33 @@ pub struct ListedRun {
     pub stale: bool,
 }
 
-/// Read the approval baseline and visible rows in one snapshot. A project's
-/// latest release can fall outside the 80 most recent terminal assignments.
+/// Keep every pending assignment, the 80 latest terminal rows and each live
+/// project's latest release. Deduplicate IDs before reading briefs and documents.
 pub async fn listing(c: &mut PgConnection) -> Result<Vec<ListedRun>> {
     let query = format!(
-        "SELECT {RECORD}, phase = 'Review' AND baseline_run_id IS DISTINCT FROM (
-            SELECT id FROM fleet.run
-            WHERE project_id = history.project_id AND phase = 'Complete'
-            ORDER BY finished_at DESC, id DESC LIMIT 1
-         ) FROM (
-            SELECT * FROM fleet.run WHERE finished_at IS NULL
-            UNION ALL
-            (SELECT * FROM fleet.run WHERE finished_at IS NOT NULL
+        "WITH pending AS (
+            SELECT id, project_id FROM fleet.run WHERE finished_at IS NULL
+         ), releases AS (
+            SELECT p.project_id, latest.id AS release_id
+            FROM (
+                SELECT id AS project_id FROM design.project
+                UNION SELECT project_id FROM pending
+            ) p
+            CROSS JOIN LATERAL (
+                SELECT id FROM fleet.run
+                WHERE project_id = p.project_id AND phase = 'Complete'
+                ORDER BY finished_at DESC, id DESC LIMIT 1
+            ) latest
+         ), visible AS (
+            SELECT id FROM pending
+            UNION
+            (SELECT id FROM fleet.run WHERE finished_at IS NOT NULL
              ORDER BY finished_at DESC, id DESC LIMIT 80)
-         ) history ORDER BY created_at DESC, id DESC"
+            UNION SELECT release_id FROM releases
+         )
+         SELECT {RECORD}, phase = 'Review' AND baseline_run_id IS DISTINCT FROM release_id
+         FROM visible JOIN fleet.run USING (id) LEFT JOIN releases USING (project_id)
+         ORDER BY created_at DESC, id DESC"
     );
     let rows = sqlx::query_as::<_, (Json<Run>, bool)>(&query)
         .fetch_all(c)
