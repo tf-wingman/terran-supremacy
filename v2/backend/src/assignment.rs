@@ -65,5 +65,50 @@ pub async fn plan(
     proposal(crate::runtime::run(run.provider, &prompt, &plan_schema(), progress).await?)
 }
 
+const BUILD: &str = "Implement the approved documents in this assignment.
+Return working source files that meet the checks. Keep the change focused.
+Follow the approved scope if the surrounding design mentions future work.
+Include tests where appropriate. Summarize the changes, practical run steps
+and any limitations without claiming to have executed anything.
+
+For each new or changed file, provide its relative path and complete UTF-8
+contents. An omitted file is preserved unchanged. Do not request deletions.
+Use each path once, no patches, placeholders, hidden paths, absolute paths,
+parent traversal, credentials, secret files or DIRECTIVES directories.
+Use simple ASCII file names without spaces. Keep paths within 240 bytes and
+16 components. The entire resulting tree holds at most 256 source files,
+128 KiB per file and 512 KiB of source in total. Use plain text and no binary
+encodings. The host app archives the review documents separately.";
+
+fn build_prompt(run: &Run, code: &[(String, String)]) -> Result<String> {
+    ensure!(
+        run.phase == Phase::Building
+            && run
+                .approved_at
+                .as_ref()
+                .is_some_and(|time| !time.trim().is_empty()),
+        "Implementation requires explicit approval"
+    );
+    let documents = run
+        .documents
+        .as_ref()
+        .filter(|d| d.valid())
+        .context("Implementation requires all five approved sections")?;
+    let mut data = context::payload(run, code)?;
+    data["approved_documents"] = serde_json::to_value(documents)?;
+    Ok(format!("{BUILD}\n\n{GUIDANCE}\n\nAssignment data\n{data}"))
+}
+
+/// The release service validates file names, sizes and merge conflicts before
+/// writing any result. This step supplies data only and never runs the output.
+pub async fn implement(
+    run: &Run,
+    code: &[(String, String)],
+    progress: UnboundedSender<String>,
+) -> Result<Value> {
+    let prompt = build_prompt(run, code)?;
+    crate::runtime::run(run.provider, &prompt, &crate::release::schema(), progress).await
+}
+
 #[cfg(test)]
 mod tests;

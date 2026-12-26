@@ -139,3 +139,56 @@ async fn never_replace_a_reviewed_or_approved_plan() {
     assert!(plan(&run, &[], tx).await.is_err());
     assert_eq!(rx.recv().await, None);
 }
+
+#[tokio::test]
+async fn implementation_requires_current_approval_documents_and_locks() {
+    let mut run = sample();
+    run.approved_at = Some("2026-12-26T20:00:00Z".into());
+    run.documents = Some(documents());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    for phase in [
+        Phase::Planning,
+        Phase::Review,
+        Phase::Complete,
+        Phase::Failed,
+        Phase::Cancelled,
+    ] {
+        run.phase = phase;
+        assert!(implement(&run, &[], tx.clone()).await.is_err());
+    }
+    run.phase = Phase::Building;
+    for approval in [None, Some("  ".into())] {
+        run.approved_at = approval;
+        assert!(implement(&run, &[], tx.clone()).await.is_err());
+    }
+    run.approved_at = Some("2026-12-26T20:00:00Z".into());
+    run.documents = None;
+    assert!(implement(&run, &[], tx.clone()).await.is_err());
+    let mut invalid = documents();
+    invalid.checks.clear();
+    run.documents = Some(invalid);
+    assert!(implement(&run, &[], tx.clone()).await.is_err());
+    run.documents = Some(documents());
+    run.brief.diagram.links[0].locked = false;
+    assert!(implement(&run, &[], tx).await.is_err());
+    assert_eq!(rx.recv().await, None);
+}
+
+#[test]
+fn approved_turn_contains_exact_documents_and_baseline() {
+    let mut run = sample();
+    run.phase = Phase::Building;
+    run.approved_at = Some("2026-12-26T20:00:00Z".into());
+    run.documents = Some(documents());
+    let code = vec![(
+        "main.rs".into(),
+        "fn main() { println!(\"ready\"); }".into(),
+    )];
+    let prompt = build_prompt(&run, &code).unwrap();
+    let data = prompt.split_once("\nAssignment data\n").unwrap().1;
+    let payload: Value = serde_json::from_str(data).unwrap();
+    assert_eq!(payload["approved_documents"], json!(documents()));
+    assert_eq!(payload["operator_direction"], run.instruction);
+    assert_eq!(payload["baseline"]["release"], json!(run.baseline));
+    assert_eq!(payload["baseline"]["files"][0]["content"], code[0].1);
+}
