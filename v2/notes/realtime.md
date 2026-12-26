@@ -16,6 +16,11 @@ mode is active. These sessions can incur API charges.
 | Emma | Microphone audio, editor context and requested tool results | Spoken responses, transcripts and editor actions. |
 | Text | Typed turns, editor context and requested tool results | Silent text responses and editor actions. No microphone. |
 
+For dictation, focus the destination before speaking. If you switch fields
+or diagrams while a phrase is being transcribed, the editor checks where
+you began speaking. When it cannot identify the destination safely, it
+keeps the transcript in Emma for you to copy.
+
 Emma uses `gpt-realtime-2.1` with the synthetic Coral voice. Her conversation
 can continue across diagram changes. A project name or active selection
 can be part of the context. Tool results can include notes, code and browser
@@ -33,7 +38,12 @@ It waits for OpenAI to acknowledge the session before sending `ready`.
 
 - `/api/dictate` uses server voice activity detection. Stopping capture
   releases the device immediately. The socket stays open briefly to receive
-  a final transcript. The gateway orders transcripts by audio turn.
+  a final transcript. The gateway orders transcripts by audio turn and
+  matches each item ID to its speech start time. Each socket has its own
+  audio clock, so two stopped sessions can finish in either order.
+  Destination tokens stay in the editor. It checks the full detection
+  window, including 320 ms of preceding audio, against the captured targets.
+  Token zero marks an ambiguous or missing destination.
 - `/api/voice` uses semantic turn detection. Talking over Emma stops playback.
   The gateway estimates the played portion from audio delivery time unless
   a client supplies an exact cursor. It discards unfinished tool calls and
