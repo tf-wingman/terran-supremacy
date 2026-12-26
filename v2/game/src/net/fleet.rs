@@ -39,6 +39,10 @@ pub(super) struct Fleet {
 impl Fleet {
     pub fn reset(&mut self) {
         self.plans.clear();
+        self.refresh();
+    }
+
+    pub fn refresh(&mut self) {
         self.read = None;
         self.refresh = true;
         self.next_read = 0.;

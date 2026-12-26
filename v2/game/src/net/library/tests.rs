@@ -20,6 +20,29 @@ fn rename(book: &mut Book, name: &str) {
 }
 
 #[test]
+fn menu_reload_preserves_clean_edits_but_discard_still_requires_confirmation() {
+    let (mut state, mut b) = load(examples::library());
+    rename(&mut b, "Saved name");
+    state.submitted = Some((b.serial, b.data.clone()));
+    state.upload = Some(Pending::ready(Ok(1)));
+    let mut events = vec![];
+    state.poll(&mut b, 1., true, false, &mut events);
+    assert_eq!(state.status(), "Saved");
+    assert!(!state.synced(&b), "Menu should still block agent dispatch");
+    assert!(state.refresh_saved(&b));
+    assert!(state.refresh && state.reload.is_none());
+    let remote = state.confirmed.clone().unwrap();
+    state.refresh = false;
+    state.download = Some(Pending::ready(Ok(remote)));
+    state.poll(&mut b, 1.1, false, false, &mut events);
+    assert!(state.synced(&b) && b.can_undo());
+    assert!(events.is_empty());
+    rename(&mut b, "Unsaved");
+    assert!(!state.refresh_saved(&b));
+    assert!(!state.refresh && state.reload.is_none());
+}
+
+#[test]
 fn initial_focus_is_specific_to_the_example() {
     let (_, b) = load(examples::library());
     assert_eq!(b.single(), Some(b.page().nodes[2].id));

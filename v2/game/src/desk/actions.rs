@@ -191,8 +191,8 @@ impl Desk {
             Export(format) => self.transfer.export(book.project(), book.page(), format),
             Recover => self.dialog(Dialog::Recovery),
             Reload => {
-                if self.net.synced(book) {
-                    self.net.reload()
+                if self.net.refresh_saved(book) {
+                    self.show_notice("Checking for updates from the host.")
                 } else {
                     self.dialog(Dialog::Discard)
                 }

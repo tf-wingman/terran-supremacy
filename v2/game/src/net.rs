@@ -55,6 +55,13 @@ impl Net {
     pub fn synced(&self, book: &Book) -> bool {
         self.sync.synced(book)
     }
+    pub fn refresh_saved(&mut self, book: &Book) -> bool {
+        if !self.sync.refresh_saved(book) {
+            return false;
+        }
+        self.fleet.refresh();
+        true
+    }
     pub fn reload(&mut self) {
         self.sync.reload();
         self.fleet.reset();

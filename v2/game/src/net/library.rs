@@ -68,17 +68,28 @@ impl Sync {
         }
     }
 
-    pub fn synced(&self, book: &Book) -> bool {
+    fn saved(&self, book: &Book) -> bool {
         self.confirmed
             .as_ref()
             .is_some_and(|l| l.revision == book.data.revision)
             && !self.blocked()
-            && !self.editing
             && self.reload.is_none()
             && self.saved == book.serial
             && self.submitted.is_none()
-            && !self.refresh
-            && self.download.is_none()
+    }
+
+    pub fn synced(&self, book: &Book) -> bool {
+        self.saved(book) && !self.editing && !self.refresh && self.download.is_none()
+    }
+
+    /// Opening the menu pauses synchronization but leaves a saved diagram
+    /// clean. A normal read can safely merge edits that arrive after this click.
+    pub fn refresh_saved(&mut self, book: &Book) -> bool {
+        if !self.saved(book) {
+            return false;
+        }
+        self.refresh = true;
+        true
     }
 
     pub fn reload(&mut self) {
