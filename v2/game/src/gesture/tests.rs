@@ -392,3 +392,64 @@ fn group_snap_preserves_offsets_and_off_grid_axis() {
     assert_eq!(c.book.page().nodes[0].y, 3.);
     assert_eq!(c.rect(1).center() - c.rect(0).center(), old);
 }
+
+#[test]
+fn controller_disconnect_cancels_live_edits_even_with_its_synthetic_release() {
+    let mut c = Canvas::new();
+    let original = c.book.page().clone();
+    let p = c.rect(1).center();
+    let q = p + vec2(30., 50.);
+    c.button(p, Primary, true);
+    c.frame(vec![Input::PointerMoved(q)]);
+    // Same event sequence as Pad::relinquish when control returns to a mouse.
+    c.frame(vec![
+        Input::PointerMoved(q + vec2(100., 0.)),
+        Input::PointerButton {
+            pos: q,
+            button: Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        },
+        Input::PointerGone,
+        Input::PointerMoved(pos2(10., 11.)),
+    ]);
+    assert!(!c.input.active());
+    assert_eq!(c.book.serial, 0);
+    assert_eq!(c.book.page(), &original);
+}
+
+#[test]
+fn dragging_bend_back_to_its_automatic_position_does_not_pin_it() {
+    let mut c = Canvas::with_link();
+    let start = c.bend();
+    c.button(start, Primary, true);
+    c.frame(vec![Input::PointerMoved(start + vec2(20., 80.))]);
+    assert!(c.book.page().links[0].bend.is_some());
+    c.button(start, Primary, false);
+    assert_eq!(c.book.page().links[0].bend, None);
+    assert_eq!(c.book.serial, 0);
+}
+
+#[test]
+fn space_and_hand_pan_over_objects_without_moving_them() {
+    for tool in [Tool::Select, Tool::Hand] {
+        let mut c = Canvas::new();
+        let start = c.rect(1).center();
+        c.click(start);
+        c.tool = tool;
+        if tool == Tool::Select {
+            c.frame(vec![Input::Key {
+                key: Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+        let end = start - vec2(30., 20.);
+        c.drag(start, end);
+        assert_eq!(c.rect(1).center(), end);
+        assert_eq!(c.book.serial, 0);
+        assert_eq!(c.view.center, pos2(30., 20.));
+    }
+}

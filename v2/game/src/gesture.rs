@@ -5,7 +5,10 @@ use crate::{
     book::{Book, Snapshot},
     canvas::View,
 };
-use bevy_egui::egui::{CursorIcon, Key, Painter, PointerButton, Pos2, Rect, Sense, Ui, Vec2, pos2};
+use bevy_egui::egui::{
+    CursorIcon, Event as Input, Key, Painter, PointerButton, Pos2, Rect, Sense, TouchPhase, Ui,
+    Vec2, pos2,
+};
 use station::{Id, Kind, Link, Node, geometry};
 
 mod guides;
@@ -118,8 +121,24 @@ impl Gesture {
         if *tool != Tool::Connect || self.source.is_some_and(|id| book.page().node(id).is_none()) {
             self.source = None;
         }
+        // A controller disconnect synthesizes a release, then PointerGone.
+        // A real touch release can also end with PointerGone and should commit.
+        let lost_capture = self.active()
+            && ui.input(|i| {
+                i.events.contains(&Input::PointerGone)
+                    && !i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            Input::Touch {
+                                phase: TouchPhase::End,
+                                ..
+                            }
+                        )
+                    })
+            });
         if !focused
             || !ui.is_enabled()
+            || lost_capture
             || (escape && (self.active() || !ui.ctx().wants_keyboard_input()))
         {
             if let Some(Drag {
@@ -128,6 +147,9 @@ impl Gesture {
             }) = self.drag
             {
                 view.center = center;
+            }
+            if self.active() {
+                ui.ctx().request_repaint();
             }
             self.cancel(book);
             if escape {
@@ -430,6 +452,11 @@ impl Drag {
                 drop_target(book).map(|id| connect(book, tool, source, id))
             }
             Action::Reconnect(e) => drop_target(book).map(|id| e.reconnect(book, id)),
+            // Returning to the press point should leave automatic routing intact.
+            Action::Edit { before, .. } if self.start.distance(end) < 0.5 => {
+                book.restore(before);
+                None
+            }
             Action::Edit { before, .. } => Some(match book.commit(before) {
                 Ok(()) => Event::Moved,
                 Err(e) => Event::Error(e),
