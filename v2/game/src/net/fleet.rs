@@ -73,13 +73,19 @@ impl Net {
             };
             match reply {
                 Ok(run) => {
-                    events.push(Event::Run(run.id));
+                    let id = run.id;
                     if let Some(slot) = self.runs.iter_mut().find(|old| old.id == run.id) {
+                        // An in-flight approval can arrive after cancellation.
+                        // Terminal states cannot change on the server.
+                        if !slot.phase.active() {
+                            return false;
+                        }
                         *slot = run;
                     } else {
                         self.runs.insert(0, run);
                     }
                     book.set_active(&self.runs);
+                    events.push(Event::Run(id));
                 }
                 Err(error) => events.push(Event::Error(error.message())),
             }

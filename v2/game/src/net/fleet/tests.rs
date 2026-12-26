@@ -45,6 +45,23 @@ fn stale_refresh_cannot_overwrite_an_action_and_finished_runs_release_scopes() {
 }
 
 #[test]
+fn late_approval_response_does_not_relock_a_cancelled_assignment() {
+    let mut net = Net::default();
+    let mut b = Book::new(examples::library());
+    let mut run = waiting(&mut b);
+    run.phase = Phase::Cancelled;
+    net.fleet.submit(Pending::ready(Ok(run.clone())));
+    run.phase = Phase::Building;
+    net.fleet.submit(Pending::ready(Ok(run.clone())));
+    net.fleet.next_read = 2.;
+    let mut events = vec![];
+    net.poll_fleet(&mut b, false, &mut events);
+    assert_eq!(events, [Event::Run(run.id)]);
+    assert_eq!(net.runs[0].phase, Phase::Cancelled);
+    assert!(b.protected.is_empty());
+}
+
+#[test]
 fn queue_waits_for_a_saved_revision_and_drops_on_reload_or_remote_replacement() {
     let mut net = Net::default();
     let mut b = Book::new(examples::library());
