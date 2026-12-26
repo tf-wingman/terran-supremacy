@@ -92,3 +92,50 @@ fn reject_inconsistent_snapshots_before_sending_work() {
     run.brief.context.clear();
     assert!(context::payload(&run, &[]).is_err());
 }
+
+fn documents() -> Documents {
+    Documents {
+        scope: "Invoice dispatch only".into(),
+        specification: "Send a single invoice per order.".into(),
+        plan: "1. Update the sender.\n2. Add a retry test.".into(),
+        directives: "Reuse the order ID on each attempt.".into(),
+        checks: "Retry the same order twice. Expect one invoice.".into(),
+    }
+}
+
+#[test]
+fn proposal_requires_five_reviewable_sections() {
+    let mut value = serde_json::to_value(documents()).unwrap();
+    let schema = plan_schema();
+    let required = schema["required"].as_array().unwrap();
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(required.len(), 5);
+    for key in required {
+        let field = key.as_str().unwrap();
+        assert_eq!(schema["properties"][field]["type"], "string");
+        assert!(value[field].is_string());
+    }
+    assert_eq!(proposal(value.clone()).unwrap(), documents());
+    value["specification"] = json!(" ");
+    assert!(proposal(value.clone()).is_err());
+    value["specification"] = json!("a".repeat(32769));
+    assert!(proposal(value).is_err());
+    let mut value = serde_json::to_value(documents()).unwrap();
+    value["files"] = json!([]);
+    assert!(proposal(value).is_err());
+}
+
+#[tokio::test]
+async fn never_replace_a_reviewed_or_approved_plan() {
+    let mut run = sample();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    run.phase = Phase::Review;
+    assert!(plan(&run, &[], tx.clone()).await.is_err());
+    run.phase = Phase::Planning;
+    run.documents = Some(documents());
+    assert!(plan(&run, &[], tx.clone()).await.is_err());
+    run.documents = None;
+    run.approved_at = Some("2026-12-26T20:00:00Z".into());
+    assert!(plan(&run, &[], tx).await.is_err());
+    assert_eq!(rx.recv().await, None);
+}
