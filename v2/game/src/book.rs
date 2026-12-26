@@ -88,18 +88,53 @@ impl Book {
         self.selection.clear();
     }
     pub fn replace(&mut self, lib: Library) {
+        self.install(lib);
+        self.past.clear();
+        self.future.clear();
+    }
+    fn install(&mut self, lib: Library) {
         let id = self.page().id;
-        let selected = self.selection.clone();
+        let selected = std::mem::take(&mut self.selection);
         self.data = lib;
         if self.open(id) {
             self.selection = selected;
             self.clean()
         } else {
             self.cursor = (0, 0);
-            self.selection.clear()
         }
-        self.past.clear();
-        self.future.clear();
+    }
+    /// Snapshots cover the entire library. Keep only contiguous undo and redo
+    /// steps that can carry the host's changes forward without overwriting them.
+    pub(crate) fn rebase(&mut self, merge: impl Fn(&[Project]) -> Option<Library>) -> bool {
+        let Some(next) = merge(&self.data.projects) else {
+            return false;
+        };
+        if self.protected.iter().any(|brief| !brief.protected(&next)) {
+            return false;
+        }
+        let remap = |state: &mut Snapshot| {
+            let Some(next) = merge(&state.projects) else {
+                return false;
+            };
+            let page = state.projects[state.cursor.0].diagrams[state.cursor.1].id;
+            let mut book = Self::new(next);
+            if book.open(page) {
+                book.selection = std::mem::take(&mut state.selection);
+                book.clean();
+            }
+            state.projects = book.data.projects;
+            state.cursor = book.cursor;
+            state.selection = book.selection;
+            true
+        };
+        if let Some(index) = self.past.iter_mut().rposition(|s| !remap(s)) {
+            self.past.drain(..=index);
+        }
+        if let Some(index) = self.future.iter_mut().rposition(|s| !remap(s)) {
+            self.future.drain(..=index);
+        }
+        self.install(next);
+        true
     }
     fn clean(&mut self) {
         let (p, d) = self.cursor;

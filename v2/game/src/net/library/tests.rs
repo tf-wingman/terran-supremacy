@@ -1,5 +1,5 @@
 use super::*;
-use station::examples;
+use station::{Project, examples};
 
 fn load(remote: Library) -> (Sync, Book) {
     let mut state = Sync {
@@ -122,4 +122,138 @@ fn an_edit_before_first_connection_cannot_overwrite_a_real_project() {
     state.poll(&mut b, 1., false, false, &mut vec![]);
     assert_eq!(b.page().name, "After reload");
     assert_eq!(state.status(), "Conflict");
+}
+
+#[test]
+fn independent_creations_survive_undo_and_redo_in_host_order() {
+    let (mut state, mut b) = load(examples::library());
+    let mut host = b.data.clone();
+    host.projects.push(Project::new("Desktop"));
+    host.revision += 1;
+    b.add_project(examples::checklist()).unwrap();
+    let mine = b.project().id;
+    let node = b.page().nodes[0].id;
+    b.select(node, false);
+    rename(&mut b, "Browser");
+    b.undo(false).unwrap();
+    let mut events = vec![];
+    state.reconcile(&mut b, host.clone(), &mut events);
+    assert_eq!(events, [Event::Loaded]);
+    assert_eq!(state.confirmed.as_ref(), Some(&host));
+    assert!(!state.synced(&b) && !state.blocked());
+    assert_eq!(b.project().id, mine);
+    assert_eq!(b.single(), Some(node));
+    b.undo(false).unwrap();
+    assert_eq!(b.data, host);
+    assert_eq!(b.single(), Some(b.page().nodes[2].id));
+    for _ in 0..2 {
+        b.undo(true).unwrap();
+        assert_eq!(b.project().id, mine);
+        assert_eq!(b.single(), Some(node));
+        assert_eq!(&b.data.projects[..3], &host.projects);
+    }
+    assert_eq!(b.page().name, "Browser");
+}
+
+#[test]
+fn history_stops_before_an_older_edit_to_the_hosts_project() {
+    let (mut state, mut b) = load(examples::library());
+    b.edit(|b| b.data.projects[1].name = "Saved".into())
+        .unwrap();
+    state.submitted = Some((b.serial, b.data.clone()));
+    state.accept(&mut b, 1);
+    let mut host = b.data.clone();
+    host.revision += 1;
+    host.projects[1].name = "Remote".into();
+    rename(&mut b, "Local");
+    state.reconcile(&mut b, host.clone(), &mut vec![]);
+    assert_eq!(b.page().name, "Local");
+    b.undo(false).unwrap();
+    assert_eq!(b.data, host);
+    assert!(!b.can_undo());
+}
+
+#[test]
+fn undo_does_not_resurrect_a_project_removed_on_the_host() {
+    let (mut state, mut b) = load(examples::library());
+    let mut host = b.data.clone();
+    host.revision += 1;
+    host.projects.remove(0);
+    assert!(b.open(host.projects[0].diagrams[0].id));
+    rename(&mut b, "Keep");
+    state.reconcile(&mut b, host.clone(), &mut vec![]);
+    assert_eq!(b.page().name, "Keep");
+    b.undo(false).unwrap();
+    assert_eq!(b.data, host);
+    b.undo(true).unwrap();
+    assert_eq!(b.data.projects.len(), 1);
+    assert_eq!(b.page().name, "Keep");
+}
+
+fn assert_conflict(state: &mut Sync, b: &mut Book, host: Library) {
+    let before = b.data.clone();
+    let base = state.confirmed.clone();
+    let mut events = vec![];
+    state.reconcile(b, host, &mut events);
+    assert_eq!(state.status(), "Conflict");
+    assert!(matches!(&events[..], [Event::Error(s)] if s.contains("Export project JSON")));
+    assert_eq!(b.data, before);
+    assert_eq!(state.confirmed, base);
+    assert!(b.can_undo());
+}
+
+#[test]
+fn delete_against_edit_conflicts_in_both_directions() {
+    for delete_here in [true, false] {
+        let (mut state, mut b) = load(examples::library());
+        let mut host = b.data.clone();
+        host.revision += 1;
+        if delete_here {
+            b.remove_page(true).unwrap();
+            host.projects[0].name = "Remote".into();
+        } else {
+            rename(&mut b, "Local");
+            host.projects.remove(0);
+        }
+        assert_conflict(&mut state, &mut b, host);
+    }
+}
+
+#[test]
+fn concurrent_changes_cannot_empty_the_library_or_reuse_ids() {
+    let (mut state, mut b) = load(examples::library());
+    let mut host = b.data.clone();
+    host.revision += 1;
+    host.projects.pop();
+    b.remove_page(true).unwrap();
+    assert_conflict(&mut state, &mut b, host);
+
+    let (mut state, mut b) = load(examples::library());
+    let mut host = b.data.clone();
+    host.revision += 1;
+    b.add_project(Project::new("Local")).unwrap();
+    let mut other = Project::new("Remote");
+    other.diagrams[0].id = b.page().id;
+    host.projects.push(other);
+    host.validate().unwrap();
+    assert_conflict(&mut state, &mut b, host);
+}
+
+#[test]
+fn stale_revisions_and_active_scope_changes_are_never_rebased() {
+    let mut lib = examples::library();
+    lib.revision = 2;
+    lib.projects[0].diagrams[0].locked = true;
+    for revision in [1, 2, 3] {
+        let (mut state, mut b) = load(lib.clone());
+        let mut host = lib.clone();
+        host.revision = revision;
+        host.projects[0].diagrams[0].locked = false;
+        if revision > lib.revision {
+            b.protected
+                .push(station::fleet::Brief::capture(&lib, b.page().id, &[]).unwrap());
+        }
+        b.add_project(Project::new("Local")).unwrap();
+        assert_conflict(&mut state, &mut b, host);
+    }
 }

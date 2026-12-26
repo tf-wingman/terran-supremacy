@@ -1,6 +1,8 @@
 //! A local serial counts editing actions. Only the server assigns revisions.
 //! Have at most one library request in flight and retain the exact body of
 //! an unacknowledged write until it can be compared to a fresh snapshot.
+mod merge;
+
 use super::{
     Event, Run,
     wire::{Fault, Pending},
@@ -195,13 +197,30 @@ impl Sync {
                 return; // Own socket echo. Preserve undo, cursor and selection.
             }
             if book.serial != self.saved
+                && let Some(base) = &self.confirmed
+                && book.data.revision == base.revision
+                && remote.revision > base.revision
+                && book.rebase(|local| merge::projects(base, local, &remote))
+            {
+                self.conflict = false;
+                self.rejected = false;
+                if book.data.projects == remote.projects {
+                    self.saved = book.serial;
+                }
+                self.confirmed = Some(remote);
+                events.push(Event::Loaded);
+                return;
+            }
+            if book.serial != self.saved
                 || self
                     .confirmed
                     .as_ref()
                     .is_some_and(|l| remote.revision <= l.revision)
             {
                 self.conflict = true;
-                events.push(Event::Error("The library changed elsewhere. Your edits are still here. Export a copy before reloading.".into()));
+                events.push(Event::Error(
+                    "Host changed. Local edits kept. Use Export project JSON for each changed project before Reload from host.".into(),
+                ));
                 return;
             }
         }
