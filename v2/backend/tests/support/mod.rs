@@ -109,6 +109,11 @@ impl Editor {
     }
 
     pub async fn wait(&self, id: Id, phase: Phase, limit: Duration) -> Result<Run> {
+        let interval = if limit > Duration::from_secs(60) {
+            Duration::from_secs(1)
+        } else {
+            Duration::from_millis(100)
+        };
         timeout(limit, async {
             loop {
                 let runs: Vec<Run> = self.get("runs").await?;
@@ -125,7 +130,7 @@ impl Editor {
                     run.phase,
                     run.progress
                 );
-                sleep(Duration::from_millis(100)).await;
+                sleep(interval).await;
             }
         })
         .await
