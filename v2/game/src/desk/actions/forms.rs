@@ -5,13 +5,27 @@ use crate::voice::Mode;
 use editor::icons::{Icon, icon_button};
 
 impl Dialog {
+    fn icon(self) -> Icon {
+        match self {
+            Self::Name(Name::NewProject | Name::Project) => Icon::Folder,
+            Self::Name(Name::NewPage | Name::Detail(_)) => Icon::Page,
+            Self::Name(_) => Icon::Pen,
+            Self::Delete(_) => Icon::Delete,
+            Self::Inventory => Icon::Pages,
+            Self::Help => Icon::Controller,
+            Self::Settings => Icon::Gear,
+            Self::Recovery | Self::Discard => Icon::Refresh,
+            Self::Plan => Icon::Plan,
+            Self::Report(_) => Icon::Fleet,
+        }
+    }
     fn title(self) -> &'static str {
         match self {
             Self::Name(n) => n.title(),
             Self::Delete(true) => "Delete project?",
             Self::Delete(false) => "Delete diagram?",
             Self::Inventory => "Projects and diagrams",
-            Self::Help => "Editor controls",
+            Self::Help => "Flight manual",
             Self::Settings => "View and sound",
             Self::Discard => "Reload saved diagrams?",
             Self::Recovery => "Recover unsaved changes",
@@ -70,26 +84,32 @@ impl Desk {
         } else {
             dialog.title()
         };
-        let resp = Modal::new(Id::new(("dialog", title)))
-            .frame(Frame::window(&ctx.style()).inner_margin(16))
-            .show(ctx, |ui| {
-                // ScrollArea otherwise inherits egui's 400-point popup height.
-                ui.set_max_height((screen.height() - 54.).max(120.));
-                ui.set_width((screen.width() - 54.).clamp(208.,455.));
-                ui.spacing_mut().item_spacing = vec2(8., 10.);
-                ui.horizontal(|ui| {
-                    ui.set_height(32.);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(30.), Sense::hover());
-                        close = icon_button(ui, r, Icon::Close, "Close  ·  Esc", false, true).clicked();
-                        self.dialog_mic(ui, matches!(dialog, Dialog::Name(_) | Dialog::Plan | Dialog::Inventory));
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add(Label::new(RichText::new(title).font(font(20.))).truncate());
-                        });
+        let tint = if matches!(dialog, Dialog::Delete(_) | Dialog::Discard) {
+            RED
+        } else {
+            skin::GOLD
+        };
+        let dismissed = skin::console(ctx, Id::new(("dialog", title)), tint, |ui| {
+            // ScrollArea otherwise inherits egui's 400-point popup height.
+            ui.set_max_height((screen.height() - 54.).max(120.));
+            ui.set_width((screen.width() - 54.).clamp(208., 455.));
+            ui.spacing_mut().item_spacing = vec2(8., 10.);
+            ui.horizontal(|ui| {
+                ui.set_height(32.);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(30.), Sense::hover());
+                    close = icon_button(ui, r, Icon::Close, "Close  ·  Esc", false, true).clicked();
+                    self.dialog_mic(
+                        ui,
+                        matches!(dialog, Dialog::Name(_) | Dialog::Plan | Dialog::Inventory),
+                    );
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        skin::console_title(ui, dialog.icon(), title, tint);
                     });
                 });
-                ui.separator();
-                ScrollArea::vertical().auto_shrink([false, true]).max_height((screen.height()-130.).max(80.)).show(ui, |ui| {
+            });
+            ui.separator();
+            ScrollArea::vertical().auto_shrink([false, true]).max_height((screen.height()-130.).max(80.)).show(ui, |ui| {
                     match dialog {
                         Dialog::Plan => close |= self.plan_dialog(ui),
                         Dialog::Report(_) => {}
@@ -156,8 +176,8 @@ impl Desk {
                         ui.colored_label(RED, &self.form_error);
                     }
                 });
-            });
-        if close || resp.should_close() || action.is_some() {
+        });
+        if close || dismissed || action.is_some() {
             self.dialog = None
         }
         if let Some(act) = action {

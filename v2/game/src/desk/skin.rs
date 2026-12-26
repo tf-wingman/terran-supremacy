@@ -12,8 +12,12 @@ pub fn ink(r: u8, g: u8, b: u8, a: u8) -> C {
 }
 
 pub fn ramp(p: &Painter, points: &[Pos2], top: C, base: C) {
+    p.add(gradient(points, top, base));
+}
+
+fn gradient(points: &[Pos2], top: C, base: C) -> Shape {
     if points.len() < 3 {
-        return;
+        return Shape::Noop;
     }
     let bounds = Rect::from_points(points);
     let h = bounds.height().max(1.);
@@ -26,20 +30,24 @@ pub fn ramp(p: &Painter, points: &[Pos2], top: C, base: C) {
     for i in 2..points.len() as u32 {
         mesh.add_triangle(0, i - 1, i);
     }
-    p.add(Shape::mesh(mesh));
+    Shape::mesh(mesh)
 }
 
-/// A raised instrument with a cut-away lower right and upper left corner.
-pub fn plate(p: &Painter, r: Rect, cut: f32, tint: C) {
+fn bevel(r: Rect, cut: f32) -> [Pos2; 6] {
     let k = cut.min(r.height() * 0.42).min(r.width() * 0.25);
-    let shape = [
+    [
         r.left_top() + vec2(k, 0.),
         r.right_top(),
         r.right_bottom() - vec2(0., k),
         r.right_bottom() - vec2(k, 0.),
         r.left_bottom(),
         r.left_top() + vec2(0., k),
-    ];
+    ]
+}
+
+/// A raised instrument with a cut-away lower right and upper left corner.
+pub fn plate(p: &Painter, r: Rect, cut: f32, tint: C) {
+    let shape = bevel(r, cut);
     let shadow = shape.map(|pt| pt + vec2(0., 3.));
     p.add(Shape::convex_polygon(
         shadow.to_vec(),
@@ -151,4 +159,73 @@ pub fn nameplate(p: &Painter, r: Rect, label: &str, size: f32, c: C) {
     job.wrap.break_anywhere = true;
     let g = p.layout_job(job);
     p.galley(r.left_center() - vec2(0., g.size().y * 0.5), g, c);
+}
+
+/// Draw the cut-metal surround below the form once we know its real height.
+/// Keeping the actual Modal preserves focus trapping and backdrop dismissal.
+pub(super) fn console(ctx: &Context, id: Id, tint: C, body: impl FnOnce(&mut Ui)) -> bool {
+    Modal::new(id)
+        .frame(Frame::NONE.inner_margin(18))
+        .backdrop_color(ink(0, 6, 13, 152))
+        .show(ctx, |ui| {
+            let background = ui.painter().add(Shape::Noop);
+            let visuals = ui.visuals_mut();
+            visuals.extreme_bg_color = ink(3, 15, 26, 246);
+            visuals.selection.bg_fill = ink(22, 83, 109, 255);
+            visuals.selection.stroke = Stroke::new(1.0_f32, ICE);
+            for w in [
+                &mut visuals.widgets.inactive,
+                &mut visuals.widgets.hovered,
+                &mut visuals.widgets.active,
+            ] {
+                w.corner_radius = CornerRadius::same(2);
+            }
+            visuals.widgets.inactive.weak_bg_fill = ink(21, 55, 73, 235);
+            visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, STEEL.gamma_multiply(0.56));
+            visuals.widgets.hovered.weak_bg_fill = ink(28, 89, 118, 250);
+            visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ICE);
+            visuals.widgets.active.bg_fill = ink(38, 103, 134, 255);
+            visuals.widgets.noninteractive.bg_stroke =
+                Stroke::new(1.0_f32, STEEL.gamma_multiply(0.4));
+            body(ui);
+            let r = ui.min_rect().expand(17.);
+            let edge = bevel(r, 16.);
+            let mut head = r;
+            head.max.y = (r.top() + 62.).min(r.bottom());
+            let mut top = bevel(head, 16.);
+            top[2] = head.right_bottom();
+            let mut shapes = vec![
+                Shape::convex_polygon(
+                    bevel(r.translate(vec2(0., 9.)), 16.).to_vec(),
+                    ink(0, 4, 10, 123),
+                    Stroke::NONE,
+                ),
+                gradient(&edge, ink(13, 39, 55, 252), ink(3, 16, 28, 253)),
+                gradient(&top, ink(36, 78, 100, 182), ink(18, 53, 73, 42)),
+                Shape::closed_line(
+                    edge.to_vec(),
+                    Stroke::new(1.0_f32, STEEL.gamma_multiply(0.82)),
+                ),
+                Shape::line_segment([edge[5], edge[0]], Stroke::new(2.0_f32, tint)),
+                Shape::line_segment([edge[0], edge[1]], Stroke::new(1.5_f32, tint)),
+                Shape::line_segment([edge[2], edge[3]], Stroke::new(2.0_f32, tint)),
+            ];
+            for step in 0..4 {
+                let base = edge[3] - vec2(8. + 6. * step as f32, 4.);
+                shapes.push(Shape::line_segment(
+                    [base, base + vec2(4., -5.)],
+                    Stroke::new(2.0_f32, tint.gamma_multiply(0.8)),
+                ));
+            }
+            ui.painter().set(background, Shape::Vec(shapes));
+        })
+        .should_close()
+}
+
+pub(super) fn console_title(ui: &mut Ui, icon: editor::icons::Icon, label: &str, tint: C) {
+    if ui.available_width() > 185. {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(25.), Sense::hover());
+        editor::icons::glyph(ui.painter(), icon, r.center(), 23., tint);
+    }
+    ui.add(Label::new(RichText::new(label).font(font(21.)).color(WHITE)).truncate());
 }

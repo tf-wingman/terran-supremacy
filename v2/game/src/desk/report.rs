@@ -353,12 +353,12 @@ impl Desk {
             ui.set_height(30.);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(29.), Sense::hover());
-                close = icon_button(ui, r, Icon::Close, "Back to editor", false, true).clicked();
+                close = icon_button(ui, r, Icon::Close, "Return to map", false, true).clicked();
                 self.dialog_mic(ui, false);
                 ui.colored_label(c, state);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let title = format!("{:?}  /  {}", run.provider, run.brief.diagram.name);
-                    ui.add(Label::new(RichText::new(title).font(font(20.))).truncate());
+                    skin::console_title(ui, Icon::Fleet, &title, c);
                 });
             });
         });
@@ -519,9 +519,11 @@ impl Desk {
         };
         let mut close = false;
         let screen = ctx.content_rect();
-        let modal = Modal::new(Id::new(("assignment", id)))
-            .frame(Frame::window(&ctx.style()).inner_margin(16))
-            .show(ctx, |ui| {
+        let dismissed = skin::console(
+            ctx,
+            Id::new(("assignment", id)),
+            review::phase(run.phase).1,
+            |ui| {
                 // ScrollArea otherwise inherits egui's 400-point popup height.
                 ui.set_max_height((screen.height() - 54.).max(120.));
                 ui.set_width((screen.width() - 54.).clamp(214., 843.));
@@ -560,8 +562,9 @@ impl Desk {
                             });
                         close |= self.report_controls(ui, &run);
                     });
-            });
-        if self.dialog == Some(Dialog::Report(id)) && (close || modal.should_close()) {
+            },
+        );
+        if self.dialog == Some(Dialog::Report(id)) && (close || dismissed) {
             self.dialog = None;
             self.report.source = None
         }
