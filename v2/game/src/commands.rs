@@ -559,6 +559,30 @@ fn edit(book: &mut Book, action: &str, name: Option<&str>) -> Result<(), String>
             book.writable()?;
             book.edit(|b| geometry::layout(b.page_mut()))
         }
+        "reverse" => {
+            book.writable()?;
+            let selected: HashSet<_> = book.selection.iter().copied().collect();
+            let editable = book
+                .page()
+                .links
+                .iter()
+                .filter(|e| !e.locked && selected.contains(&e.id))
+                .count();
+            if editable == 0 || editable != selected.len() {
+                return Err("Select only unlocked connections to reverse.".into());
+            }
+            book.edit(|b| {
+                for e in b
+                    .page_mut()
+                    .links
+                    .iter_mut()
+                    .filter(|e| selected.contains(&e.id))
+                {
+                    std::mem::swap(&mut e.from, &mut e.to);
+                    std::mem::swap(&mut e.from_port, &mut e.to_port);
+                }
+            })
+        }
         "duplicate" => {
             book.writable()?;
             book.copy()?;

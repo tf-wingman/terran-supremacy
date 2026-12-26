@@ -138,3 +138,61 @@ fn omitted_ports_are_preserved_and_invalid_link_changes_are_atomic() {
         json!({"target":"SQL","from_port":"Auto","arrows":"Both"}),
     );
 }
+
+#[test]
+fn reverse_swaps_endpoints_with_their_pins_in_one_atomic_edit() {
+    let mut b = pair();
+    let a = b.page().links[0].id;
+    b.page_mut().links[0].bend = Some([120., -30.]);
+    call(
+        &mut b,
+        "update",
+        json!({"target":a,"from_port":"Top","to_port":"Right","note":"Retain"}),
+    );
+    let second = call(
+        &mut b,
+        "connect",
+        json!({"from":"DB","to":"API","label":"SQL","arrows":"Both","to_port":"Left"}),
+    );
+    call(&mut b, "select", json!({"items":[a,second["id"]]}));
+    let original = b.data.clone();
+    let serial = b.serial;
+    call(&mut b, "edit", json!({"action":"reverse"}));
+    assert_eq!(b.serial, serial + 1);
+    for (new, old) in b
+        .page()
+        .links
+        .iter()
+        .zip(&original.projects[0].diagrams[0].links)
+    {
+        assert_eq!((new.from, new.to), (old.to, old.from));
+        assert_eq!((new.from_port, new.to_port), (old.to_port, old.from_port));
+        assert_eq!(
+            (new.id, new.arrows, new.bend, &new.note),
+            (old.id, old.arrows, old.bend, &old.note)
+        );
+    }
+    call(&mut b, "edit", json!({"action":"undo"}));
+    assert_eq!(b.data, original);
+}
+
+#[test]
+fn reverse_rejects_empty_mixed_or_locked_selections_without_partial_changes() {
+    let mut b = pair();
+    let reverse = json!({"action":"reverse"});
+    for items in [json!([]), json!(["API", "SQL"])] {
+        call(&mut b, "select", json!({"items":items}));
+        reject(&mut b, "edit", reverse.clone());
+    }
+    call(
+        &mut b,
+        "connect",
+        json!({"from":"DB","to":"API","label":"Return"}),
+    );
+    call(&mut b, "edit", json!({"action":"lock"}));
+    call(&mut b, "select", json!({"items":["SQL","Return"]}));
+    reject(&mut b, "edit", reverse.clone());
+    call(&mut b, "select", json!({"items":["SQL"]}));
+    call(&mut b, "edit", json!({"action":"lock_page"}));
+    reject(&mut b, "edit", reverse);
+}

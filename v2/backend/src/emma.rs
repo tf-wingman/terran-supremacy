@@ -71,8 +71,8 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "edit",
-            "Edit the selection or page. Only rename actions take a new name, for the active diagram or project. Never bypass an assignment lock.",
-            json!({"action":{"type":"string","enum":["undo","redo","delete","duplicate","layout","lock","lock_page","unlock","unlock_page","rename_diagram","rename_project"]},"name":text}),
+            "Edit the selection or page. Reverse selected connections. Only rename takes a new name for the active diagram or project. Never bypass assignment locks.",
+            json!({"action":{"type":"string","enum":["undo","redo","delete","duplicate","layout","reverse","lock","lock_page","unlock","unlock_page","rename_diagram","rename_project"]},"name":text}),
             &["action"],
         ),
         tool(
@@ -236,6 +236,13 @@ mod tests {
     #[test]
     fn connector_properties_match_the_graph_enums() {
         use station::{Arrows, Port, Route};
+        let edit = parameters("edit");
+        assert!(
+            edit["properties"]["action"]["enum"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("reverse"))
+        );
         let routes = [Route::Direct, Route::Orthogonal, Route::Curve];
         let arrows = [Arrows::Forward, Arrows::Both, Arrows::None];
         let mut ports = vec![json!("Auto")];
