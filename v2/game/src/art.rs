@@ -70,6 +70,7 @@ fn texture(ctx: &Context, name: &str, bytes: &[u8], small: bool) -> TextureHandl
 }
 
 pub struct Art {
+    pub crest: TextureHandle,
     sky: TextureHandle,
     gravastar: OnceCell<TextureHandle>,
     white_hole: OnceCell<TextureHandle>,
@@ -83,9 +84,11 @@ impl Art {
             "Chakra".into(),
             FontData::from_static(include_bytes!("../assets/ChakraPetch-SemiBold.ttf")).into(),
         );
+        let mut display = vec!["Chakra".into()];
+        display.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
         fonts
             .families
-            .insert(FontFamily::Name("Display".into()), vec!["Chakra".into()]);
+            .insert(FontFamily::Name("Display".into()), display);
         ctx.set_fonts(fonts);
         let mut style = (*ctx.style()).clone();
         style.visuals = Visuals::dark();
@@ -110,6 +113,12 @@ impl Art {
         ctx.set_style(style);
         let fleet = include_bytes!("../assets/fleet.png");
         Self {
+            crest: texture(
+                ctx,
+                "admiralty",
+                include_bytes!("../assets/crest.png"),
+                true,
+            ),
             sky: texture(ctx, "orbit", include_bytes!("../assets/orbit.jpg"), false),
             gravastar: OnceCell::new(),
             white_hole: OnceCell::new(),
