@@ -48,6 +48,15 @@ fn dock(node: &Node, port: Port, other: &Node) -> [Point; 2] {
     }
     let mut exit = anchor;
     exit[axis] += sign * lead;
+    // At the edges of a large diagram the gap can be one representable
+    // coordinate wide. Keep a real first segment even after rounding.
+    if exit == anchor {
+        exit[axis] = if sign > 0. {
+            anchor[axis].next_up()
+        } else {
+            anchor[axis].next_down()
+        };
+    }
     [anchor, exit]
 }
 

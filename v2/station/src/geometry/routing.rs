@@ -463,6 +463,21 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_ports_keep_their_axis_at_large_world_coordinates() {
+        let mut d = pair();
+        d.nodes[0].x = 998_000.;
+        d.nodes[1].x = (d.nodes[0].x + 128.).next_up();
+        let mut e = d.links[0].clone();
+        e.from_port = Some(Port::Right);
+        e.to_port = Some(Port::Top);
+        for route in [Route::Direct, Route::Orthogonal, Route::Curve] {
+            e.route = route;
+            let p = path(&d, &e);
+            check_port(&d.nodes[0], Port::Right, p[0], p[1]);
+        }
+    }
+
+    #[test]
     fn a_direct_dogleg_past_an_obscured_side_preserves_the_free_diagonal() {
         let mut d = pair();
         d.nodes[1].y = 54.;
