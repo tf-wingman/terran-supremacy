@@ -261,6 +261,17 @@ impl Desk {
                 ))
                 .font(font(19.)),
             );
+            // Use only the frozen assignment, even if other ships have moved.
+            if !diagram.nodes.is_empty() {
+                let width = ui.available_width();
+                let height = if diagram.nodes.len() == 1 {
+                    60.
+                } else {
+                    (width * 0.22).clamp(74., 141.)
+                };
+                let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                self.miniature(ui.painter(), r, diagram, None);
+            }
             if !run.instruction.is_empty() {
                 ui.label(&run.instruction);
             }

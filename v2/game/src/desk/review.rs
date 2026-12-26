@@ -289,10 +289,27 @@ impl Desk {
             .corner_radius(5)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                caption(ui, &counts(names.len(), links));
-                if !names.is_empty() {
-                    ui.label(shorten(&names.join(", "), 116));
-                }
+                let wide = ui.available_width() >= 365.;
+                ui.horizontal(|ui| {
+                    if wide && !d.nodes.is_empty() {
+                        let (r, _) = ui.allocate_exact_size(vec2(143., 70.), Sense::hover());
+                        let focus = (!self.review.all).then_some(scope.as_slice());
+                        self.miniature(ui.painter(), r, d, focus);
+                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.;
+                        let what = if self.review.all {
+                            "Entire diagram"
+                        } else {
+                            "Selected scope"
+                        };
+                        ui.label(RichText::new(what).font(font(15.)).color(skin::GOLD));
+                        caption(ui, &counts(names.len(), links));
+                        if !names.is_empty() {
+                            ui.label(shorten(&names.join(", "), 116));
+                        }
+                    });
+                });
             });
         if d.nodes
             .iter()
