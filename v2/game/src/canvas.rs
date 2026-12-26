@@ -15,9 +15,12 @@ pub struct GeometryCache(RefCell<Projection>);
 
 #[derive(Default)]
 struct Projection {
-    stamp: Option<u64>,
+    stamp: Option<(u64, u64)>,
+    world: Vec<Vec<[f32; 2]>>,
     paths: Vec<Vec<Pos2>>,
     tags: Vec<(Key, Rect)>,
+    placements: HashMap<Key, Option<Rect>>,
+    pixels_per_point: f32,
 }
 
 /// Measure the lock as part of the label so its hit target matches the paint.
@@ -390,26 +393,39 @@ impl View {
     fn projection(&self, d: &Diagram) -> RefMut<'_, Projection> {
         // Live drags can move geometry between saved revisions. Only the
         // visible inputs belong in this fingerprint, never the note bodies.
-        let mut state = DefaultHasher::new();
-        (d.id, d.locked, self.flat, self.labels).hash(&mut state);
+        let mut graph = DefaultHasher::new();
+        let mut screen = DefaultHasher::new();
+        d.id.hash(&mut graph);
+        (d.locked, self.flat, self.labels).hash(&mut screen);
         let origin = self.at(Pos2::ZERO);
         [origin.x, origin.y, self.scale]
             .map(f32::to_bits)
-            .hash(&mut state);
+            .hash(&mut screen);
         for n in &d.nodes {
-            (n.id, n.kind as u8, n.locked, &n.label).hash(&mut state);
-            [n.x, n.y, n.w, n.h].map(f32::to_bits).hash(&mut state);
+            (n.id, n.kind as u8).hash(&mut graph);
+            [n.x, n.y, n.w, n.h].map(f32::to_bits).hash(&mut graph);
+            (n.locked, &n.label).hash(&mut screen);
         }
         for e in &d.links {
-            (e.id, e.from, e.to, e.route as u8, e.locked, &e.label).hash(&mut state);
-            e.bend.map(|b| b.map(f32::to_bits)).hash(&mut state);
+            (e.id, e.from, e.to, e.route as u8).hash(&mut graph);
+            e.bend.map(|b| b.map(f32::to_bits)).hash(&mut graph);
+            (e.locked, &e.label).hash(&mut screen);
         }
         let mut view = self.cache.0.borrow_mut();
-        let stamp = Some(state.finish());
-        if view.stamp != stamp {
-            view.paths = d.links.iter().map(|e| self.route(d, e)).collect();
+        let stamp = (graph.finish(), screen.finish());
+        // Pan, zoom, label changes and locks never rerun obstacle routing.
+        if view.stamp.is_none_or(|last| last.0 != stamp.0) {
+            view.world = d.links.iter().map(|e| geometry::path(d, e)).collect();
+        }
+        if view.stamp != Some(stamp) {
+            view.paths = view
+                .world
+                .iter()
+                .map(|run| run.iter().map(|&q| self.at(q.into())).collect())
+                .collect();
             view.tags.clear();
-            view.stamp = stamp;
+            view.placements.clear();
+            view.stamp = Some(stamp);
         }
         view
     }
@@ -609,7 +625,16 @@ impl View {
         let tube_scale = self.scale.sqrt().clamp(0.4, 1.65);
         let size = tube_scale.max(0.86);
         let mut projection = self.projection(d);
-        let Projection { paths, tags, .. } = &mut *projection;
+        if projection.pixels_per_point != p.pixels_per_point() {
+            projection.placements.clear();
+            projection.pixels_per_point = p.pixels_per_point();
+        }
+        let Projection {
+            paths,
+            tags,
+            placements,
+            ..
+        } = &mut *projection;
         tags.clear();
         let mut occupied = Vec::new();
         let mut captions = HashMap::new();
@@ -667,8 +692,10 @@ impl View {
                     p.layout_no_wrap(shorten(&e.label, 22), FontId::proportional(14. * size), c)
                 });
                 let mut tag = Caption::new(text, locked, size, vec2(10., 4.));
-                if let Some(rect) = link_caption(path, tag.rect.size(), &occupied, paths, 9. * size)
-                {
+                let placed = placements.entry(e.id).or_insert_with(|| {
+                    link_caption(path, tag.rect.size(), &occupied, paths, 9. * size)
+                });
+                if let Some(rect) = *placed {
                     tag.rect = rect;
                     occupied.push(rect.expand(3.));
                     tags.push((e.id, rect));
@@ -858,6 +885,29 @@ mod tests {
         d.nodes[0].y -= 200.;
         assert_eq!(view.hit(&d, tag), None);
         assert_eq!(view.hit(&d, mid), None);
+    }
+
+    #[test]
+    fn zoom_and_locks_only_invalidate_screen_placement() {
+        let mut view = View {
+            area: Rect::from_min_size(Pos2::ZERO, vec2(900., 600.)),
+            ..Default::default()
+        };
+        let mut d = station::examples::atlas().diagrams.remove(0);
+        let id = d.links[0].id;
+        let graph = view.projection(&d).stamp.unwrap().0;
+        view.projection(&d).placements.insert(id, Some(view.area));
+        d.links[0].note.push_str("Edit");
+        assert!(view.projection(&d).placements.contains_key(&id));
+        view.zoom(1.5, Pos2::ZERO);
+        assert!(view.projection(&d).placements.is_empty());
+        assert_eq!(view.projection(&d).paths[0], view.route(&d, &d.links[0]));
+        view.projection(&d).placements.insert(id, Some(view.area));
+        d.links[0].locked = true;
+        assert!(view.projection(&d).placements.is_empty());
+        assert_eq!(view.projection(&d).stamp.unwrap().0, graph);
+        d.links[0].bend = Some([44., 102.]);
+        assert_ne!(view.projection(&d).stamp.unwrap().0, graph);
     }
 
     #[test]
