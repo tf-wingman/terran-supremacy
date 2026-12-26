@@ -290,14 +290,11 @@ impl Desk {
         );
         self.view
             .operations(&p, self.book.page(), &self.net.runs, self.time as f32);
-        if self.dialog.is_some()
-            || self.menu.is_some()
-            || self.wheel.open()
-            || (blocked && !self.gesture.active())
-        {
+        if self.dialog.is_some() || self.menu.is_some() || self.wheel.open() {
             return;
         }
-        if let Tool::Place(k) = self.tool
+        if !blocked
+            && let Tool::Place(k) = self.tool
             && let Some(pt) = ui.ctx().pointer_hover_pos().filter(|p| area.contains(*p))
             && !ui.input(|i| i.pointer.any_down())
         {
@@ -306,9 +303,9 @@ impl Desk {
         let pan = ui.ctx().pointer_latest_pos().map_or(0., |pt| {
             ((pt.x - area.center().x) * 1.6 / area.width()).clamp(-1., 1.)
         });
-        for event in self
-            .gesture
-            .frame(ui, &mut self.view, &mut self.book, &mut self.tool)
+        for event in
+            self.gesture
+                .frame_masked(ui, &mut self.view, &mut self.book, &mut self.tool, blocked)
         {
             match event {
                 DragEvent::Error(e) => self.show_notice(e),
