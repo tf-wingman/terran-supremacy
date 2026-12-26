@@ -1,0 +1,423 @@
+//! Canvas input shared by the mouse and controller pointer. A live transform is
+//! provisional until release, so the host should defer sync while `active()`.
+use crate::{
+    art::{BLUE, MINT, arrow, line, outline},
+    book::{Book, Snapshot},
+    canvas::View,
+};
+use bevy_egui::egui::{CursorIcon, Key, Painter, PointerButton, Pos2, Rect, Sense, Ui, Vec2, pos2};
+use station::{Id, Kind, Link, Node, geometry};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Tool {
+    #[default]
+    Select,
+    Hand,
+    Connect,
+    Place(Kind),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    Error(String),
+    Context(Pos2),
+    Rename(Id),
+    Placed,
+    Connected,
+    Selected,
+    Moved,
+}
+
+#[derive(Default)]
+pub struct Gesture {
+    drag: Option<Drag>,
+    source: Option<Id>,
+    last_click: Option<Id>,
+}
+
+struct Drag {
+    start: Pos2,
+    action: Action,
+}
+
+enum Action {
+    Pan {
+        center: Pos2,
+    },
+    Marquee {
+        additive: bool,
+    },
+    Connect {
+        source: Id,
+    },
+    Move {
+        before: Snapshot,
+        anchor: Pos2,
+        applied: Vec2,
+    },
+}
+
+impl Gesture {
+    pub fn active(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    pub fn cancel(&mut self, book: &mut Book) {
+        if let Some(Drag {
+            action: Action::Move { before, .. },
+            ..
+        }) = self.drag.take()
+        {
+            book.restore(before);
+        }
+        self.source = None;
+        self.last_click = None;
+    }
+
+    /// Run after the scene is drawn. Let egui arbitrate pointer capture, in
+    /// particular when a floating panel or palette item covers the canvas.
+    pub fn frame(
+        &mut self,
+        ui: &mut Ui,
+        view: &mut View,
+        book: &mut Book,
+        tool: &mut Tool,
+    ) -> Vec<Event> {
+        let mut events = Vec::new();
+        let response = ui.interact(
+            view.area,
+            ui.make_persistent_id("canvas"),
+            Sense::click_and_drag(),
+        );
+        let painter = ui.painter().with_clip_rect(view.area);
+        let (pointer, origin, additive, space, escape, focused) = ui.input(|i| {
+            (
+                i.pointer.interact_pos(),
+                i.pointer.press_origin(),
+                i.modifiers.shift || i.modifiers.command,
+                i.key_down(Key::Space),
+                i.key_pressed(Key::Escape),
+                i.focused,
+            )
+        });
+        if *tool != Tool::Connect || self.source.is_some_and(|id| book.page().node(id).is_none()) {
+            self.source = None;
+        }
+        if !focused
+            || !ui.is_enabled()
+            || (escape && (self.active() || !ui.ctx().wants_keyboard_input()))
+        {
+            if let Some(Drag {
+                action: Action::Pan { center },
+                ..
+            }) = self.drag
+            {
+                view.center = center;
+            }
+            self.cancel(book);
+            if escape {
+                *tool = Tool::Select;
+            }
+            return events;
+        }
+        let Some(point) = pointer else {
+            if self.active() {
+                self.cancel(book);
+            }
+            return events;
+        };
+        let inside = response.contains_pointer() && view.area.contains(point);
+        let hand = *tool == Tool::Hand || (space && !ui.ctx().wants_keyboard_input());
+        let middle = response.drag_started_by(PointerButton::Middle);
+        if (middle || response.drag_started_by(PointerButton::Primary))
+            && let Some(start) = origin.filter(|p| view.area.contains(*p))
+        {
+            self.last_click = None;
+            let action = if hand || middle {
+                Ok(Some(Action::Pan {
+                    center: view.center,
+                }))
+            } else {
+                self.begin(view, book, *tool, start, additive)
+            };
+            match action {
+                Ok(Some(action)) => self.drag = Some(Drag { start, action }),
+                Ok(None) => {}
+                Err(e) => events.push(Event::Error(e)),
+            }
+        }
+        if let Some(drag) = &mut self.drag {
+            if !response.dragged() && !response.drag_stopped() {
+                self.cancel(book);
+                return events;
+            }
+            let end = view.area.clamp(point);
+            let cursor = drag.update(&painter, view, book, end);
+            ui.ctx().set_cursor_icon(cursor);
+            if response.drag_stopped() {
+                let drag = self.drag.take().unwrap();
+                if let Some(event) = drag.finish(view, book, tool, end, inside) {
+                    events.push(event);
+                }
+            }
+            ui.ctx().request_repaint();
+            return events;
+        }
+
+        if !inside || !response.hovered() {
+            return events;
+        }
+        let zoom = ui.input(|i| (i.smooth_scroll_delta.y * 0.004).exp() * i.zoom_delta());
+        if zoom != 1. {
+            view.zoom(zoom, point);
+            ui.ctx().request_repaint();
+        }
+        let hit = view.hit(book.page(), point);
+        let cursor = if hand {
+            CursorIcon::Grab
+        } else if *tool != Tool::Select {
+            CursorIcon::Crosshair
+        } else if hit.is_some_and(|id| !book.page().locked(id)) {
+            CursorIcon::Move
+        } else {
+            CursorIcon::Default
+        };
+        ui.ctx().set_cursor_icon(cursor);
+        if response.secondary_clicked() {
+            self.cancel(book);
+            *tool = Tool::Select;
+            match hit {
+                Some(id) if !book.selection.contains(&id) => book.select(id, additive),
+                None if !additive => book.selection.clear(),
+                _ => {}
+            }
+            events.push(Event::Context(point));
+        } else if response.clicked() && !hand {
+            let rename = response.double_clicked() && self.last_click == hit && !additive;
+            self.last_click = hit;
+            match *tool {
+                Tool::Place(kind) => {
+                    let q = snap(view, view.world(point));
+                    events.push(match book.add(Node::new(kind, q.x, q.y)) {
+                        Ok(()) => {
+                            *tool = Tool::Select;
+                            Event::Placed
+                        }
+                        Err(e) => Event::Error(e),
+                    });
+                }
+                Tool::Connect => {
+                    if let Err(e) = book.writable() {
+                        events.push(Event::Error(e));
+                    } else if let Some(target) = hit.filter(|&i| book.page().node(i).is_some()) {
+                        if let Some(source) = self.source.take() {
+                            events.push(connect(book, tool, source, target));
+                        } else {
+                            self.source = Some(target);
+                            book.select(target, false);
+                            events.push(Event::Selected);
+                        }
+                    } else {
+                        self.source = None;
+                    }
+                }
+                Tool::Select => {
+                    if let Some(id) = hit {
+                        book.select(id, additive);
+                        if rename && !book.page().locked(id) {
+                            events.push(Event::Rename(id));
+                        } else {
+                            events.push(Event::Selected);
+                        }
+                    } else if !additive {
+                        book.selection.clear();
+                        events.push(Event::Selected);
+                    }
+                }
+                Tool::Hand => {}
+            }
+        }
+        if let Some(source) = self.source {
+            preview(&painter, view, book, source, point);
+        }
+        if !events.is_empty() {
+            ui.ctx().request_repaint();
+        }
+        events
+    }
+
+    fn begin(
+        &mut self,
+        view: &View,
+        book: &mut Book,
+        tool: Tool,
+        start: Pos2,
+        additive: bool,
+    ) -> Result<Option<Action>, String> {
+        let hit = view.hit(book.page(), start);
+        if tool == Tool::Connect {
+            book.writable()?;
+            let source = self
+                .source
+                .take()
+                .or_else(|| hit.filter(|&i| book.page().node(i).is_some()));
+            return Ok(source.map(|source| Action::Connect { source }));
+        }
+        if tool != Tool::Select {
+            return Ok(None);
+        }
+        let Some(id) = hit else {
+            return Ok(Some(Action::Marquee { additive }));
+        };
+        if book.page().locked(id) {
+            return Err("Unlock this item before moving it.".into());
+        }
+        let Some(node) = book.page().node(id) else {
+            return Ok(None);
+        };
+        let anchor = pos2(node.x, node.y);
+        let before = book.before();
+        if !book.selection.contains(&id) {
+            book.select(id, additive);
+        }
+        Ok(Some(Action::Move {
+            before,
+            anchor,
+            applied: Vec2::ZERO,
+        }))
+    }
+}
+
+impl Drag {
+    fn update(&mut self, p: &Painter, view: &mut View, book: &mut Book, end: Pos2) -> CursorIcon {
+        let delta = (end - self.start) / view.scale;
+        match &mut self.action {
+            Action::Pan { center } => {
+                view.center = *center - delta;
+                CursorIcon::Grabbing
+            }
+            Action::Marquee { .. } => {
+                let r = Rect::from_two_pos(self.start, end);
+                p.rect_filled(r, 0., BLUE.gamma_multiply(0.12));
+                outline(p, r, BLUE, 0.);
+                CursorIcon::Crosshair
+            }
+            Action::Connect { source } => {
+                preview(p, view, book, *source, end);
+                CursorIcon::Crosshair
+            }
+            Action::Move {
+                anchor, applied, ..
+            } => {
+                let target = snap(view, *anchor + delta) - *anchor;
+                let step = target - *applied;
+                if step != Vec2::ZERO {
+                    book.move_selection(step.x, step.y);
+                    *applied = target;
+                }
+                CursorIcon::Grabbing
+            }
+        }
+    }
+
+    fn finish(
+        self,
+        view: &View,
+        book: &mut Book,
+        tool: &mut Tool,
+        end: Pos2,
+        inside: bool,
+    ) -> Option<Event> {
+        match self.action {
+            Action::Pan { .. } => None,
+            Action::Marquee { additive } => {
+                let r = Rect::from_two_pos(self.start, end);
+                let d = book.page();
+                let nodes = d
+                    .nodes
+                    .iter()
+                    .filter(|n| r.intersects(view.rect(n)))
+                    .map(|n| n.id);
+                let links = d
+                    .links
+                    .iter()
+                    .filter(|e| {
+                        let path = geometry::path(d, e);
+                        !path.is_empty() && path.iter().all(|&q| r.contains(view.at(q.into())))
+                    })
+                    .map(|e| e.id);
+                let mut selected = if additive {
+                    book.selection.clone()
+                } else {
+                    vec![]
+                };
+                for id in nodes.chain(links) {
+                    if !selected.contains(&id) {
+                        selected.push(id);
+                    }
+                }
+                book.selection = selected;
+                Some(Event::Selected)
+            }
+            Action::Connect { source } => {
+                if !inside {
+                    return None;
+                }
+                let target = view
+                    .hit(book.page(), end)
+                    .filter(|&i| book.page().node(i).is_some())?;
+                Some(connect(book, tool, source, target))
+            }
+            Action::Move { before, .. } => Some(match book.commit(before) {
+                Ok(()) => Event::Moved,
+                Err(e) => Event::Error(e),
+            }),
+        }
+    }
+}
+
+fn connect(book: &mut Book, tool: &mut Tool, source: Id, target: Id) -> Event {
+    if source == target {
+        return Event::Error("Choose a different destination node.".into());
+    }
+    match book.connect(Link::new(source, target)) {
+        Ok(()) => {
+            *tool = Tool::Select;
+            Event::Connected
+        }
+        Err(e) => Event::Error(e),
+    }
+}
+
+fn preview(p: &Painter, view: &View, book: &Book, source: Id, end: Pos2) {
+    let d = book.page();
+    let Some(n) = d.node(source) else { return };
+    let target = view
+        .hit(d, end)
+        .filter(|&id| id != source)
+        .and_then(|id| d.node(id));
+    let color = if let Some(node) = target {
+        outline(p, view.rect(node).expand(4.), MINT, 4.);
+        MINT
+    } else {
+        BLUE
+    };
+    let port = view
+        .ports(n)
+        .into_iter()
+        .min_by(|a, b| a.distance_sq(end).total_cmp(&b.distance_sq(end)))
+        .unwrap();
+    line(p, port, end, color, 2.);
+    arrow(p, end, end - port, 10., color);
+}
+
+fn snap(view: &View, p: Pos2) -> Pos2 {
+    if view.snap {
+        pos2((p.x / 16.).round() * 16., (p.y / 16.).round() * 16.)
+    } else {
+        p
+    }
+}

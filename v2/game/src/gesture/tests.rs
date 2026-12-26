@@ -1,0 +1,230 @@
+use super::*;
+use bevy_egui::egui::{
+    CentralPanel, Context, Event as Input, Frame, Modifiers, MouseWheelUnit,
+    PointerButton::{Middle, Primary, Secondary},
+    RawInput, vec2,
+};
+use station::{Library, Project};
+
+struct Canvas {
+    ctx: Context,
+    input: Gesture,
+    tool: Tool,
+    view: View,
+    book: Book,
+    modifiers: Modifiers,
+}
+
+impl Canvas {
+    fn new() -> Self {
+        let mut project = Project::new("Test");
+        project.diagrams[0].nodes = vec![
+            Node::new(Kind::User, -240., 0.),
+            Node::new(Kind::Server, 0., 0.),
+            Node::new(Kind::Database, 240., 0.),
+        ];
+        let mut canvas = Self {
+            ctx: Context::default(),
+            input: Gesture::default(),
+            tool: Tool::Select,
+            view: View {
+                area: Rect::from_min_size(Pos2::ZERO, vec2(900., 600.)),
+                snap: false,
+                ..Default::default()
+            },
+            book: Book::new(Library {
+                revision: 0,
+                projects: vec![project],
+            }),
+            modifiers: Modifiers::default(),
+        };
+        canvas.frame(vec![]); // register the widget before the first pointer event
+        canvas
+    }
+
+    fn frame(&mut self, events: Vec<Input>) -> Vec<Event> {
+        let raw = RawInput {
+            screen_rect: Some(self.view.area),
+            modifiers: self.modifiers,
+            events,
+            ..Default::default()
+        };
+        let mut out = vec![];
+        let _ = self.ctx.run(raw, |ctx| {
+            CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                out.extend(
+                    self.input
+                        .frame(ui, &mut self.view, &mut self.book, &mut self.tool),
+                );
+            });
+        });
+        out
+    }
+
+    fn rect(&self, index: usize) -> Rect {
+        self.view.rect(&self.book.page().nodes[index])
+    }
+
+    fn id(&self, index: usize) -> Id {
+        self.book.page().nodes[index].id
+    }
+
+    fn button(&mut self, pos: Pos2, button: PointerButton, pressed: bool) -> Vec<Event> {
+        self.frame(vec![
+            Input::PointerMoved(pos),
+            Input::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: self.modifiers,
+            },
+        ])
+    }
+
+    fn click(&mut self, p: Pos2) -> Vec<Event> {
+        self.button(p, Primary, true);
+        self.button(p, Primary, false)
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2) -> Vec<Event> {
+        self.button(from, Primary, true);
+        let mut out = self.frame(vec![Input::PointerMoved(to)]);
+        out.extend(self.button(to, Primary, false));
+        out
+    }
+}
+
+#[test]
+fn drag_uses_total_distance_and_commits_once() {
+    let mut c = Canvas::new();
+    c.view.scale = 1.5;
+    let original = c.book.page().clone();
+    let a = c.rect(0).center();
+    c.button(a, Primary, true);
+    for step in [9., 21., 48.] {
+        c.frame(vec![Input::PointerMoved(a + vec2(step, 0.))]);
+        assert!(c.input.active());
+        assert_eq!(c.book.serial, 0);
+    }
+    assert_eq!(c.button(a + vec2(54., 6.), Primary, false), [Event::Moved]);
+    assert!(!c.input.active());
+    assert_eq!(c.book.serial, 1);
+    assert_eq!(c.rect(0).center(), a + vec2(54., 6.));
+    c.book.undo(false).unwrap();
+    assert_eq!(c.book.page(), &original);
+    assert!(!c.book.can_undo());
+}
+
+#[test]
+fn escape_rolls_back_live_edit_and_selection() {
+    let mut c = Canvas::new();
+    let a = c.rect(0).center();
+    c.book.select(c.id(2), false);
+    c.button(a, Primary, true);
+    c.frame(vec![Input::PointerMoved(a + vec2(25., 16.))]);
+    assert_ne!(c.rect(0).center(), a);
+    c.frame(vec![Input::Key {
+        key: Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::default(),
+    }]);
+    c.button(a + vec2(25., 16.), Primary, false);
+    assert_eq!(c.rect(0).center(), a);
+    assert_eq!(c.book.single(), Some(c.id(2)));
+    assert_eq!(c.book.serial, 0);
+}
+
+#[test]
+fn additive_marquee_and_context_preserve_group_selection() {
+    let mut c = Canvas::new();
+    c.click(c.rect(2).center());
+    c.modifiers = Modifiers::SHIFT;
+    c.drag(
+        c.rect(0).min - Vec2::splat(18.),
+        c.rect(1).max + Vec2::splat(18.),
+    );
+    assert_eq!(c.book.selection, [c.id(2), c.id(0), c.id(1)]);
+    c.click(c.rect(0).center());
+    c.modifiers = Modifiers::default();
+    let p = c.rect(1).center();
+    c.button(p, Secondary, true);
+    assert_eq!(c.button(p, Secondary, false), [Event::Context(p)]);
+    assert_eq!(c.book.selection, [c.id(2), c.id(1)]);
+    c.drag(p, p + vec2(25., -60.));
+    assert_eq!(c.book.page().nodes[2].y, -60.);
+    assert_eq!(c.book.page().nodes[0].y, 0.);
+}
+
+#[test]
+fn click_place_snap_and_double_click_rename() {
+    let mut c = Canvas::new();
+    c.tool = Tool::Place(Kind::Text);
+    c.view.snap = true;
+    assert_eq!(c.click(c.view.at(pos2(49., -158.))), [Event::Placed]);
+    assert_eq!(c.tool, Tool::Select);
+    assert_eq!(c.rect(3).center(), c.view.at(pos2(48., -160.)));
+    let mut c = Canvas::new();
+    let p = c.rect(0).center();
+    assert_eq!(c.click(p), [Event::Selected]);
+    assert_eq!(c.click(p), [Event::Rename(c.id(0))]);
+}
+
+#[test]
+fn click_pair_and_drag_both_create_one_connector() {
+    let mut c = Canvas::new();
+    c.tool = Tool::Connect;
+    c.click(c.rect(0).center());
+    assert_eq!(c.click(c.rect(1).center()), [Event::Connected]);
+    assert_eq!(c.tool, Tool::Select);
+    c.tool = Tool::Connect;
+    assert_eq!(
+        c.drag(c.rect(1).center(), c.rect(2).center()),
+        [Event::Connected]
+    );
+    assert_eq!(c.book.serial, 2);
+    assert_eq!(c.book.page().links[1].to, c.id(2));
+    c.book.undo(false).unwrap();
+    assert_eq!(c.book.page().links.len(), 1);
+}
+
+#[test]
+fn middle_pan_and_wheel_zoom_preserve_scene_under_pointer() {
+    let mut c = Canvas::new();
+    let p = c.rect(0).center();
+    let q = p + vec2(35., 65.);
+    c.button(p, Middle, true);
+    c.frame(vec![Input::PointerMoved(q)]);
+    c.button(q, Middle, false);
+    assert_eq!(c.rect(0).center(), q);
+    c.frame(vec![Input::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0., 50.),
+        modifiers: Modifiers::default(),
+    }]);
+    assert!(c.view.scale > 1.);
+    assert!(c.rect(0).center().distance(q) < 0.01);
+    assert_eq!(c.book.serial, 0);
+}
+
+#[test]
+fn locked_node_and_diagram_remain_selectable_but_unchanged() {
+    let mut c = Canvas::new();
+    c.book.page_mut().nodes[0].locked = true;
+    let p = c.rect(0).center();
+    assert!(matches!(
+        c.drag(p, p + vec2(50., 20.)).as_slice(),
+        [Event::Error(_)]
+    ));
+    assert_eq!(c.rect(0).center(), p);
+    c.book.page_mut().locked = true;
+    c.click(p);
+    assert_eq!(c.book.single(), Some(c.id(0)));
+    c.tool = Tool::Place(Kind::Cloud);
+    assert!(matches!(
+        c.click(pos2(100., 100.)).as_slice(),
+        [Event::Error(_)]
+    ));
+    assert_eq!(c.book.serial, 0);
+}
