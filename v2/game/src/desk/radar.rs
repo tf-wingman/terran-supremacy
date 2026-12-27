@@ -27,8 +27,15 @@ impl Chart {
         for q in diagram
             .nodes
             .iter()
-            .map(|n| pos2(n.x, n.y))
-            .chain(diagram.links.iter().filter_map(|e| e.bend.map(Pos2::from)))
+            .map(charts::contact)
+            .chain(
+                diagram
+                    .nodes
+                    .iter()
+                    .filter(|n| n.kind == Kind::Lifeline)
+                    .map(|n| pos2(n.x, n.y + n.h * 0.5)),
+            )
+            .chain(charts::waypoints(diagram))
         {
             bounds.extend_with(pos2(q.x + q.y, q.x - q.y));
         }
@@ -319,32 +326,37 @@ pub fn radar(ui: &mut Ui, r: Rect, view: &mut View, book: &Book, runs: &[Run], t
         p.circle_filled(q, 4., tint.gamma_multiply(0.2));
         p.circle(q, 2.6, tint, Stroke::new(1.0_f32, DEEP));
     };
-    let points: HashMap<_, _> = d
-        .nodes
-        .iter()
-        .map(|n| (n.id, chart.project(pos2(n.x, n.y))))
-        .collect();
     for e in &d.links {
-        let (Some(&a), Some(&b)) = (points.get(&e.from), points.get(&e.to)) else {
+        let path = charts::route(d, e, |q| chart.project(q));
+        if path.len() < 2 {
             continue;
-        };
+        }
         let color = if selected.contains(&e.id) {
             AMBER
         } else {
             BLUE.gamma_multiply(0.74)
         };
-        let mid = e
-            .bend
-            .map_or(a.lerp(b, 0.5), |point| chart.project(point.into()));
-        line(p, a, mid, color, 1.25);
-        line(p, mid, b, color, 1.25);
+        let mid = path[(path.len() - 1) / 2].lerp(path[path.len() / 2], 0.5);
+        p.add(Shape::line(path, Stroke::new(1.25_f32, color)));
         beacon(e.id, mid);
     }
     let radius = (chart.radius * 0.045)
         .min(chart.scale * 38.)
         .clamp(1.25, 5.);
     for n in &d.nodes {
-        let q = points[&n.id];
+        if n.kind.backdrop() {
+            continue;
+        }
+        let q = chart.project(charts::contact(n));
+        if n.kind == Kind::Lifeline {
+            line(
+                p,
+                q,
+                chart.project(pos2(n.x, n.y + n.h * 0.5)),
+                ICE.gamma_multiply(0.54),
+                1.,
+            );
+        }
         let on = selected.contains(&n.id);
         contact(p, q, n.kind, if on { radius.max(3.5) } else { radius }, on);
         beacon(n.id, q + vec2(1.25, -1.25) * radius);

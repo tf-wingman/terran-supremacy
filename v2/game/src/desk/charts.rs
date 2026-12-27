@@ -4,15 +4,55 @@ use super::*;
 use editor::icons::{Icon, glyph};
 use skin::*;
 use station::Diagram;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+
+/// Miniatures collapse ship hulls to contacts, but keep a sequence's time axis.
+pub(super) fn contact(n: &Node) -> Pos2 {
+    if n.kind == Kind::Lifeline {
+        pos2(n.x, n.y - (n.h - 68.).max(0.) * 0.5)
+    } else {
+        pos2(n.x, n.y)
+    }
+}
+
+pub(super) fn waypoints(d: &Diagram) -> impl Iterator<Item = Pos2> + '_ {
+    d.links
+        .iter()
+        .flat_map(|e| e.bend.into_iter().chain(e.trace.via.iter().copied()))
+        .map(Into::into)
+}
+
+pub(super) fn route(d: &Diagram, e: &station::Link, pt: impl Fn(Pos2) -> Pos2) -> Vec<Pos2> {
+    let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else {
+        return vec![];
+    };
+    let mut path = Vec::new();
+    if a.kind != Kind::Lifeline {
+        path.push(pt(contact(a)));
+    }
+    if a.kind == Kind::Lifeline || b.kind == Kind::Lifeline || e.from == e.to || !e.trace.is_empty()
+    {
+        path.extend(
+            station::geometry::path(d, e)
+                .into_iter()
+                .map(|q| pt(q.into())),
+        );
+    } else if let Some(q) = e.bend {
+        path.push(pt(q.into()));
+    }
+    if b.kind != Kind::Lifeline {
+        path.push(pt(contact(b)));
+    }
+    path
+}
 
 fn routes(d: &Diagram, r: Rect) -> impl Fn(Pos2) -> Pos2 + use<> {
     let mut bounds = Rect::NOTHING;
     for n in &d.nodes {
         bounds = bounds.union(Rect::from_center_size(pos2(n.x, n.y), vec2(n.w, n.h)));
     }
-    for q in d.links.iter().filter_map(|e| e.bend) {
-        bounds.extend_with(q.into());
+    for q in waypoints(d) {
+        bounds.extend_with(q);
     }
     let scale = (r.size() / bounds.size().max(Vec2::splat(1.))).min_elem();
     let origin = if bounds.is_positive() {
@@ -52,30 +92,32 @@ impl Desk {
             return;
         }
         let pt = routes(d, r.shrink(7.));
-        let nodes: HashMap<_, _> = d.nodes.iter().map(|n| (n.id, pt(pos2(n.x, n.y)))).collect();
         let selected = scope.map(|ids| ids.iter().copied().collect::<HashSet<_>>());
         let highlighted = |id| selected.as_ref().is_none_or(|ids| ids.contains(&id));
         for e in &d.links {
-            let (Some(&a), Some(&b)) = (nodes.get(&e.from), nodes.get(&e.to)) else {
-                continue;
-            };
             let c = if highlighted(e.id) {
                 ICE.gamma_multiply(0.82)
             } else {
                 STEEL.gamma_multiply(0.24)
             };
-            if let Some(q) = e.bend {
-                let q = pt(q.into());
-                line(&p, a, q, c, 1.);
-                line(&p, q, b, c, 1.);
-            } else {
-                line(&p, a, b, c, 1.);
-            }
+            p.add(Shape::line(route(d, e, &pt), Stroke::new(1.0_f32, c)));
         }
         let diameter =
-            (0.53 * (r.area() / nodes.len() as f32).sqrt()).clamp(3., r.height().clamp(3., 31.));
+            (0.53 * (r.area() / d.nodes.len() as f32).sqrt()).clamp(3., r.height().clamp(3., 31.));
         for n in &d.nodes {
-            let center = nodes[&n.id];
+            if n.kind.backdrop() {
+                continue;
+            }
+            let center = pt(contact(n));
+            if n.kind == Kind::Lifeline {
+                line(
+                    &p,
+                    center,
+                    pt(pos2(n.x, n.y + n.h * 0.5)),
+                    ICE.gamma_multiply(0.5),
+                    1.,
+                );
+            }
             if !highlighted(n.id) || diameter < 9. {
                 let color = if highlighted(n.id) {
                     ICE
@@ -91,10 +133,7 @@ impl Desk {
             }
             if let Some(art) = &self.art
                 && !self.view.flat
-                && !matches!(
-                    n.kind,
-                    Kind::Text | Kind::Note | Kind::Decision | Kind::Rectangle | Kind::Ellipse
-                )
+                && n.kind.ship()
             {
                 art.ship(&p, n.kind, hull);
             } else {
@@ -348,6 +387,25 @@ mod tests {
         }
         assert!(d.dialog.is_none());
         assert_eq!(d.book.page().id, target);
+    }
+
+    #[test]
+    fn miniature_links_follow_the_sequence_instead_of_collapsing_into_one_line() {
+        let mut d = Diagram::new("Events");
+        d.nodes.push(Node::new(Kind::Lifeline, 0., 0.));
+        d.nodes.push(Node::new(Kind::Lifeline, 200., 0.));
+        let mut e = station::Link::new(d.nodes[0].id, d.nodes[1].id);
+        e.trace.start = Some([0.5, 0.75]);
+        e.trace.end = e.trace.start;
+        e.trace.via = vec![[100., 570.]];
+        d.links.push(e);
+        let area = rect(0., 0., 120., 70.);
+        let pt = routes(&d, area);
+        let path = route(&d, &d.links[0], &pt);
+        assert_eq!(path.len(), 3);
+        assert_eq!(path[0].y, path[2].y);
+        assert!(path[0].y > pt(contact(&d.nodes[0])).y);
+        assert!(path.iter().all(|&p| area.expand(0.01).contains(p)));
     }
 
     #[test]
