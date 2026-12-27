@@ -15,7 +15,7 @@ pub(super) struct Panels {
     pub radar: Option<Rect>,
     pub quiet: bool,
     pub build: Option<bool>,
-    pub general: bool,
+    pub bay: hangar::Bay,
     pub mission: Option<bool>,
     pub command: usize,
     pub chart_cursor: Option<KeyId>,

@@ -192,7 +192,7 @@ impl Desk {
                 match i {
                     0 => {
                         self.panels.build = Some(true);
-                        self.panels.general = false;
+                        self.panels.bay = hangar::Bay::Ships;
                         self.act(Act::Tool(Tool::Place(Kind::App)));
                     }
                     1 => self.act(Act::Tool(Tool::Connect)),
