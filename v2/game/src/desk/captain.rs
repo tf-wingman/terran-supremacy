@@ -22,60 +22,37 @@ fn overlap(a: Rect, b: Rect) -> f32 {
     if r.is_positive() { r.area() } else { 0. }
 }
 
-/// Use the gap below the fleet ribbon on compact screens. With the
-/// instruments down (or in the command deck), the corner itself is free.
-fn live_mic(
-    mode: Option<Mode>,
-    screen: Rect,
-    ribbon: bool,
-    s: f32,
-) -> Option<(Mode, Rect, &'static str)> {
-    let mode = mode?;
-    let caption = match mode {
-        Mode::Emma => "Stop Emma mic   F4",
-        Mode::Dictate => "Stop dictation   F3",
-        Mode::Text => return None,
-    };
+const CHANNEL_HEIGHT: f32 = 64.;
+
+/// Leave room for the project title on narrow displays. Quiet mode keeps
+/// just the two icons until a microphone starts.
+fn beacon(screen: Rect, ribbon: bool, quiet: bool, s: f32) -> Rect {
     let top = if ribbon { 46. } else { 12. };
-    let r = Rect::from_min_size(
-        screen.right_top() + vec2(-176., top) * s,
-        vec2(168., 30.) * s,
-    );
-    Some((mode, r, caption))
+    let width = if quiet || !ribbon && screen.width() < 500. {
+        72.
+    } else if ribbon && screen.width() / s <= 582. {
+        170.
+    } else {
+        222.
+    };
+    Rect::from_min_size(
+        screen.right_top() + vec2(-width - 8., top) * s,
+        vec2(width, 30.) * s,
+    )
 }
 
 impl Desk {
     pub(super) fn mic_beacon(&mut self, ui: &mut Ui, screen: Rect, ribbon: bool) {
         let s = self.panels.scale();
-        let Some((mode, r, caption)) = live_mic(self.comms.voice.mode(), screen, ribbon, s) else {
-            return;
-        };
         // The command deck consumes all input and keeps the previous HUD
         // hit regions intact for the first frame after it closes.
-        if !matches!(self.menu, Some((Menu::Command, _))) {
+        let deck = matches!(self.menu, Some((Menu::Command, _)));
+        let live = matches!(self.comms.voice.mode(), Some(Mode::Emma | Mode::Dictate));
+        let r = beacon(screen, ribbon, self.panels.quiet && !deck && !live, s);
+        if !deck {
             self.panels.claim(r);
         }
-        let hit = target(ui, r, "stop active microphone", "Stop microphone");
-        let p = ui.painter();
-        blade(p, r, 7. * s, true, hit.hovered());
-        glyph(
-            p,
-            Icon::Stop,
-            r.left_center() + vec2(21., 0.) * s,
-            15. * s,
-            WHITE,
-        );
-        title(
-            p,
-            r.left_center() + vec2(36., 0.) * s,
-            A::LEFT_CENTER,
-            caption,
-            13.5 * s,
-            WHITE,
-        );
-        if hit.clicked() {
-            self.toggle_voice(mode, ui.ctx());
-        }
+        self.voice_switches(ui, r, s, true);
     }
 
     pub(super) fn focus_hull(&self) -> Option<Rect> {
@@ -95,7 +72,7 @@ impl Desk {
         let (w, h) = (size.x, size.y);
         let starboard = screen.right() - w - 19. * s;
         let dock = clamp(pos2(starboard, screen.center().y - h * 0.57));
-        let top = screen.top() + 18. * s;
+        let top = screen.top() + 64. * s;
         let focus = self
             .focus_hull()
             .filter(|r| screen.contains(r.center()) && self.tool == Tool::Select);
@@ -123,6 +100,8 @@ impl Desk {
         candidates.extend([
             dock,
             pos2(starboard, top),
+            // On short displays the zoom controls reach up to the plate.
+            pos2(starboard - 34. * s, dock.y),
             pos2(screen.left() + 8., dock.y),
             pos2(screen.center().x - w * 0.5, top),
         ]);
@@ -200,7 +179,7 @@ impl Desk {
         let small = screen.width() < 770. || screen.height() < 515.;
         let s = if small { scale * 0.88 } else { scale };
         let selected = !self.book.selection.is_empty() && self.tool == Tool::Select && !small;
-        let base = if selected { 86. } else { 40. };
+        let base = CHANNEL_HEIGHT + if selected { 46. } else { 0. };
         let width = 232. * s;
         let portrait = if small { 105. * s } else { 182. * s };
         let size = vec2(width, portrait * 0.845 + base * s);
@@ -210,6 +189,21 @@ impl Desk {
             return;
         }
         let origin = self.captain_site(bounds, size, s);
+        // Dense maps can fill a compact display. Keep the buttons above
+        // the field instead of projecting the captain over a ship.
+        let area = Rect::from_min_size(origin, size);
+        if small
+            && self.companion.pinned.is_none()
+            && self
+                .book
+                .page()
+                .nodes
+                .iter()
+                .any(|n| !n.kind.backdrop() && area.intersects(self.view.rect(n)))
+        {
+            self.mic_beacon(ui, screen, true);
+            return;
+        }
         self.companion.current = Some(origin);
         let p = ui.painter().clone();
         let foot = Rect::from_min_size(origin + vec2(0., size.y - base * s), vec2(width, base * s));
@@ -264,7 +258,12 @@ impl Desk {
     fn channel(&mut self, ui: &mut Ui, foot: Rect, s: f32, tint: C, current: Option<Mode>) {
         let p = ui.painter().clone();
         plate(&p, foot, 9. * s, tint);
-        let bar = rect(foot.left() + 5. * s, foot.top(), 141. * s, 40. * s);
+        let bar = rect(
+            foot.left() + 5. * s,
+            foot.top(),
+            foot.width() - 10. * s,
+            28. * s,
+        );
         let name = target(
             ui,
             bar,
@@ -274,80 +273,45 @@ impl Desk {
         let new_reply = self.comms.unread && matches!(current, Some(Mode::Text) | None);
         let status = if new_reply {
             "New reply".to_string()
-        } else if current == Some(Mode::Dictate) {
+        } else if current == Some(Mode::Dictate) && self.comms.voice.status() == "Listening" {
             self.dictation_label()
         } else if current.is_some() || self.comms.voice.status() != "Off" {
             self.comms.voice.status().to_string()
         } else {
             "Fleet command".to_string()
         };
-        let caption = bar.shrink2(vec2(9. * s, 0.));
-        nameplate(
+        let signal = if new_reply || name.hovered() {
+            GOLD
+        } else {
+            tint
+        };
+        glyph(
             &p,
-            caption.translate(vec2(0., -6. * s)),
-            "CAPT. EMMA",
-            14.5 * s,
-            if name.hovered() { GOLD } else { WHITE },
-        );
-        let led = caption.left_center() + vec2(2., 9. * s);
-        let signal = if new_reply { GOLD } else { tint };
-        if new_reply {
-            glyph(
-                &p,
-                Icon::Chat,
-                caption.right_center() + vec2(-9., 0.) * s,
-                17. * s,
-                GOLD,
-            );
-        }
-        p.circle_filled(led, 2.5 * s, signal);
-        text(
-            &p,
-            led + vec2(7. * s, 0.),
-            A::LEFT_CENTER,
-            shorten(&status, 19),
-            11.5 * s,
+            Icon::Chat,
+            bar.left_center() + vec2(14., 0.) * s,
+            15. * s,
             signal,
         );
+        title(
+            &p,
+            bar.left_center() + vec2(26., 0.) * s,
+            A::LEFT_CENTER,
+            "CAPT. EMMA",
+            14. * s,
+            if name.hovered() { GOLD } else { WHITE },
+        );
+        let led = bar.left_center() + vec2(119., 0.) * s;
+        p.circle_filled(led, 2.5 * s, signal);
+        let status_area = Rect::from_min_max(
+            pos2(led.x + 7. * s, bar.top()),
+            bar.right_bottom() - vec2(4., 0.) * s,
+        );
+        nameplate(&p, status_area, &status, 12. * s, signal);
         if name.clicked() {
             self.toggle_dossier(Panel::Emma)
         }
-        for (i, (mode, icon, tip)) in [
-            (
-                Mode::Dictate,
-                Icon::Mic,
-                "Dictate to a field or note  ·  F3",
-            ),
-            (Mode::Emma, Icon::Headset, "Talk with Emma  ·  F4"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let cell = rect(
-                foot.right() - (86. - 41. * i as f32) * s,
-                foot.top() + 4. * s,
-                39. * s,
-                32. * s,
-            );
-            let on = current == Some(mode);
-            let press = target(
-                ui,
-                cell,
-                ("voice link", i),
-                if on { "Stop microphone" } else { tip },
-            );
-            blade(&p, cell, 6. * s, on, press.hovered());
-            glyph(
-                &p,
-                if on { Icon::Stop } else { icon },
-                cell.center(),
-                18.5 * s,
-                if on || press.hovered() { WHITE } else { ICE },
-            );
-            if press.clicked() {
-                self.toggle_voice(mode, ui.ctx())
-            }
-        }
+        let controls = rect(bar.left(), bar.bottom(), bar.width(), 31. * s);
+        self.voice_switches(ui, controls, s, true);
         let power = self.audio.level().min(1.);
         for i in 0..13 {
             let x = foot.center().x + (i as f32 - 6.) * 4. * s;
@@ -361,7 +325,7 @@ impl Desk {
         let p = ui.painter().clone();
         let data = rect(
             foot.left() + 9. * s,
-            foot.top() + 41. * s,
+            foot.top() + (CHANNEL_HEIGHT + 1.) * s,
             foot.width() - 18. * s,
             42. * s,
         );
@@ -476,21 +440,21 @@ impl Desk {
 mod tests {
     use super::*;
     #[test]
-    fn only_live_microphones_keep_a_stop_control_above_the_inspector() {
+    fn voice_controls_clear_the_project_title_and_compact_inspector() {
         let mut panels = panels::Panels::default();
-        for width in [360., 640., 720., 1280.] {
+        for width in [320., 360., 465., 640., 720., 1280.] {
             let area = rect(0., 0., width, 405.);
             panels.width = width;
             let s = panels.scale();
-            for mode in [None, Some(Mode::Text)] {
-                assert!(live_mic(mode, area, false, s).is_none());
-            }
-            for mode in [Mode::Dictate, Mode::Emma] {
-                let (_, badge, _) = live_mic(Some(mode), area, true, s).unwrap();
-                assert!(area.contains_rect(badge));
-                assert!(badge.top() > 44. * s && badge.bottom() < 78. * s);
-                let (_, quiet, _) = live_mic(Some(mode), area, false, s).unwrap();
-                assert!(area.contains_rect(quiet) && quiet.top() < badge.top());
+            let badge = beacon(area, true, false, s);
+            assert!(area.contains_rect(badge));
+            assert!(badge.top() > 44. * s && badge.bottom() < 78. * s);
+            let span = width / s;
+            let shelf = (span - if span > 582. { 310. } else { 190. }).clamp(158., 344.) * s;
+            assert!(shelf < badge.left());
+            for quiet in [true, false] {
+                let corner = beacon(area, false, quiet, s);
+                assert!(area.contains_rect(corner) && corner.top() < badge.top());
             }
         }
     }
@@ -542,7 +506,7 @@ mod tests {
             d.panels.radar = panels::radar_rect(screen, s);
             for i in 0..d.book.page().nodes.len() {
                 d.book.selection = vec![d.book.page().nodes[i].id];
-                let size = vec2(232., 240.) * s;
+                let size = vec2(232., 182. * 0.845 + CHANNEL_HEIGHT + 46.) * s;
                 let origin = d.berth(screen.shrink(10.), size, s);
                 let zone = Rect::from_min_size(origin, size);
                 assert!(screen.contains_rect(zone));

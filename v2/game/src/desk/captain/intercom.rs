@@ -105,10 +105,14 @@ impl Desk {
             _ => 72.,
         };
         let (r, _) = ui.allocate_exact_size(vec2(width, 30.), Sense::hover());
+        self.voice_switches(ui, r, 1., can_dictate);
+    }
+
+    pub(super) fn voice_switches(&mut self, ui: &mut Ui, r: Rect, s: f32, can_dictate: bool) {
         if let Some(mode) = switches(
             ui,
             r,
-            1.,
+            s,
             self.comms.voice.mode(),
             self.pad_active,
             can_dictate,
