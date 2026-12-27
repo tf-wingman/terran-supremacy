@@ -32,6 +32,15 @@ struct Source {
     text: Option<Result<String, String>>,
 }
 
+// The footer changes in place as an assignment advances. Use labeled order
+// targets so that releasing a press cannot trigger a newly arrived action.
+fn control(ui: &mut Ui, label: &str, icon: Icon, primary: bool) -> Response {
+    let title = ui.painter().layout_no_wrap(label.into(), font(14.5), FG);
+    let width = (title.size().x + 48.).ceil().min(ui.max_rect().width());
+    let (r, _) = ui.allocate_exact_size(vec2(width, 36.), Sense::hover());
+    skin::order(ui, r, label, icon, primary)
+}
+
 fn approve(run: &Run, book: &Book) -> Result<Approval, String> {
     if run.phase != Phase::Review {
         return Err("This assignment is no longer awaiting approval.".into());
@@ -466,12 +475,13 @@ impl Desk {
             );
         }
         ui.horizontal_wrapped(|ui| {
-            close |= ui.button("Close").clicked();
+            ui.spacing_mut().item_spacing.x = 4.;
+            close |= control(ui, "Close", Icon::Close, false).clicked();
             if self.net.submitting() {
                 ui.spinner();
                 return;
             }
-            if run.phase.active() && ui.button("Cancel assignment").clicked() {
+            if run.phase.active() && control(ui, "Cancel assignment", Icon::Stop, false).clicked() {
                 self.net.cancel(run.id);
                 self.audio.cue(Cue::Cancel);
                 return;
@@ -482,43 +492,43 @@ impl Desk {
                 _ => None,
             };
             if let Some(label) = repeat
-                && ui.button(label).clicked()
+                && control(ui, label, Icon::Plan, false).clicked()
             {
                 if let Err(error) = self.plan_again(run) {
                     self.form_error = error;
                 }
                 return;
             }
-            if run.phase == Phase::Review && blocked.is_none() {
-                let (r, _) = ui.allocate_exact_size(vec2(208., 36.), Sense::hover());
-                if skin::order(ui, r, "Approve and implement", Icon::Play, true).clicked()
-                {
-                    match approve(run, &self.book) {
-                        Ok(approval) => {
-                            self.net.approve(approval);
-                            self.form_error.clear();
-                            self.audio.cue(Cue::Launch);
-                        }
-                        Err(error) => self.form_error = error,
+            if run.phase == Phase::Review
+                && blocked.is_none()
+                && control(ui, "Approve and implement", Icon::Play, true).clicked()
+            {
+                match approve(run, &self.book) {
+                    Ok(approval) => {
+                        self.net.approve(approval);
+                        self.form_error.clear();
+                        self.audio.cue(Cue::Launch);
                     }
+                    Err(error) => self.form_error = error,
                 }
             }
             if run.phase == Phase::Complete {
                 if self.net.exporting() {
                     ui.spinner();
-                } else if ui
-                    .button("Export source ZIP")
+                } else if control(ui, "Export source ZIP", Icon::Export, run.preview.is_none())
                     .on_hover_text("A writable copy of all source files, including inherited files")
                     .clicked()
                 {
+                    self.audio.cue(Cue::Servo);
                     self.net.export_source(run);
                 }
             }
             if let Some(url) = &run.preview {
-                if ui.button("Open preview").clicked() {
+                if control(ui, "Open preview", Icon::External, true).clicked() {
+                    self.audio.cue(Cue::Confirm);
                     ui.ctx().open_url(OpenUrl::new_tab(url));
                 }
-                if ui.button("Test with Emma")
+                if control(ui, "Test with Emma", Icon::Headset, false)
                     .on_hover_text("Send the approved checks to Emma to test in the isolated browser")
                     .clicked()
                 {
