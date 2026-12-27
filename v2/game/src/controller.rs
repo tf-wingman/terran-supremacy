@@ -260,7 +260,6 @@ impl Pad {
         device: Option<(Entity, &Gamepad)>,
         dt: f32,
     ) {
-        use Button::*;
         self.confirming = None;
         if let Some(timeout) = self.restore_click_timeout.take() {
             ctx.options_mut(|o| o.input_options.max_click_duration = timeout);
@@ -272,6 +271,21 @@ impl Pad {
             self.relinquish(input);
             return;
         };
+        self.update_controls(ctx, input, id, p, dt);
+        // Voice is independent of pointer ownership, including during a
+        // physical drag. Only a focused window with a live pad may start it.
+        self.voice(p);
+    }
+
+    fn update_controls(
+        &mut self,
+        ctx: &egui::Context,
+        input: &mut RawInput,
+        id: Entity,
+        p: &Gamepad,
+        dt: f32,
+    ) {
+        use Button::*;
         if input.events.iter().any(|event| {
             matches!(
                 event,
@@ -306,12 +320,10 @@ impl Pad {
         self.active = true;
         self.confirming = p.just_pressed(South).then_some(id);
         if self.held.is_none() && !self.wheel && self.type_with_controller(ctx, id, p, input, dt) {
-            self.voice(p);
             return;
         }
         if (self.deck || self.manual) && self.held.is_none() {
             self.command_deck(p, input, dt);
-            self.voice(p);
             return;
         }
         let bounds = input.screen_rect.unwrap_or_else(|| ctx.content_rect());
@@ -333,17 +345,14 @@ impl Pad {
             self.wait_for_neutral = true;
             self.nudge = Repeat::default();
             self.actions.push(PadAction::Pointer(self.free));
-            self.voice(p);
             return;
         }
         if self.held.is_none() && self.wheel_input(id, p, bounds.clamp(start)) {
-            self.voice(p);
             return;
         }
         if self.steering() && self.held.is_none() {
             self.hide_pointer(input);
             self.navigate(p, dt);
-            self.voice(p);
             return;
         }
         self.warp = None;
@@ -390,7 +399,6 @@ impl Pad {
         }
         self.pointer(id, p, input, pos);
         self.shortcuts(p, input, pos, dt);
-        self.voice(p);
     }
 
     fn voice(&mut self, p: &Gamepad) {

@@ -448,3 +448,41 @@ fn thumb_click_enters_free_motion_at_selected_ship_and_returns_to_snapping() {
         device.analog_mut().set(LeftStickX, 0.);
     }
 }
+
+#[test]
+fn voice_buttons_are_independent_of_mouse_capture_but_require_focus() {
+    let ctx = egui::Context::default();
+    let mut pad = Pad::default();
+    let mut device = Gamepad::default();
+    let mut raw = input();
+    let pos = pos2(54., 53.);
+    raw.events.push(Event::PointerMoved(pos));
+    raw.events.push(Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Default::default(),
+    });
+    device.digital_mut().press(Select);
+    pad.update(&ctx, &mut raw, Some((Entity::PLACEHOLDER, &device)), 0.02);
+    assert_eq!(pad.actions, [PadAction::Emma]);
+    assert!(!pad.active);
+    let _ = ctx.run(raw, |_| {});
+    device.digital_mut().reset_all();
+    device.digital_mut().press(RightThumb);
+    frame(&ctx, &mut pad, &mut device);
+    assert_eq!(pad.actions, [PadAction::Dictate]);
+    assert!(ctx.input(|i| i.pointer.primary_down()));
+    assert!(!pad.active);
+    let mut unfocused = input();
+    unfocused.focused = false;
+    device.digital_mut().press(Select);
+    pad.actions.clear();
+    pad.update(
+        &ctx,
+        &mut unfocused,
+        Some((Entity::PLACEHOLDER, &device)),
+        0.02,
+    );
+    assert!(pad.actions.is_empty());
+}
