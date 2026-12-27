@@ -5,6 +5,7 @@ use super::*;
 use crate::voice::Mode;
 use editor::icons::{Icon, glyph};
 use skin::*;
+mod intercom;
 
 #[derive(Default)]
 pub(super) struct Companion {

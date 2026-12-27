@@ -3,7 +3,6 @@
 mod manual;
 mod skies;
 use super::*;
-use crate::voice::Mode;
 use editor::icons::{Icon, icon_button};
 
 impl Dialog {
@@ -38,41 +37,6 @@ impl Dialog {
 }
 
 impl Desk {
-    pub(in crate::desk) fn dialog_mic(&mut self, ui: &mut Ui, can_dictate: bool) {
-        let current = self.comms.voice.mode();
-        let active = matches!(current, Some(Mode::Dictate | Mode::Emma));
-        if can_dictate || active {
-            let label = if active {
-                "Stop mic"
-            } else {
-                "Dictate  ·  F3"
-            };
-            let (r, _) = ui.allocate_exact_size(Vec2::splat(30.), Sense::hover());
-            if active {
-                ui.painter().rect_filled(r, 5., AMBER.gamma_multiply(0.3));
-            }
-            if icon_button(
-                ui,
-                r,
-                if active { Icon::Stop } else { Icon::Mic },
-                label,
-                active,
-                true,
-            )
-            .clicked()
-            {
-                self.toggle_voice(
-                    if active {
-                        current.unwrap()
-                    } else {
-                        Mode::Dictate
-                    },
-                    ui.ctx(),
-                );
-            }
-        }
-    }
-
     pub(in crate::desk) fn dialogs(&mut self, ctx: &Context) {
         let Some(dialog) = self.dialog else { return };
         if let Dialog::Report(id) = dialog {
