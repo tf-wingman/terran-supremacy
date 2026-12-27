@@ -35,7 +35,19 @@ impl Lead {
         let dir = next - port;
         let diagonal =
             dir.abs().min_elem() > 0. && dir.dot(diag.normalized()) > dir.dot(axial.normalized());
-        let inner = if diagonal { axial } else { diag };
+        let inner = if diagonal {
+            axial
+        } else if dir.dot(axial) < 0. {
+            // A moved port may run back along the hull toward a fixed
+            // waypoint. Meet it squarely instead of retracing that leg.
+            if axial.x != 0. {
+                vec2(offset.x, 0.)
+            } else {
+                vec2(0., offset.y)
+            }
+        } else {
+            diag
+        };
         let pivot = center + inner;
         let can_turn = inner != Vec2::ZERO && inner != offset;
         // Find where the outer leg meets the silhouette. Search from the
@@ -254,6 +266,23 @@ fn adjacent_side_and_bottom_pins_reach_distinct_contacts() {
     assert!(bottom.at.distance(side.at) > 11.);
     assert!(side.turn.unwrap().y < bottom.turn.unwrap().y);
     assert!(Lead::trace(Pos2::ZERO, pos2(17., 0.), pos2(125., 0.), hull).is_none());
+}
+
+#[test]
+fn a_moved_hull_does_not_fold_its_housing_back_over_a_fixed_approach() {
+    let hull = |dir: Vec2| Some((dir * 22.).to_pos2());
+    for side in [Vec2::UP, Vec2::DOWN, Vec2::LEFT, Vec2::RIGHT] {
+        for offset in [-90., 90.] {
+            let port = (side * 42. + side.rot90() * offset).to_pos2();
+            let next = port - side.rot90() * (offset * 0.5);
+            let lead = Lead::trace(Pos2::ZERO, port, next, hull).unwrap();
+            let run = housing(&[port, next], [Some(lead), None]);
+            assert!(
+                run.windows(3).all(|w| (w[1] - w[0]).dot(w[2] - w[1]) >= 0.),
+                "{run:?}"
+            );
+        }
+    }
 }
 
 #[test]
