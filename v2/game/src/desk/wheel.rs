@@ -2,7 +2,7 @@
 //! is unavailable so a learned controller flick never changes meaning.
 mod catalog;
 use super::*;
-use crate::controller::DialInput;
+use crate::{controller::DialInput, voice::Mode as Voice};
 use editor::icons::{Icon, glyph};
 use hangar::Bay;
 use skin::{GOLD, ICE, STEEL, WHITE, ink};
@@ -22,6 +22,7 @@ struct Dial {
     world: Pos2,
     page: KeyId,
     selection: Vec<KeyId>,
+    channel: Option<Voice>,
     sector: Option<usize>,
     keyboard: bool,
     opened: f64,
@@ -47,6 +48,7 @@ enum Command {
     Ship(Kind),
     Build(Bay),
     Link(LinkKind),
+    Voice(Voice),
     Plan,
     More,
     Notes,
@@ -92,16 +94,11 @@ fn slots(mode: Mode, book: &Book) -> [Slot; 8] {
             slot("Build", Plus, Command::Build(Bay::Ships), edit),
             slot("Links", Connect, Command::Build(Bay::Links), edit),
             slot("Redo", Redo, Action(Act::Redo), book.can_redo()),
-            slot("Fleet", Fleet, Command::Panel(Panel::Fleet), true),
+            slot("Talk", Headset, Command::Voice(Voice::Emma), true),
             slot("Diagrams", Pages, Action(Act::Inventory), true),
             slot("Fit view", Fit, Action(Act::Fit), true),
             slot("Undo", Undo, Action(Act::Undo), book.can_undo()),
-            slot(
-                "Note",
-                Note,
-                Action(Act::Tool(Tool::Place(Kind::Note))),
-                edit,
-            ),
+            slot("Dictate", Mic, Command::Voice(Voice::Dictate), true),
         ],
         Mode::Selection => {
             let node = book.single().and_then(|id| book.page().node(id));
@@ -255,6 +252,7 @@ impl Ring {
         );
         for (i, slot) in slots.iter().enumerate() {
             let lit = dial.sector == Some(i) && slot.enabled;
+            let on_air = matches!(slot.command, Command::Voice(mode) if Some(mode) == dial.channel);
             self.wedge(p, i, slot.enabled, lit);
             let point = c + axis(i) * (122. * s);
             let fg = if !slot.enabled {
@@ -264,7 +262,9 @@ impl Ring {
             } else {
                 ICE
             };
-            if let Command::Ship(kind) = slot.command {
+            if on_air {
+                glyph(p, Icon::Stop, point - vec2(0., 9.) * s, 30. * s, GOLD);
+            } else if let Command::Ship(kind) = slot.command {
                 let r = Rect::from_center_size(point - vec2(0., 10.) * s, vec2(65., 52.) * s);
                 if !desk.view.flat
                     && kind.ship()
@@ -288,7 +288,7 @@ impl Ring {
                 p,
                 point + vec2(0., below) * s,
                 A::CENTER_CENTER,
-                slot.name,
+                if on_air { "Stop mic" } else { slot.name },
                 14.5 * s,
                 if slot.enabled { WHITE } else { STEEL },
             );
@@ -396,6 +396,7 @@ impl Desk {
             world: self.view.world(point),
             page: self.book.page().id,
             selection: self.book.selection.clone(),
+            channel: self.comms.voice.mode(),
             sector: None,
             keyboard: false,
             opened: self.time,
@@ -418,6 +419,10 @@ impl Desk {
                     let field = Id::new((id, inspector::Property::Notes));
                     ctx.memory_mut(|m| m.request_focus(field));
                 }
+            }
+            Command::Voice(channel) => {
+                self.toggle_voice(channel, ctx);
+                return;
             }
             Command::Plan => self.new_plan(),
             Command::More => self.toggle_menu(Menu::Edit, dial.point),
@@ -515,7 +520,14 @@ impl Desk {
         let cancel = ctx.input(|i| {
             !i.focused || i.key_pressed(Key::Escape) || !dial.fresh && i.pointer.secondary_clicked()
         });
-        if cancel || self.book.page().id != dial.page || self.book.selection != dial.selection {
+        // Never restart the microphone on a stale Stop release after the
+        // session ended, or toggle twice when Create, R3, F3 or F4 was used.
+        let channel_changed = dial.mode == Mode::Quick && self.comms.voice.mode() != dial.channel;
+        if cancel
+            || channel_changed
+            || self.book.page().id != dial.page
+            || self.book.selection != dial.selection
+        {
             self.audio.cue(Cue::Cancel);
             return;
         }
@@ -721,6 +733,28 @@ mod tests {
         pad.dial.push(DialInput::CommitWheel { held: false });
         frame(&ctx, &mut desk, &mut pad, vec![]);
         assert!(!pad.wheel && desk.dialog == Some(Dialog::Plan));
+    }
+
+    #[test]
+    fn radio_requires_confirmation_and_a_stale_stop_is_dismissed() {
+        let (ctx, mut desk, mut pad) = scene();
+        pad.active = true;
+        for (sector, channel) in [(3, Voice::Emma), (7, Voice::Dictate)] {
+            let action = slots(Mode::Quick, &desk.book)[sector].command;
+            assert!(matches!(action, Command::Voice(mode) if mode == channel));
+            assert!(!action.flick());
+            desk.launch_wheel(true, desk.view.area.center());
+            pad.dial.extend([
+                DialInput::Aim(axis(sector)),
+                DialInput::CommitWheel { held: true },
+            ]);
+            frame(&ctx, &mut desk, &mut pad, vec![]);
+            assert!(pad.wheel && desk.comms.voice.mode().is_none());
+            // Emulate an ended session without opening a real audio device.
+            desk.wheel.0.as_mut().unwrap().channel = Some(channel);
+            frame(&ctx, &mut desk, &mut pad, vec![]);
+            assert!(!pad.wheel && desk.comms.voice.mode().is_none());
+        }
     }
 
     #[test]
