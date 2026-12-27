@@ -26,6 +26,7 @@ struct Dial {
     sector: Option<usize>,
     keyboard: bool,
     opened: f64,
+    scroll: f32,
     fresh: bool,
 }
 
@@ -408,6 +409,7 @@ impl Desk {
             sector: None,
             keyboard: false,
             opened: self.time,
+            scroll: 0.,
             fresh: true,
         });
         self.audio.cue(Cue::Radial);
@@ -551,7 +553,8 @@ impl Desk {
             .show(ctx, |ui| {
                 ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
             });
-        if ring.change_bay(ctx, &mut dial, page_step, pad.using_gamepad()) {
+        let changed_bay = ring.change_bay(ctx, &mut dial, page_step, pad.using_gamepad());
+        if changed_bay {
             dial.fresh = true;
             confirm = None;
             self.audio.cue(Cue::Servo);
@@ -624,6 +627,7 @@ impl Desk {
         // Consume Enter before opening a form so the same event cannot also
         // submit that form. Repeating a held key must not pick a second item.
         if dial.keyboard
+            && !changed_bay
             && ctx.input_mut(|input| {
                 input.events.iter().any(|e| {
                     matches!(
@@ -927,33 +931,29 @@ mod tests {
             }
         ));
         let ring = Ring::new(desk.view.area, point, true);
-        let tab = ring.center + vec2(35., 218.) * ring.scale;
-        for pressed in [true, false] {
-            frame(
-                &ctx,
-                &mut desk,
-                &mut pad,
-                vec![
-                    Event::PointerMoved(tab),
-                    Event::PointerButton {
-                        pos: tab,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ],
-            );
-        }
-        let dial = desk.wheel.0.as_ref().unwrap();
-        assert!(matches!(
-            dial.mode,
-            Mode::Build {
-                bay: Bay::Shapes,
-                ..
+        for (x, expected) in [(167., Bay::Shapes), (-167., Bay::Logic), (35., Bay::Shapes)] {
+            let tab = ring.center + vec2(x, 218.) * ring.scale;
+            for pressed in [true, false] {
+                frame(
+                    &ctx,
+                    &mut desk,
+                    &mut pad,
+                    vec![
+                        Event::PointerMoved(tab),
+                        Event::PointerButton {
+                            pos: tab,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                );
             }
-        ));
-        assert!(dial.sector.is_none());
-        assert_eq!(dial.world, desk.view.world(point));
+            let dial = desk.wheel.0.as_ref().unwrap();
+            assert!(matches!(dial.mode,Mode::Build{bay,..} if bay==expected));
+            assert!(dial.sector.is_none());
+            assert_eq!(dial.world, desk.view.world(point));
+        }
         assert_eq!(desk.book.page().nodes.len(), 1);
     }
 

@@ -48,6 +48,11 @@ pub(super) fn slots(bay: Bay, edit: bool) -> [Slot; 8] {
     }
 }
 
+fn cycle(bay: Bay, step: i8) -> Bay {
+    let i = BAYS.iter().position(|(b, _)| *b == bay).unwrap();
+    BAYS[(i as isize + step as isize).rem_euclid(BAYS.len() as isize) as usize].0
+}
+
 impl Ring {
     fn tab(&self, i: usize) -> Rect {
         Rect::from_center_size(
@@ -56,7 +61,19 @@ impl Ring {
         )
     }
 
-    fn tab_at(&self, pt: Pos2) -> Option<Bay> {
+    fn rocker(&self, step: i8) -> Rect {
+        Rect::from_center_size(
+            self.center + vec2(step as f32 * 167., 218.) * self.scale,
+            vec2(43., 27.) * self.scale,
+        )
+    }
+
+    fn tab_at(&self, pt: Pos2, current: Bay) -> Option<Bay> {
+        for step in [-1, 1] {
+            if self.rocker(step).contains(pt) {
+                return Some(cycle(current, step));
+            }
+        }
         BAYS.iter()
             .enumerate()
             .find_map(|(i, &(bay, _))| self.tab(i).contains(pt).then_some(bay))
@@ -66,7 +83,7 @@ impl Ring {
         let hover = (!pad)
             .then(|| p.ctx().pointer_hover_pos())
             .flatten()
-            .and_then(|pt| self.tab_at(pt));
+            .and_then(|pt| self.tab_at(pt, bay));
         if hover.is_some() {
             p.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
@@ -89,18 +106,17 @@ impl Ring {
                 if kind == bay { WHITE } else { ICE },
             );
         }
-        for side in [-1., 1.] {
-            let next = side > 0.;
-            let pt = self.center + vec2(side * 167., 218.) * s;
+        for step in [-1, 1] {
+            let next = step > 0;
+            let r = self.rocker(step);
             let label = match (pad, next) {
                 (true, true) => "R1",
                 (true, false) => "L1",
                 (false, true) => "PgDn",
                 (false, false) => "PgUp",
             };
-            let r = Rect::from_center_size(pt, vec2(43., 27.) * s);
             skin::plate(p, r, 5. * s, STEEL);
-            title(p, pt, A::CENTER_CENTER, label, 13. * s, ICE);
+            title(p, r.center(), A::CENTER_CENTER, label, 13. * s, ICE);
         }
     }
 
@@ -116,23 +132,24 @@ impl Ring {
         };
         let direct = if !pad && !dial.fresh {
             ctx.input(|i| {
-                if i.raw_scroll_delta.y != 0. {
-                    step = -i.raw_scroll_delta.y.signum() as i8;
+                // A high-resolution scroll gesture can span many frames.
+                dial.scroll += i.raw_scroll_delta.y;
+                if dial.scroll.abs() >= 20. {
+                    step = -dial.scroll.signum() as i8;
+                    dial.scroll = 0.;
                 }
                 i.pointer
                     .interact_pos()
                     .filter(|_| i.pointer.primary_clicked())
-                    .and_then(|p| self.tab_at(p))
+                    .and_then(|p| self.tab_at(p, *bay))
             })
         } else {
             None
         };
-        if keys::tapped(ctx, Key::PageDown) || keys::tapped(ctx, Key::PageUp) {
-            step = if keys::tapped(ctx, Key::PageDown) {
-                1
-            } else {
-                -1
-            };
+        let key =
+            i8::from(keys::tapped(ctx, Key::PageDown)) - i8::from(keys::tapped(ctx, Key::PageUp));
+        if key != 0 {
+            step = key;
             dial.keyboard = true;
         }
         if let Some(target) = direct {
@@ -140,8 +157,7 @@ impl Ring {
             dial.sector = None;
             dial.keyboard = false;
         } else if step != 0 {
-            let i = BAYS.iter().position(|(b, _)| b == bay).unwrap();
-            *bay = BAYS[(i as isize + step as isize).rem_euclid(BAYS.len() as isize) as usize].0;
+            *bay = cycle(*bay, step);
         } else {
             return false;
         }
