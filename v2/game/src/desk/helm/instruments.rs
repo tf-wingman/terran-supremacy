@@ -322,22 +322,22 @@ impl Desk {
             let y = base.center().y;
             let w = key.draw(p, pos2(x, y), s);
             p.galley(pos2(x + w + 7. * s, y - word.size().y * 0.5), word, WHITE);
-            x += length + 23. * s;
+            x += length + if map { 21. } else { 14. } * s;
         };
         hint(if map { Cross } else { Key("Enter") }, info.primary);
         if self.ordering() {
             hint(if map { Circle } else { Key("Esc") }, info.back);
         } else {
             hint(
-                Square,
+                if map { Square } else { Key("R") },
                 if self.book.selection.is_empty() {
                     "Build"
                 } else {
                     "Actions"
                 },
             );
-            hint(Triangle, "Orders");
-            hint(Circle, info.back);
+            hint(if map { Triangle } else { Key("Q") }, "Orders");
+            hint(if map { Circle } else { Key("Esc") }, info.back);
         }
         if !brief || self.ordering() {
             hint(if map { Stick } else { Key("Arrows") }, info.direction);
@@ -345,6 +345,8 @@ impl Desk {
         hint(if map { Key("L1 R1") } else { Key("[ ]") }, info.turn);
         if map && !self.ordering() {
             hint(Key("L3"), "Cursor");
+        } else if !map && !self.ordering() {
+            hint(Key("Tab"), "Cycle");
         }
     }
 }

@@ -7,6 +7,7 @@ use station::Diagram;
 
 #[derive(Default)]
 pub(super) struct Helm {
+    pub(super) keyboard: bool,
     order: Option<orders::Order>,
     last: Option<(KeyId, KeyId, Vec2)>,
     bridge: Option<(KeyId, KeyId)>,
@@ -61,6 +62,14 @@ fn cycle(
 }
 
 impl Desk {
+    pub(super) fn flight_mode(&self) -> bool {
+        self.pad_snap
+            || self.ordering()
+            || (self.helm.keyboard
+                && self.tool == Tool::Select
+                && !self.panels.visible(Side::Shapes))
+    }
+
     pub(super) fn station_focus(&self) -> Pos2 {
         self.helm
             .order

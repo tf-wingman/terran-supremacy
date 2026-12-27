@@ -101,6 +101,18 @@ pub(super) fn tapped(ctx: &Context, k: Key) -> bool {
 
 impl Desk {
     pub(super) fn keys(&mut self, ctx: &Context) {
+        if self.pad_active
+            || ctx.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        Event::PointerMoved(_) | Event::PointerButton { .. } | Event::Touch { .. }
+                    )
+                })
+            })
+        {
+            self.helm.keyboard = false;
+        }
         if self.dialog.is_some()
             || self.menu.is_some()
             || self.wheel.open()
@@ -108,6 +120,22 @@ impl Desk {
             || ctx.wants_keyboard_input()
         {
             return;
+        }
+        if self.tool == Tool::Select
+            && !self.panels.visible(Side::Shapes)
+            && ctx.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(e, Event::Key { key, pressed:true, modifiers, .. }
+                        if (*key == Key::Tab && !modifiers.command && !modifiers.alt)
+                        || (!modifiers.any() && matches!(key,
+                          Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
+                          | Key::Enter | Key::R | Key::OpenBracket | Key::CloseBracket | Key::G
+                        ))
+                    )
+                })
+            })
+        {
+            self.helm.keyboard = true;
         }
         if self.order_keys(ctx) {
             return;
@@ -136,9 +164,19 @@ impl Desk {
                 return;
             }
             if tapped(ctx, Key::OpenBracket) || tapped(ctx, Key::CloseBracket) {
-                self.cycle_bridge(if tapped(ctx, Key::OpenBracket) { -1 } else { 1 });
+                let delta = if tapped(ctx, Key::OpenBracket) { -1 } else { 1 };
+                if self.book.single().is_some() {
+                    self.cycle_bridge(delta);
+                } else {
+                    self.book.adjacent(delta);
+                    self.audio.cue(Cue::Servo);
+                }
                 return;
             }
+        }
+        if tapped(ctx, Key::R) || (self.helm.keyboard && tapped(ctx, Key::Q)) {
+            self.launch_wheel(tapped(ctx, Key::Q), self.station_focus());
+            return;
         }
         if tapped(ctx, Key::Q) {
             self.launch_wheel(
@@ -173,7 +211,9 @@ impl Desk {
             return;
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-            if self.panels.quiet {
+            if self.helm.keyboard && self.tool == Tool::Select {
+                self.pad_back(ctx);
+            } else if self.panels.quiet {
                 self.panels.quiet = false
             } else if self.tool != Tool::Select {
                 self.act(Act::Tool(Tool::Select));
@@ -318,6 +358,42 @@ mod tests {
             assert!(!ctx.wants_keyboard_input());
             assert_eq!(d.book.single(), Some(d.book.page().nodes[index].id));
         }
+    }
+
+    #[test]
+    fn keyboard_traces_links_returns_and_opens_actions_without_a_cursor() {
+        let mut d = Desk::default();
+        let ctx = Context::default();
+        let origin = d.book.page().links[0].from;
+        d.book.select(origin, false);
+        d.frame_page(rect(0., 0., 1280., 720.));
+        let event = |d: &mut Desk, e: Event| {
+            let _ = ctx.run(
+                RawInput {
+                    events: vec![e],
+                    ..Default::default()
+                },
+                |ctx| d.keys(ctx),
+            );
+        };
+        let press = |k| Event::Key {
+            key: k,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        event(&mut d, press(Key::CloseBracket));
+        assert!(d.flight_mode());
+        assert_eq!(d.bridge_source(), Some(origin));
+        event(&mut d, press(Key::Escape));
+        assert_eq!(d.book.single(), Some(origin));
+        event(&mut d, press(Key::R));
+        assert!(d.wheel.open());
+        d.wheel.close();
+        event(&mut d, Event::PointerMoved(pos2(265., 320.)));
+        assert!(!d.flight_mode());
+        assert!(!d.book.can_undo());
     }
 
     #[test]

@@ -70,7 +70,7 @@ impl Desk {
         );
         if !covers_bays {
             self.mission(ui, full, s);
-            if !self.panels.visible(Side::Shapes) && !self.pad_snap && !self.ordering() {
+            if !self.panels.visible(Side::Shapes) && !self.flight_mode() {
                 self.hangar(ui, full, s);
             }
         }
@@ -417,7 +417,7 @@ impl Desk {
                 self.act(Act::Fit);
             }
         }
-        if self.pad_snap || self.ordering() {
+        if self.flight_mode() {
             self.flight_strip(ui, full, s);
             return;
         }
