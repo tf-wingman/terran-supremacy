@@ -188,6 +188,49 @@ impl Desk {
         Ok(())
     }
 
+    /// Follow a remote endpoint at the pilot's current zoom. Browsing a
+    /// long bridge often puts the camera midway along it. Join the closest
+    /// segment from here so the flight never rewinds to the source first.
+    pub(super) fn fly_bridge(&mut self, destination: KeyId, point: Pos2) {
+        let page = self.book.page();
+        let Some(edge) = self.book.single().and_then(|id| page.link(id)) else {
+            return;
+        };
+        let mut route: Vec<Pos2> = self
+            .view
+            .path(page, edge)
+            .into_iter()
+            .map(Pos2::from)
+            .collect();
+        if edge.from == destination {
+            route.reverse();
+        }
+        let here = self.view.center;
+        let nearest = route
+            .windows(2)
+            .enumerate()
+            .map(|(i, pair)| {
+                let delta = pair[1] - pair[0];
+                let t = ((here - pair[0]).dot(delta) / delta.length_sq().max(0.001)).clamp(0., 1.);
+                let join = pair[0] + delta * t;
+                (i, join, here.distance_sq(join))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        self.book.select(destination, false);
+        self.cameras.focus = None;
+        let goal = Pose(point, self.view.scale);
+        self.cameras
+            .go(&mut self.view, goal, self.time, &mut self.audio);
+        if let Some(f) = &mut self.cameras.flight {
+            if let Some((i, join, _)) = nearest {
+                f.route.extend([here, join]);
+                f.route.extend_from_slice(&route[i + 1..]);
+                f.route.push(point);
+            }
+            f.duration = 0.24;
+        }
+    }
+
     pub(super) fn focus_flight(&mut self) {
         if let Err(message) = self.frame_selection(SelectionMove::Toggle) {
             self.show_notice(message);

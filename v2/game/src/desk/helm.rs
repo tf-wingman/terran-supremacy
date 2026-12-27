@@ -231,7 +231,15 @@ impl Desk {
         {
             self.open(id);
         } else if let Some(end) = self.bridge_destination() {
-            self.acquire(end);
+            if let Some(at) = self.object_at(end)
+                && self.view.area.is_positive()
+                && (!self.view.area.shrink(36.).contains(self.view.at(at))
+                    || self.panels.blocks(self.view.at(at)))
+            {
+                self.fly_bridge(end, at);
+            } else {
+                self.acquire(end);
+            }
             self.helm.bridge = None;
         } else if !self.book.selection.is_empty() {
             self.toggle_dossier(Panel::Properties);
@@ -281,6 +289,41 @@ mod tests {
         assert_eq!(d.book.single(), Some(n[1].id));
         assert_eq!(d.view.scale, 3.1);
         assert_eq!(d.book.serial, 0);
+    }
+
+    #[test]
+    fn remote_bridges_travel_both_ways_at_the_current_zoom_and_respect_reduced_motion() {
+        for reverse in [false, true] {
+            for motion in [false, true] {
+                let mut d = chart();
+                let page = d.book.page_mut();
+                page.nodes[2].x = 2000.;
+                let (start, finish) = if reverse { (2, 0) } else { (0, 2) };
+                let from = page.nodes[start].id;
+                let to = page.nodes[finish].id;
+                let end = charts::contact(&page.nodes[finish]);
+                d.book.select(from, false);
+                d.time = 1.;
+                d.view.scale = 2.4;
+                d.view.motion = motion;
+                d.cycle_bridge(if reverse { 1 } else { -1 });
+                let mid = d.view.center;
+                d.activate_target();
+                assert_eq!(d.book.single(), Some(to));
+                assert_eq!(d.flying(), motion);
+                d.time += 0.12;
+                d.frame_page(d.view.area);
+                if motion {
+                    assert!(d.view.center.distance(end) < mid.distance(end));
+                    assert_ne!(d.view.center, end);
+                }
+                d.time += 0.16;
+                d.frame_page(d.view.area);
+                assert_eq!(d.view.center, end);
+                assert_eq!(d.view.scale, 2.4);
+                assert!(!d.flying() && !d.book.can_undo());
+            }
+        }
     }
 
     #[test]
