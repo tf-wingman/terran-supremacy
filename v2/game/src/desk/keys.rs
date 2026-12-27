@@ -64,7 +64,6 @@ fn binding(pressed: Key, modifiers: Modifiers, repeat: bool) -> Option<Act> {
         for (k, act) in [
             (Key::Delete, Delete),
             (Key::Backspace, Delete),
-            (Key::Enter, Rename),
             (Key::F2, Rename),
             (Key::F1, Help),
             (Key::F, Fit),
@@ -109,6 +108,27 @@ impl Desk {
             || ctx.wants_keyboard_input()
         {
             return;
+        }
+        // Directional focus never edits the library. Tab also reaches
+        // co-located shapes, background frames and individual bridges.
+        if self.tool == Tool::Select && !self.panels.visible(Side::Shapes) {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab)) {
+                self.cycle_target(-1);
+                return;
+            }
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
+                self.cycle_target(1);
+                return;
+            }
+            if tapped(ctx, Key::Enter) {
+                ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+                self.activate_target();
+                return;
+            }
+            if tapped(ctx, Key::OpenBracket) || tapped(ctx, Key::CloseBracket) {
+                self.cycle_bridge(if tapped(ctx, Key::OpenBracket) { -1 } else { 1 });
+                return;
+            }
         }
         if tapped(ctx, Key::Q) {
             self.launch_wheel(
@@ -172,7 +192,9 @@ impl Desk {
         if delta == Vec2::ZERO {
             return;
         }
-        if self.book.selection.is_empty() {
+        if !big && self.tool == Tool::Select && !ctx.input(|i| i.modifiers.any()) {
+            self.steer(delta);
+        } else if self.book.selection.is_empty() {
             self.view.center += delta * if big { 160. } else { 42. } / self.view.scale;
         } else {
             let d = delta * if big { 10. } else { 1. };

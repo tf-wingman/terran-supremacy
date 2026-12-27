@@ -172,7 +172,7 @@ impl Desk {
                 r("Duplicate", Duplicate, "Ctrl+D"),
                 r("Delete", Delete, "Del"),
                 r("Select all", SelectAll, "Ctrl+A").group(),
-                r("Edit label", Rename, "Enter"),
+                r("Edit label", Rename, "F2"),
                 r(lock, Lock, "Ctrl+L"),
                 r(page_lock, LockPage, "Ctrl+Shift+L"),
             ],

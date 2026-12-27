@@ -6,6 +6,7 @@ mod chrome;
 mod command;
 mod comms;
 mod hangar;
+mod helm;
 mod inspector;
 mod keys;
 mod menus;
@@ -46,6 +47,7 @@ enum Panel {
 
 pub struct Desk {
     pad_active: bool,
+    helm: helm::Helm,
     wheel: wheel::Wheel,
     panel: Panel,
     comms: comms::Comms,
@@ -87,6 +89,7 @@ impl Default for Desk {
         Self {
             book,
             pad_active: false,
+            helm: Default::default(),
             wheel: Default::default(),
             panel: Panel::Properties,
             comms: Default::default(),
