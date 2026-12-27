@@ -195,7 +195,10 @@ impl Desk {
         };
         let small = screen.width() < 770. || screen.height() < 515.;
         let s = if small { scale * 0.88 } else { scale };
-        let selected = !self.book.selection.is_empty() && self.tool == Tool::Select && !small;
+        let selected = !self.flight_mode()
+            && !self.book.selection.is_empty()
+            && self.tool == Tool::Select
+            && !small;
         let base = CHANNEL_HEIGHT + if selected { 46. } else { 0. };
         let width = 232. * s;
         let portrait = if small { 105. * s } else { 182. * s };

@@ -394,17 +394,23 @@ impl Desk {
             None
         };
         let preview = self.moving_preview();
+        let flight = self.flight_mode();
+        self.view.target = if flight && !self.ordering() {
+            self.bridge_destination().or_else(|| self.book.single())
+        } else {
+            None
+        };
         self.view.note_context(inspected, &self.panels.hits);
         self.view.draw(
             &p,
             self.art.as_ref().unwrap(),
             preview.as_ref().unwrap_or_else(|| self.book.page()),
-            &self.book.selection,
-            if self.ordering() || self.pad_snap {
-                None
+            if self.ordering() {
+                &[]
             } else {
-                hover
+                &self.book.selection
             },
+            if flight { None } else { hover },
             self.time as f32,
         );
         self.view

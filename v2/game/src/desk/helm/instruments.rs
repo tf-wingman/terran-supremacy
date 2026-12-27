@@ -211,12 +211,7 @@ impl Desk {
                 } else {
                     edge.label.clone()
                 };
-                info.role = if let Some(source) = self.bridge_source() {
-                    let dest = if source == edge.from {
-                        edge.to
-                    } else {
-                        edge.from
-                    };
+                info.role = if let Some(dest) = self.bridge_destination() {
                     info.primary = "Follow";
                     info.back = "Return";
                     info.ship = page.node(dest).map(|n| n.kind);
@@ -369,6 +364,7 @@ mod tests {
         assert_eq!(d.readout().turn, "Bridges");
         d.cycle_bridge(1);
         let edge = d.readout();
+        assert_eq!(d.bridge_destination(), Some(target.id));
         assert_eq!(edge.ship, Some(Kind::Server));
         assert_eq!((edge.primary, edge.back), ("Follow", "Return"));
         d.activate_target();

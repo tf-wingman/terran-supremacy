@@ -470,6 +470,9 @@ pub struct View {
     pub motion: bool,
     pub snap: bool,
     pub labels: bool,
+    /// Controller / keyboard focus can be the opposite end of a selected
+    /// lane. A mouse selection keeps its separate editing handles.
+    pub target: Option<Key>,
     #[doc(hidden)]
     pub cache: GeometryCache,
 }
@@ -485,6 +488,7 @@ impl Default for View {
             motion: true,
             snap: true,
             labels: true,
+            target: None,
             cache: GeometryCache::default(),
         }
     }
@@ -1012,7 +1016,11 @@ impl View {
             if path.len() < 2 {
                 continue;
             }
-            let hot = chosen || hover == Some(e.id);
+            let connected = !self.flat
+                && self
+                    .target
+                    .is_some_and(|id| selected == [id] && (e.from == id || e.to == id));
+            let hot = chosen || connected || hover == Some(e.id);
             let mut dock = |key, port, next| {
                 let &(kind, frame) = hulls.get(&key)?;
                 let socket = docks::Socket::new(art, kind, frame, port, next, tube_scale, c)?;
@@ -1051,7 +1059,7 @@ impl View {
                 conduits::orbit_link(p, path, docks, c, tube_scale, hot, traffic);
             }
             let locked = d.locked || e.locked;
-            let handle = if chosen && !locked {
+            let handle = if chosen && !locked && self.target.is_none() {
                 self.handle(e, path)
             } else {
                 None
@@ -1149,7 +1157,12 @@ impl View {
             let sel = selected.contains(&n.id);
             let hot = hover == Some(n.id);
             let locked = d.locked || n.locked;
-            let c = if locked { AMBER } else { color(n.color) };
+            let tracked = self.target == Some(n.id);
+            let c = if locked || tracked {
+                AMBER
+            } else {
+                color(n.color)
+            };
             if !self.area.intersects(r.expand(68.)) {
                 continue;
             }
@@ -1169,7 +1182,13 @@ impl View {
                     p,
                     r.center(),
                     Vec2::splat(span * 0.88),
-                    c.gamma_multiply(if sel || hot { 0.24 } else { 0.145 }),
+                    c.gamma_multiply(if tracked {
+                        0.37
+                    } else if sel || hot {
+                        0.24
+                    } else {
+                        0.145
+                    }),
                 );
                 if let Some(age) = feedback.ignition(n.id, t) {
                     targeting::ignite(p, r, c, age);
@@ -1209,16 +1228,21 @@ impl View {
             } else {
                 conventional(p, n.kind, r, c, Color32::from_rgb(15, 39, 59));
             }
+            // Paint the reticle under the caption even during the closing arc.
+            let ring = tracked && !self.flat && ship.is_some();
+            if ring {
+                targeting::track(p, r, t, feedback.acquisition(n.id, t));
+            }
             if let Some(tag) = captions.get(&n.id) {
                 tags.push((n.id, tag.rect));
                 let style = if (self.flat && !tag.inlay) || tag.text.is_none() {
                     TagStyle::Diagram(if sel { c } else { LINE })
                 } else {
-                    TagStyle::Name(sel.then_some(c))
+                    TagStyle::Name((sel || tracked).then_some(c))
                 };
                 tag.paint(p, FG, style);
             }
-            if sel || hot {
+            if !ring && (sel || hot || tracked) {
                 let tint = if sel { c } else { c.gamma_multiply(0.65) };
                 if self.flat {
                     outline(p, r, tint, 4.);
@@ -1228,7 +1252,7 @@ impl View {
                         targeting::lock_on(p, r, tint, t, feedback.acquisition(n.id, t));
                     }
                 }
-                if sel && !locked {
+                if sel && !locked && self.target.is_none() {
                     for (index, q) in targeting::corners(r).into_iter().enumerate() {
                         if !self.flat && focus != Some((n.id, index)) {
                             continue;
@@ -1238,7 +1262,7 @@ impl View {
                         outline(p, handle, c, 1.);
                     }
                 }
-                if !d.locked {
+                if !d.locked && self.target.is_none() {
                     for q in self.ports(n) {
                         p.circle(q, 4.0, PANEL, Stroke::new(1.6_f32, c));
                         if !self.flat {

@@ -211,6 +211,16 @@ impl Desk {
         (self.book.single() == Some(id) && (start == e.from || start == e.to)).then_some(start)
     }
 
+    pub(super) fn bridge_destination(&self) -> Option<KeyId> {
+        let source = self.bridge_source()?;
+        let edge = self.book.page().link(self.book.single()?)?;
+        Some(if source == edge.from {
+            edge.to
+        } else {
+            edge.from
+        })
+    }
+
     pub(super) fn activate_target(&mut self) {
         let page = self.book.page();
         if let Some(id) = self
@@ -220,14 +230,7 @@ impl Desk {
             .and_then(|n| n.detail)
         {
             self.open(id);
-        } else if let Some(source) = self.bridge_source()
-            && let Some(edge) = self.book.single().and_then(|id| page.link(id))
-        {
-            let end = if source == edge.from {
-                edge.to
-            } else {
-                edge.from
-            };
+        } else if let Some(end) = self.bridge_destination() {
             self.acquire(end);
             self.helm.bridge = None;
         } else if !self.book.selection.is_empty() {

@@ -136,6 +136,32 @@ pub(super) fn brackets(p: &Painter, r: Rect, tint: Color32) {
     }
 }
 
+/// Four illuminated arcs close on the hull. Gaps at the ports and the
+/// bottom of the ring keep the lane and the ship name readable.
+pub(super) fn track(p: &Painter, r: Rect, t: f32, acquisition: f32) {
+    let radius = (r.size().min_elem() * 0.59).max(15.) + 4. + acquisition * 10.;
+    let tick = (t * 1.6).sin() * 0.06;
+    let center = r.center();
+    let at = |angle: f32, extra: f32| center + Vec2::angled(angle) * (radius + extra);
+    let width = (radius / 30.).clamp(1., 2.);
+    for quarter in 0..4 {
+        let angle = FRAC_PI_4 * (1 + 2 * quarter) as f32;
+        let arc: Vec<_> = (-8..=8).map(|i| at(angle + i as f32 * 0.047, 0.)).collect();
+        p.add(Shape::line(arc.clone(), Stroke::new(width + 2.2, DEEP)));
+        p.add(Shape::line(arc, Stroke::new(width, AMBER)));
+        let q = at(angle + tick, 0.);
+        bloom(p, q, Vec2::splat(7.), AMBER.gamma_multiply(0.62));
+        line(p, at(angle + tick, -2.), at(angle + tick, 3.), FG, 1.6);
+    }
+    let tip = center - vec2(0., radius - 2.);
+    let point = vec![tip - vec2(5.5, 6.), tip + vec2(5.5, -6.), tip];
+    p.add(Shape::convex_polygon(
+        point,
+        AMBER,
+        Stroke::new(1.0_f32, DEEP),
+    ));
+}
+
 /// Leave the launch and docking axes open. Only the index on the upper
 /// scale moves, driven by the scene clock independently of the pointer.
 pub(super) fn lock_on(p: &Painter, r: Rect, tint: Color32, time: f32, acquisition: f32) {
