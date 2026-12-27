@@ -243,3 +243,60 @@ fn reads_and_reexports_crow_feet_signals_waypoints_and_label_offsets() {
     assert_eq!(edges[2].kind, LinkKind::Reference);
     assert_eq!(p, from_drawio(&drawio(&p)).unwrap());
 }
+
+const HEADER: &str = r#"<mxCell id="section" vertex="1"/><mxCell id="rule" vertex="1"/>
+    <mxCell id="page-title" vertex="1"/><mxCell id="page-type" vertex="1" style="text;" value="Sequence"/>"#;
+
+#[test]
+fn participant_stems_hold_messages_replies_and_local_calls() {
+    use crate::{LinkKind, geometry::path};
+    let input = format!(
+        r##"<mxGraphModel><root>{HEADER}
+        <mxCell id="stem" edge="1" style="dashed=1;endArrow=none;"><mxGeometry>
+          <mxPoint x="50" y="68" as="sourcePoint"/><mxPoint x="50" y="400" as="targetPoint"/>
+        </mxGeometry></mxCell>
+        <mxCell id="actor" vertex="1" value="UI"><mxGeometry width="100" height="68"/></mxCell>
+        <mxCell id="phase" vertex="1" style="fillColor=#eaf0f7;" value="Commit"/>
+        <mxCell id="m" edge="1" value="save"><mxGeometry>
+          <mxPoint x="50" y="100" as="sourcePoint"/><mxPoint x="50" y="125" as="targetPoint"/>
+          <Array as="points"><mxPoint x="100" y="100"/><mxPoint x="100" y="125"/></Array>
+        </mxGeometry></mxCell>
+        <mxCell id="r" edge="1" value="ok" style="dashed=1;"><mxGeometry>
+          <mxPoint x="50" y="200" as="sourcePoint"/><mxPoint x="50" y="220" as="targetPoint"/>
+        </mxGeometry></mxCell>
+    </root></mxGraphModel>"##
+    );
+    let p = from_drawio(&input).unwrap();
+    let d = &p.diagrams[0];
+    assert_eq!(d.nodes.len(), 2);
+    assert_eq!(d.nodes[0].kind, Kind::Lifeline);
+    assert_eq!(d.nodes[1].kind, Kind::Phase);
+    assert_eq!(d.links.len(), 2);
+    assert_eq!(d.links[0].kind, LinkKind::Message);
+    assert_eq!(d.links[1].kind, LinkKind::Reply);
+    assert_eq!(
+        path(d, &d.links[0]),
+        [[50., 100.], [100., 100.], [100., 125.], [50., 125.]]
+    );
+    assert_eq!(from_drawio(&drawio(&p)).unwrap(), p);
+}
+
+#[test]
+fn html_columns_notes_and_subtitles_are_separately_editable() {
+    let input = format!(
+        r##"<mxGraphModel><root>{HEADER}
+        <mxCell id="a" vertex="1" style="html=1;overflow=fill;" value="&lt;div style=&quot;background-color:#163b57&quot;&gt;books&lt;/div&gt;&lt;div&gt;&lt;b&gt;PK&lt;/b&gt;id&lt;/div&gt;&lt;div&gt;&lt;b&gt;&lt;/b&gt;title&lt;/div&gt;"/>
+        <mxCell id="b" vertex="1" style="html=1;fillColor=#eaf3ff;" value="&lt;b&gt;App&lt;/b&gt;&lt;div&gt;Mobile&lt;/div&gt;"/>
+        <mxCell id="c" vertex="1" style="html=1;shape=note;fillColor=#fff8df;" value="&lt;div&gt;Follow up&lt;/div&gt;"/>
+    </root></mxGraphModel>"##
+    );
+    let p = from_drawio(&input).unwrap();
+    let nodes = &p.diagrams[0].nodes;
+    assert_eq!(nodes.len(), 3);
+    assert_eq!(nodes[0].kind, Kind::Table);
+    assert_eq!(nodes[0].label, "books");
+    assert_eq!(nodes[0].stack, "PK  id\ntitle");
+    assert_eq!(nodes[1].label, "App");
+    assert_eq!(nodes[1].stack, "Mobile");
+    assert_eq!(nodes[2].note, "Follow up");
+}

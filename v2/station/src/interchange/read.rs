@@ -1,5 +1,6 @@
 //! Import native draw.io XML, including raw-DEFLATE pages. No embedded HTML,
 //! remote resources, links to scripts or other actions are executed.
+mod sheets;
 use crate::{
     Arrows, Cardinality, Diagram, Id, Kind, Library, Link, LinkKind, Node, Port, Project, Route,
 };
@@ -394,7 +395,11 @@ impl<'a> Cell<'a> {
             "hexagon" => Kind::External,
             "parallelogram" | "queue" | "sqs" => Kind::Queue,
             "cache" | "redis" | "elasticache" => Kind::Cache,
-            "process" => Kind::Worker,
+            "process" => Kind::Process,
+            "table" | "entity" => Kind::Table,
+            "umllifeline" | "lifeline" => Kind::Lifeline,
+            "gateway" | "api_gateway" => Kind::Gateway,
+            "s3" | "bucket" | "s3_bucket" => Kind::Bucket,
             "group" | "swimlane" => Kind::Rectangle,
             _ => Kind::Server,
         }
@@ -522,9 +527,14 @@ fn read_page(
     let is_locked = |c: Cell| {
         c.locked() || (!page_locked && cells.get(c.attr("parent")).is_some_and(|p| p.locked()))
     };
+    let sheet = sheets::matches(&cells);
+    let sequence = sheet && cells["page-type"].label() == "Sequence";
     let mut ids = HashMap::new();
     let mut labels: HashMap<&str, Vec<String>> = HashMap::new();
     for c in ordered.iter().filter(|c| c.flag("vertex")) {
+        if sheet && sheets::header(c.key) {
+            continue;
+        }
         if cells.get(c.attr("parent")).is_some_and(|p| p.flag("edge")) {
             labels.entry(c.attr("parent")).or_default().push(c.label());
             continue;
@@ -543,7 +553,6 @@ fn read_page(
         n.h = h.max(24.) as f32;
         n.label = c.label();
         n.note = c.note();
-        split_label(&mut n.label, &mut n.note)?;
         n.stack = c
             .data
             .attribute("tsStack")
@@ -551,6 +560,10 @@ fn read_page(
             .unwrap_or("")
             .into();
         n.color = c.color();
+        if sheet {
+            sheets::component(*c, &mut n);
+        }
+        split_label(&mut n.label, &mut n.note)?;
         n.locked = is_locked(*c);
         n.detail = c
             .attr("link")
@@ -559,35 +572,49 @@ fn read_page(
             .copied();
         page.nodes.push(n);
     }
-    for c in ordered.iter().filter(|c| c.flag("edge")) {
+    let stems = if sequence {
+        sheets::lifelines(&ordered, page)?
+    } else {
+        HashSet::new()
+    };
+    for c in ordered
+        .iter()
+        .filter(|c| c.flag("edge") && !stems.contains(c.key))
+    {
         let [dx, dy] = cells
             .get(c.attr("parent"))
             .filter(|p| p.flag("vertex"))
             .map(|p| origin(*p, &cells))
             .transpose()?
             .unwrap_or_default();
-        let mut endpoint = |key: &str, point_type: &str| -> Result<Id, String> {
-            if let Some(&id) = ids.get(c.attr(key)) {
-                return Ok(id);
-            }
-            // A dangling line with an explicit endpoint gets an editable,
-            // visually empty text anchor instead of losing the connection.
-            if let Some(p) = c
-                .geo
-                .and_then(|g| g.children().find(|n| n.attribute("as") == Some(point_type)))
-            {
-                let [x, y] = point(Some(p))?;
-                let anchor = anchor((x + dx) as f32, (y + dy) as f32);
-                let id = anchor.id;
-                page.nodes.push(anchor);
-                return Ok(id);
-            }
-            Err(format!("Connector has no {key} shape or point"))
-        };
-        let mut e = Link::new(
-            endpoint("source", "sourcePoint")?,
-            endpoint("target", "targetPoint")?,
-        );
+        let mut endpoint =
+            |key: &str, point_type: &str| -> Result<(Id, Option<[f32; 2]>), String> {
+                if let Some(&id) = ids.get(c.attr(key)) {
+                    return Ok((id, None));
+                }
+                // A dangling line with an explicit endpoint gets an editable,
+                // visually empty text anchor instead of losing the connection.
+                if let Some(p) = c
+                    .geo
+                    .and_then(|g| g.children().find(|n| n.attribute("as") == Some(point_type)))
+                {
+                    let [x, y] = point(Some(p))?;
+                    let pos = [(x + dx) as f32, (y + dy) as f32];
+                    if sequence && let Some((id, anchor)) = sheets::participant(page, pos) {
+                        return Ok((id, Some(anchor)));
+                    }
+                    let anchor = anchor(pos[0], pos[1]);
+                    let id = anchor.id;
+                    page.nodes.push(anchor);
+                    return Ok((id, None));
+                }
+                Err(format!("Connector has no {key} shape or point"))
+            };
+        let (a, start) = endpoint("source", "sourcePoint")?;
+        let (b, end) = endpoint("target", "targetPoint")?;
+        let mut e = Link::new(a, b);
+        e.trace.start = start;
+        e.trace.end = end;
         if ids.contains_key(c.attr("source")) {
             (e.from_port, e.trace.start) = c.attachment("exit");
         }
@@ -618,7 +645,7 @@ fn read_page(
         } else {
             Route::Direct
         };
-        c.notation(&mut e, [dx, dy], false)?;
+        c.notation(&mut e, [dx, dy], sequence)?;
         page.links.push(e);
     }
     Ok(())
