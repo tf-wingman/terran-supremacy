@@ -25,6 +25,7 @@ pub(super) struct Comms {
     pub log: VecDeque<(Speaker, String)>,
     pub entry: String,
     pub focus_entry: bool,
+    pub unread: bool,
     tools: HashMap<String, (String, &'static str)>,
     targets: dictation::Destinations,
     turn: Option<Turn>,
@@ -173,11 +174,34 @@ impl Desk {
         .to_string()
     }
 
+    fn channel_visible(&self) -> bool {
+        self.panel == Panel::Emma
+            && self.panels.visible(Side::Inspector)
+            && !self.panels.quiet
+            && self.dialog.is_none()
+            && self.menu.is_none()
+    }
+
+    fn receive_reply(&mut self, mode: Option<Mode>, text: String) -> bool {
+        self.comms.push(Speaker::Emma, text);
+        // Live voice replies are already audible. A hidden text channel needs
+        // a single notification until the player returns to the transcript.
+        if mode != Some(Mode::Text) || self.channel_visible() || self.comms.unread {
+            return false;
+        }
+        self.comms.unread = true;
+        true
+    }
+
     pub(super) fn poll_voice(&mut self, ctx: &Context) {
-        if self.comms.voice.mode() == Some(Mode::Dictate) {
+        if self.channel_visible() {
+            self.comms.unread = false;
+        }
+        let mode = self.comms.voice.mode();
+        if mode == Some(Mode::Dictate) {
             self.set_voice_target(ctx);
         }
-        let context = if matches!(self.comms.voice.mode(), Some(Mode::Emma | Mode::Text)) {
+        let context = if matches!(mode, Some(Mode::Emma | Mode::Text)) {
             self.editor_context()
         } else {
             String::new()
@@ -185,7 +209,11 @@ impl Desk {
         for event in self.comms.voice.poll(&mut self.audio, &context) {
             match event {
                 voice::Event::User(s) => self.comms.push(Speaker::You, s),
-                voice::Event::Emma(s) => self.comms.push(Speaker::Emma, s),
+                voice::Event::Emma(s) => {
+                    if self.receive_reply(mode, s) {
+                        self.audio.cue(Cue::Confirm);
+                    }
+                }
                 voice::Event::Dictation(s) => {
                     self.comms.push(Speaker::Transcript, &s.text);
                     if let Err(error) = self.dictate(ctx, s.target, &s.text) {
@@ -326,6 +354,31 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_hidden_text_channel_signals_once_until_read() {
+        let mut desk = Desk::default();
+        let ctx = Context::default();
+        let text = Some(Mode::Text);
+        assert!(!desk.receive_reply(Some(Mode::Emma), "Voice".into()));
+        assert!(!desk.comms.unread);
+        assert!(desk.receive_reply(text, "First".into()));
+        assert!(!desk.receive_reply(text, "Second".into()));
+        desk.inspect(Panel::Emma);
+        desk.panels.quiet = true;
+        desk.poll_voice(&ctx);
+        assert!(desk.comms.unread);
+        desk.panels.quiet = false;
+        desk.dialog = Some(Dialog::Plan);
+        desk.poll_voice(&ctx);
+        assert!(desk.comms.unread);
+        desk.dialog = None;
+        desk.poll_voice(&ctx);
+        assert!(!desk.comms.unread);
+        assert!(!desk.receive_reply(text, "Visible".into()));
+        desk.panels.close();
+        assert!(desk.receive_reply(text, "New".into()));
+    }
+
     #[test]
     fn repeated_activity_has_one_line_per_turn() {
         let mut c = Comms::default();

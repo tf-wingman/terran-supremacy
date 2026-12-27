@@ -270,7 +270,10 @@ impl Desk {
             "open communications",
             "Open communications with Emma",
         );
-        let status = if current == Some(Mode::Dictate) {
+        let new_reply = self.comms.unread && matches!(current, Some(Mode::Text) | None);
+        let status = if new_reply {
+            "New reply".to_string()
+        } else if current == Some(Mode::Dictate) {
             self.dictation_label()
         } else if current.is_some() || self.comms.voice.status() != "Off" {
             self.comms.voice.status().to_string()
@@ -286,14 +289,24 @@ impl Desk {
             if name.hovered() { GOLD } else { WHITE },
         );
         let led = caption.left_center() + vec2(2., 9. * s);
-        p.circle_filled(led, 2.5 * s, tint);
+        let signal = if new_reply { GOLD } else { tint };
+        if new_reply {
+            glyph(
+                &p,
+                Icon::Chat,
+                caption.right_center() + vec2(-9., 0.) * s,
+                17. * s,
+                GOLD,
+            );
+        }
+        p.circle_filled(led, 2.5 * s, signal);
         text(
             &p,
             led + vec2(7. * s, 0.),
             A::LEFT_CENTER,
             shorten(&status, 19),
             11.5 * s,
-            tint,
+            signal,
         );
         if name.clicked() {
             self.toggle_dossier(Panel::Emma)
