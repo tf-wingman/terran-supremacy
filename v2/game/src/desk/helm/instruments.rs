@@ -140,12 +140,22 @@ impl Desk {
             info.back = "Cancel";
             info.tint = MINT;
             match &order.task {
-                Task::Grid { ship, origin, step } => {
+                Task::Grid {
+                    ship,
+                    origin,
+                    step,
+                    bridge,
+                } => {
                     info.ship = Some(ship.kind);
                     info.name = caption(ship).to_owned();
                     info.role =
                         format!("Grid {step:.0}    /    X {:.0}     Y {:.0}", ship.x, ship.y);
                     info.primary = if origin.is_some() { "Move" } else { "Deploy" };
+                    if let Some(edge) = bridge
+                        && let Some(from) = page.node(edge.from)
+                    {
+                        info.role = format!("Grid {step:.0}    /    From {}", caption(from));
+                    }
                     info.turn = "Fine / Wide";
                     info.direction = "Position";
                     if occupied(page, ship) {
@@ -322,6 +332,19 @@ impl Desk {
         hint(if map { Cross } else { Key("Enter") }, info.primary);
         if self.ordering() {
             hint(if map { Circle } else { Key("Esc") }, info.back);
+            if let Some(order) = &self.helm.order
+                && let Task::Grid { bridge, .. } = &order.task
+                && order.task.source(&self.book).is_some()
+            {
+                hint(
+                    if map { Square } else { Key("Space") },
+                    if bridge.is_some() {
+                        "Unlink"
+                    } else {
+                        "Add bridge"
+                    },
+                );
+            }
         } else {
             hint(
                 if map { Square } else { Key("R") },

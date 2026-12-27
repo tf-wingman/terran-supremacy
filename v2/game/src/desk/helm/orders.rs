@@ -22,6 +22,7 @@ pub(super) enum Task {
         ship: Node,
         origin: Option<Pos2>,
         step: f32,
+        bridge: Option<Box<Link>>,
     },
     // A nil source means the next confirmation pins the first endpoint.
     Link(Link),
@@ -93,9 +94,26 @@ impl Task {
         }
     }
 
+    /// The selection is the source for a new branch only when explicitly
+    /// armed. A move, text annotation or frame never adds a bridge.
+    pub(super) fn source(&self, book: &Book) -> Option<KeyId> {
+        let Self::Grid {
+            ship, origin: None, ..
+        } = self
+        else {
+            return None;
+        };
+        let attachable = |k: Kind| !k.backdrop() && !matches!(k, Kind::Note | Kind::Text);
+        let from = book.page().node(book.single()?)?;
+        (attachable(ship.kind) && attachable(from.kind) && !book.page().locked(from.id))
+            .then_some(from.id)
+    }
+
     fn step(&mut self, page: &Diagram, direction: Vec2) {
         match self {
-            Self::Grid { ship, step, origin } => {
+            Self::Grid {
+                ship, step, origin, ..
+            } => {
                 // Preserve the untouched coordinate on imported off-grid ships.
                 let axis = |x: f32, d: f32, i: usize| {
                     if d == 0. {
@@ -164,6 +182,24 @@ impl Task {
                 book.edit(|b| b.move_selection(ship.x - before.x, ship.y - before.y))?;
                 Ok(Some(Cue::Servo))
             }
+            Self::Grid {
+                ship,
+                bridge: Some(edge),
+                ..
+            } => {
+                if book.single() != Some(edge.from)
+                    || book.page().locked(edge.from)
+                    || book.page().node(edge.from).is_none()
+                {
+                    return Err("Source changed. Select the ship again.".into());
+                }
+                book.edit(|b| {
+                    b.page_mut().nodes.push(ship.clone());
+                    b.page_mut().links.push(edge.as_ref().clone());
+                    b.selection = vec![ship.id];
+                })?;
+                Ok(Some(Cue::Deploy))
+            }
             Self::Grid { ship, .. } => {
                 book.add(ship.clone())?;
                 Ok(Some(Cue::Deploy))
@@ -224,6 +260,7 @@ impl Desk {
             ship: ship.clone(),
             origin: Some(pos2(ship.x, ship.y)),
             step: CELL * 2.,
+            bridge: None,
         });
     }
 
@@ -238,6 +275,7 @@ impl Desk {
                     ship,
                     origin: None,
                     step: CELL * 2.,
+                    bridge: None,
                 });
             }
             Tool::Connect => {
@@ -287,6 +325,18 @@ impl Desk {
         ) && order.warning.take().as_ref() == Some(&self.notice)
         {
             self.until = 0.;
+        }
+        if action == PadAction::Orders(false)
+            && let Some(from) = order.task.source(&self.book)
+            && let Task::Grid { ship, bridge, .. } = &mut order.task
+        {
+            *bridge = bridge.is_none().then(|| Box::new(Link::new(from, ship.id)));
+            self.audio.cue(if bridge.is_some() {
+                Cue::Dock
+            } else {
+                Cue::Cancel
+            });
+            return true;
         }
         match action {
             PadAction::Step(direction) => order.task.step(self.book.page(), direction),
@@ -364,6 +414,15 @@ impl Desk {
             Some(PadAction::Back)
         } else if keys::tapped(ctx, Key::Enter) {
             Some(PadAction::Activate)
+        } else if keys::tapped(ctx, Key::Space)
+            && self
+                .helm
+                .order
+                .as_ref()
+                .and_then(|o| o.task.source(&self.book))
+                .is_some()
+        {
+            Some(PadAction::Orders(false))
         } else if keys::tapped(ctx, Key::OpenBracket) {
             Some(PadAction::Previous)
         } else if keys::tapped(ctx, Key::CloseBracket) {
@@ -437,10 +496,23 @@ impl Desk {
         };
         let page = self.book.page();
         match &order.task {
-            Task::Grid { ship, origin, step } => {
+            Task::Grid {
+                ship,
+                origin,
+                step,
+                bridge,
+            } => {
                 let r = self.view.rect(ship);
                 let blocked = occupied(page, ship);
                 let color = if blocked { RED } else { MINT };
+                if let (Some(edge), Some(scene)) = (bridge, &order.scene) {
+                    let path = self.view.route(scene, edge);
+                    if self.view.flat || blocked {
+                        p.add(Shape::line(path, Stroke::new(2.0_f32, color)));
+                    } else {
+                        self.view.draft_link(p, &path, edge, Some(ship), false);
+                    }
+                }
                 let spacing = (*step * self.view.scale).max(4.);
                 let center = r.center();
                 for x in -6..=6 {
@@ -564,6 +636,60 @@ mod tests {
         let _ = ctx.run(raw, |ctx| d.order_mouse(ctx, true));
         assert_eq!(d.helm.moving_preview(), Some(&preview));
         assert!(!d.book.can_undo());
+    }
+
+    #[test]
+    fn optional_bridge_follows_the_preview_and_commits_and_undoes_with_its_ship() {
+        let mut d = setup();
+        let before = d.book.page().clone();
+        let from = d.book.single().unwrap();
+        d.start_order(Tool::Place(Kind::Database), LinkKind::Bridge);
+        assert!(d.order_command(Orders(false)));
+        d.order_command(Step(Vec2::UP));
+        let order = d.helm.order.as_ref().unwrap();
+        let Task::Grid {
+            bridge: Some(edge),
+            ship,
+            ..
+        } = &order.task
+        else {
+            panic!()
+        };
+        let expected = edge.as_ref().clone();
+        let preview = d.view.route(order.scene.as_ref().unwrap(), edge);
+        assert_eq!((expected.from, expected.to), (from, ship.id));
+        assert!(!preview.is_empty() && !d.book.can_undo());
+        assert_eq!(d.book.page(), &before);
+        d.order_command(Activate);
+        assert!(!d.ordering());
+        assert_eq!(d.book.single(), Some(expected.to));
+        assert_eq!(d.view.route(d.book.page(), &expected), preview);
+        assert_eq!(d.book.page().links, [expected]);
+        d.book.undo(false).unwrap();
+        assert_eq!(d.book.page(), &before);
+        assert!(!d.book.can_undo());
+    }
+
+    #[test]
+    fn bridge_toggle_is_reversible_and_does_not_attach_to_locked_nodes() {
+        let mut d = setup();
+        d.start_order(Tool::Place(Kind::Server), LinkKind::Bridge);
+        for action in [Orders(false), Orders(false), Activate] {
+            assert!(d.order_command(action));
+        }
+        assert_eq!(d.book.page().nodes.len(), 3);
+        assert!(d.book.page().links.is_empty());
+        d.book.page_mut().nodes[2].locked = true;
+        d.start_order(Tool::Place(Kind::Database), LinkKind::Bridge);
+        assert!(
+            d.helm
+                .order
+                .as_ref()
+                .unwrap()
+                .task
+                .source(&d.book)
+                .is_none()
+        );
     }
 
     #[test]
