@@ -24,8 +24,8 @@ fn overlap(a: Rect, b: Rect) -> f32 {
 
 const CHANNEL_HEIGHT: f32 = 64.;
 
-/// Leave room for the project title on narrow displays. Quiet mode keeps
-/// just the two icons until a microphone starts.
+/// Leave room for the project title on narrow displays. Keep the two
+/// buttons stationary so a second tap always stops the same channel.
 fn beacon(screen: Rect, ribbon: bool, quiet: bool, s: f32) -> Rect {
     let top = if ribbon { 46. } else { 12. };
     let width = if quiet || !ribbon && screen.width() < 500. {
@@ -47,10 +47,27 @@ impl Desk {
         // The command deck consumes all input and keeps the previous HUD
         // hit regions intact for the first frame after it closes.
         let deck = matches!(self.menu, Some((Menu::Command, _)));
-        let live = matches!(self.comms.voice.mode(), Some(Mode::Emma | Mode::Dictate));
-        let r = beacon(screen, ribbon, self.panels.quiet && !deck && !live, s);
+        let quiet = self.panels.quiet && !deck;
+        let r = beacon(screen, ribbon, quiet, s);
         if !deck {
             self.panels.claim(r);
+        }
+        if quiet && let Some(mode @ (Mode::Emma | Mode::Dictate)) = self.comms.voice.mode() {
+            let status = Rect::from_min_size(r.min - vec2(154., 0.) * s, vec2(152., 30.) * s);
+            let label = if mode == Mode::Dictate {
+                self.dictation_label()
+            } else {
+                format!("Emma  ·  {}", self.comms.voice.status())
+            };
+            self.panels.claim(status);
+            plate(ui.painter(), status, 5. * s, GOLD);
+            nameplate(
+                ui.painter(),
+                status.shrink2(vec2(9., 0.) * s),
+                &label,
+                13. * s,
+                WHITE,
+            );
         }
         self.voice_switches(ui, r, s, true);
     }
