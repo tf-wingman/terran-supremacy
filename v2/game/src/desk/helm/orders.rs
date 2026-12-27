@@ -256,6 +256,18 @@ impl Desk {
                 return action == PadAction::Back;
             }
             PadAction::Activate => {
+                // Panning and zoom are available during construction. If the
+                // preview has left the playfield, reveal it before allowing
+                // the next press to change the station.
+                if let Some(at) = order.task.point(self.book.page())
+                    && self.view.area.is_positive()
+                    && (!self.view.area.contains(self.view.at(at))
+                        || self.panels.blocks(self.view.at(at)))
+                {
+                    self.keep_in_view(at);
+                    self.audio.cue(Cue::Dock);
+                    return true;
+                }
                 match order.task.commit(&mut self.book) {
                     Ok(Some(cue)) => {
                         if self.pad_snap {
@@ -331,8 +343,7 @@ impl Desk {
         let Some(order) = &mut self.helm.order else {
             return;
         };
-        if ctx.input(|i| i.pointer.secondary_pressed() || (blocked && i.pointer.primary_pressed()))
-        {
+        if ctx.input(|i| i.pointer.secondary_pressed()) {
             self.order_command(PadAction::Back);
             return;
         }
@@ -341,7 +352,9 @@ impl Desk {
         }
         let (moved, clicked, point) = ctx.input(|i| {
             (
-                i.pointer.delta() != Vec2::ZERO,
+                // The first physical sample after the controller hid the
+                // pointer has zero delta, but must still preview this cell.
+                i.events.iter().any(|e| matches!(e, Event::PointerMoved(_))),
                 i.pointer.primary_clicked(),
                 i.pointer.interact_pos(),
             )
@@ -475,6 +488,55 @@ mod tests {
         d.book.selection = vec![d.book.page().nodes[0].id];
         d.frame_page(rect(0., 0., 1000., 650.));
         d
+    }
+
+    #[test]
+    fn confirm_recovers_an_offscreen_preview_before_applying_it() {
+        for hidden_by_hud in [true, false] {
+            let mut d = setup();
+            d.start_move();
+            d.order_command(Step(Vec2::RIGHT));
+            let point = pos2(32., 7.);
+            if hidden_by_hud {
+                d.view.center = point + vec2(180., 0.) / d.view.scale;
+                d.panels
+                    .claim(Rect::from_center_size(d.view.at(point), Vec2::splat(50.)));
+            } else {
+                d.view.center = pos2(-30000., 0.);
+            }
+            d.order_command(Activate);
+            assert_eq!(d.view.center, point);
+            assert!(d.ordering() && !d.book.can_undo());
+            d.order_command(Activate);
+            assert!(!d.ordering() && d.book.can_undo());
+        }
+    }
+
+    #[test]
+    fn first_mouse_sample_sets_the_visible_cell_and_voice_controls_preserve_it() {
+        let mut d = setup();
+        let ctx = Context::default();
+        d.start_move();
+        let point = d.view.at(pos2(0., 96.));
+        let raw = RawInput {
+            events: vec![Event::PointerMoved(point)],
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| d.order_mouse(ctx, false));
+        let preview = d.moving_preview().unwrap();
+        assert_eq!(preview.nodes[0].y, 96.);
+        let raw = RawInput {
+            events: vec![Event::PointerButton {
+                pos: pos2(102., 30.),
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| d.order_mouse(ctx, true));
+        assert_eq!(d.moving_preview(), Some(preview));
+        assert!(!d.book.can_undo());
     }
 
     #[test]
