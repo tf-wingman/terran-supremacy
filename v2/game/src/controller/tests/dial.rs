@@ -62,7 +62,6 @@ fn triangle_flick_keeps_the_anchor_and_rejects_jitter() {
     p.analog_mut().set(LeftStickX, 1.);
     p.analog_mut().set(RightStickY, 1.);
     p.analog_mut().set(RightTrigger2, 1.);
-    p.digital_mut().press(RightTrigger);
     p.digital_mut().press(RightThumb);
     p.digital_mut().press(Select);
     frame(&ctx, &mut pad, &mut p);
@@ -86,6 +85,26 @@ fn triangle_flick_keeps_the_anchor_and_rejects_jitter() {
     p.analog_mut().set(LeftStickX, 1.);
     frame(&ctx, &mut pad, &mut p);
     assert!(pad.reticle().unwrap().x > point.x);
+}
+
+#[test]
+fn bumpers_turn_wheel_pages_without_dispatching_a_station_change_or_flick() {
+    let (ctx, mut pad, mut p) = diagram();
+    p.digital_mut().press(North);
+    frame(&ctx, &mut pad, &mut p);
+    pad.wheel = true;
+    p.analog_mut().set(LeftStickX, 1.);
+    frame(&ctx, &mut pad, &mut p);
+    p.digital_mut().release(North);
+    for (button, delta) in [(RightTrigger, 1), (LeftTrigger, -1)] {
+        p.digital_mut().press(button);
+        frame(&ctx, &mut pad, &mut p);
+        assert_eq!(pad.dial, [Page(delta)]);
+        assert!(pad.actions.is_empty());
+        p.digital_mut().release(button);
+        frame(&ctx, &mut pad, &mut p);
+        assert!(pad.dial.is_empty());
+    }
 }
 
 #[test]

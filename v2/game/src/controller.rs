@@ -49,6 +49,7 @@ pub enum DialInput {
     Hop(egui::Vec2),
     Wheel { quick: bool, point: Pos2 },
     Aim(egui::Vec2),
+    Page(i8),
     CommitWheel { held: bool },
     DismissWheel,
 }

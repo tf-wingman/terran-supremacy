@@ -65,6 +65,15 @@ impl Pad {
             self.dial.push(DialInput::DismissWheel);
             return true;
         }
+        for (button, delta) in [(LeftTrigger, -1), (RightTrigger, 1)] {
+            if p.just_pressed(button) {
+                // Paging cancels any flick. The new ring needs an explicit
+                // choice, even if the opening button is released this frame.
+                state.opener = None;
+                self.dial.push(DialInput::Page(delta));
+                return true;
+            }
+        }
         let released = state.opener.is_some_and(|button| !p.pressed(button));
         let direction = state.aim(stick, arrows, released);
         if direction != state.direction {
