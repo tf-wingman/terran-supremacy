@@ -26,7 +26,7 @@ pub(super) enum Task {
 
 /// The snap grid reserves ship footprints. Frames, notes and other free
 /// drawings can be layered. Existing overlaps remain reversible on imports.
-fn occupied(page: &Diagram, ship: &Node) -> bool {
+pub(super) fn occupied(page: &Diagram, ship: &Node) -> bool {
     let overlaps = |a: &Node, b: &Node| {
         (a.x - b.x).abs() * 2. < a.w + b.w && (a.y - b.y).abs() * 2. < a.h + b.h
     };

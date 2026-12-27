@@ -70,7 +70,7 @@ impl Desk {
         );
         if !covers_bays {
             self.mission(ui, full, s);
-            if !self.panels.visible(Side::Shapes) {
+            if !self.panels.visible(Side::Shapes) && !self.pad_snap && !self.ordering() {
                 self.hangar(ui, full, s);
             }
         }
@@ -85,7 +85,9 @@ impl Desk {
             self.inspector(ui, r);
         }
         self.captain(ui, full, s);
-        self.destinations(ui, full, s);
+        if !self.ordering() {
+            self.destinations(ui, full, s);
+        }
     }
 
     pub(super) fn recovery_needed(&self) -> bool {
@@ -414,6 +416,10 @@ impl Desk {
             if fit.clicked() {
                 self.act(Act::Fit);
             }
+        }
+        if self.pad_snap || self.ordering() {
+            self.flight_strip(ui, full, s);
+            return;
         }
         if visible && h > 430. {
             let n = 37. * s;

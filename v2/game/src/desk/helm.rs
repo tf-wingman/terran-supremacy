@@ -1,5 +1,6 @@
 //! Target IDs survive camera motion. A direction acquires one real object,
 //! even when its sprite is only a few pixels wide or hidden behind the HUD.
+mod instruments;
 mod orders;
 use super::*;
 use station::Diagram;
