@@ -4,6 +4,8 @@ use super::*;
 use crate::controller::haptics::Pulse;
 use station::{Link, LinkKind};
 
+mod berth;
+
 const CELL: f32 = 16.;
 
 pub(super) struct Order {
@@ -182,9 +184,7 @@ impl Desk {
     pub(in crate::desk) fn start_order(&mut self, tool: Tool, kind: LinkKind) {
         match tool {
             Tool::Place(k) => {
-                let p = palette::free_center(&self.book, &self.view, k);
-                let mut ship =
-                    Node::new(k, (p.x / CELL).round() * CELL, (p.y / CELL).round() * CELL);
+                let mut ship = berth::initial(self, k);
                 if k == Kind::Note {
                     ship.color = 3;
                 }
