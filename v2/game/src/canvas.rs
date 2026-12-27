@@ -968,19 +968,25 @@ impl View {
                 continue;
             }
             let hot = chosen || hover == Some(e.id);
+            let mut dock = |key, port, next| {
+                let &(kind, frame) = hulls.get(&key)?;
+                let socket = docks::Socket::new(art, kind, frame, port, next, tube_scale, c)?;
+                let lead = socket.endpoint();
+                if e.kind == station::LinkKind::Bridge {
+                    sockets.push(socket);
+                }
+                Some(lead)
+            };
+            let last = path.len() - 1;
+            let docks = [
+                dock(e.from, path[0], path[1]),
+                dock(e.to, path[last], path[last - 1]),
+            ];
             if e.kind != station::LinkKind::Bridge {
-                let contact = |id, pt| {
-                    let &(kind, frame) = hulls.get(&id)?;
-                    docks::Socket::new(art, kind, frame, pt, tube_scale, c).map(|d| d.endpoint())
-                };
-                let contacts = [
-                    contact(e.from, path[0]),
-                    contact(e.to, path[path.len() - 1]),
-                ];
                 self.wire(
                     p,
                     path,
-                    contacts,
+                    docks,
                     signals::Wire {
                         edge: e,
                         tint: c,
@@ -992,14 +998,6 @@ impl View {
                 let width = if hot { 3.0_f32 } else { 1.75 };
                 p.add(Shape::line(path.clone(), Stroke::new(width, c)));
             } else {
-                let mut dock = |key, port| {
-                    let &(kind, frame) = hulls.get(&key)?;
-                    let socket = docks::Socket::new(art, kind, frame, port, tube_scale, c)?;
-                    let end = socket.endpoint();
-                    sockets.push(socket);
-                    Some(end)
-                };
-                let docks = [dock(e.from, path[0]), dock(e.to, path[path.len() - 1])];
                 let traffic = self.motion.then_some(conduits::Traffic {
                     time: t,
                     world: route,

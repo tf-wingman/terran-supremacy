@@ -1,5 +1,5 @@
 //! Orbit bridge rendering. Paths and dock points are projected screen positions.
-use super::{along, path_length, targeting::bloom};
+use super::{along, docks, path_length, targeting::bloom};
 use crate::art::{AMBER, DEEP, FG, line};
 use bevy_egui::egui::*;
 use station::{Arrows, Link};
@@ -356,17 +356,13 @@ fn courier(p: &Painter, path: &[Pos2], flight: Flight, s: f32, tint: Color32) {
 pub(super) fn orbit_link(
     p: &Painter,
     path: &[Pos2],
-    docks: [Option<Pos2>; 2],
+    docks: [Option<docks::Lead>; 2],
     tint: Color32,
     scale: f32,
     hot: bool,
     traffic: Option<Traffic<'_>>,
 ) {
-    let mut route = Vec::with_capacity(path.len() + 2);
-    route.extend(docks[0]);
-    route.extend_from_slice(path);
-    route.extend(docks[1]);
-    route.dedup();
+    let route = docks::housing(path, docks);
     let s = scale * (0.65 + 0.35 * scale);
     let clip = p.clip_rect().expand(18. * s);
     if route.len() < 2 || !clip.intersects(Rect::from_points(&route)) {
@@ -528,10 +524,13 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
+                    let start = pos2(40., y);
+                    let next = pos2(290., y);
+                    let dock = docks::Lead::trace(pos2(0., y), start, next, |_| Some(pos2(10., y)));
                     orbit_link(
                         &ctx.debug_painter().with_clip_rect(area),
-                        &[pos2(40., y), pos2(290., y), pos2(450., y + 95.)],
-                        [Some(pos2(10., y)), None],
+                        &[start, next, pos2(450., y + 95.)],
+                        [dock, None],
                         AMBER,
                         scale,
                         false,

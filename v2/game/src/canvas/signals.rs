@@ -66,7 +66,7 @@ impl View {
         &self,
         p: &Painter,
         path: &[Pos2],
-        docks: [Option<Pos2>; 2],
+        docks: [Option<docks::Lead>; 2],
         wire: Wire<'_>,
     ) {
         let Wire {
@@ -77,10 +77,7 @@ impl View {
         } = wire;
         let s = self.tube_scale();
         let size = s.max(0.72);
-        let mut linework = Vec::with_capacity(path.len() + 2);
-        linework.extend(docks[0]);
-        linework.extend_from_slice(path);
-        linework.extend(docks[1]);
+        let linework = docks::housing(path, docks);
         if !p
             .clip_rect()
             .expand(25. * s)

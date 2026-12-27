@@ -4,10 +4,103 @@ use crate::art::{Art, DEEP, FG, line};
 use bevy_egui::egui::*;
 use station::Kind;
 
+/// The visible hull can be much narrower than its logical footprint.
+/// Continue the final rail on its heading, then turn once if needed.
+#[derive(Clone, Copy)]
+pub(super) struct Lead {
+    at: Pos2,
+    turn: Option<Pos2>,
+}
+
+impl Lead {
+    pub(super) fn trace(
+        center: Pos2,
+        port: Pos2,
+        next: Pos2,
+        edge: impl Fn(Vec2) -> Option<Pos2>,
+    ) -> Option<Self> {
+        let offset = port - center;
+        if offset == Vec2::ZERO {
+            return None;
+        }
+        let at = edge(offset.normalized())?;
+        let radius = at.distance(center);
+        if radius >= offset.length() {
+            return None;
+        }
+        // Keep side approaches square until the last possible turn. This
+        // keeps neighboring bottom and side entries in separate lanes.
+        let diag = vec2(offset.x.signum(), offset.y.signum()) * offset.abs().min_elem();
+        let axial = offset - diag;
+        let dir = next - port;
+        let diagonal =
+            dir.abs().min_elem() > 0. && dir.dot(diag.normalized()) > dir.dot(axial.normalized());
+        let inner = if diagonal { axial } else { diag };
+        let pivot = center + inner;
+        let can_turn = inner != Vec2::ZERO && inner != offset;
+        // Find where the outer leg meets the silhouette. Search from the
+        // port so the first solid surface wins, even on a ring or a wing.
+        if can_turn {
+            let inside = |q: Pos2| {
+                let boundary = edge((q - center).normalized())?;
+                Some(q.distance_sq(center) <= boundary.distance_sq(center))
+            };
+            let mut outside = port;
+            for i in 1..=8 {
+                let mut q = port.lerp(pivot, i as f32 / 8.);
+                if inside(q)? {
+                    for _ in 0..7 {
+                        let mid = outside.lerp(q, 0.5);
+                        if inside(mid)? {
+                            q = mid;
+                        } else {
+                            outside = mid;
+                        }
+                    }
+                    return Some(Self { at: q, turn: None });
+                }
+                outside = q;
+            }
+            // A port near the corner of the short side must stay clear
+            // of neighboring long-side lanes until it turns into the hull.
+            if dir.dot(axial) == 0. {
+                return Some(Self {
+                    at: edge(inner.normalized())?,
+                    turn: Some(pivot),
+                });
+            }
+        }
+        // If that heading misses the sprite, turn toward the contact on
+        // this port's own bearing. Turning toward the center instead would
+        // merge several neighboring leads on the same diagonal.
+        let turn = at + inner * (1. - radius / offset.length());
+        Some(Self {
+            at,
+            turn: can_turn.then_some(turn),
+        })
+    }
+}
+
+pub(super) fn housing(path: &[Pos2], [start, end]: [Option<Lead>; 2]) -> Vec<Pos2> {
+    let mut route = Vec::with_capacity(path.len() + 4);
+    if let Some(lead) = start {
+        route.push(lead.at);
+        route.extend(lead.turn);
+    }
+    route.extend_from_slice(path);
+    if let Some(lead) = end {
+        route.extend(lead.turn);
+        route.push(lead.at);
+    }
+    route.dedup();
+    route
+}
+
 pub(super) struct Socket {
     kind: Kind,
     frame: Rect,
     at: Pos2,
+    turn: Option<Pos2>,
     outward: Vec2,
     scale: f32,
     tint: Color32,
@@ -19,27 +112,34 @@ impl Socket {
         kind: Kind,
         frame: Rect,
         port: Pos2,
+        next: Pos2,
         tube: f32,
         tint: Color32,
     ) -> Option<Self> {
-        let outward = (port - frame.center()).normalized();
+        let Lead { at, turn } = Lead::trace(frame.center(), port, next, |dir| {
+            art.hull_edge(kind, frame, dir)
+        })?;
+        let outward = (turn.unwrap_or(port) - at).normalized();
         if outward == Vec2::ZERO {
             return None;
         }
-        let at = art.hull_edge(kind, frame, outward)?;
         let scale = tube * (0.65 + 0.35 * tube);
         Some(Self {
             kind,
             frame,
             at,
+            turn,
             outward,
             scale,
             tint,
         })
     }
 
-    pub(super) fn endpoint(&self) -> Pos2 {
-        self.at - self.outward * (4. * self.scale)
+    pub(super) fn endpoint(&self) -> Lead {
+        Lead {
+            at: self.at - self.outward * (4. * self.scale),
+            turn: self.turn,
+        }
     }
 
     fn visible(&self, p: &Painter) -> bool {
@@ -121,6 +221,42 @@ impl Socket {
 }
 
 #[test]
+fn hull_leads_keep_their_heading_at_every_zoom_and_in_both_directions() {
+    for zoom in [0.08, 0.43, 1., 2.2, 4.] {
+        let center = pos2(416.75, 233.51);
+        let radius = 32. * zoom;
+        let hull = |dir: Vec2| Some(center + dir * radius);
+        for side in [Vec2::UP, Vec2::DOWN, Vec2::LEFT, Vec2::RIGHT] {
+            for offset in [-54., -9., 0., 18., 59.] {
+                let port = center + (side * 118. + side.rot90() * offset) * zoom;
+                let next = port + side * 80. * zoom;
+                let lead = Lead::trace(center, port, next, hull).unwrap();
+                assert!((lead.at.distance(center) - radius).abs() < 0.12 * zoom);
+                assert_eq!(lead.turn.is_some(), offset.abs() > radius / zoom);
+                let run = housing(&[port, next], [Some(lead), None]);
+                let mut reverse = housing(&[next, port], [None, Some(lead)]);
+                reverse.reverse();
+                assert_eq!(run, reverse);
+                for pair in run.windows(2) {
+                    let d = (pair[1] - pair[0]).abs();
+                    assert!(d.min_elem() < 0.001 || (d.x - d.y).abs() < 0.001, "{run:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn adjacent_side_and_bottom_pins_reach_distinct_contacts() {
+    let hull = |dir: Vec2| Some((dir * 23.).to_pos2());
+    let side = Lead::trace(Pos2::ZERO, pos2(119., 29.), pos2(180., 29.), hull).unwrap();
+    let bottom = Lead::trace(Pos2::ZERO, pos2(59., 53.), pos2(59., 124.), hull).unwrap();
+    assert!(bottom.at.distance(side.at) > 11.);
+    assert!(side.turn.unwrap().y < bottom.turn.unwrap().y);
+    assert!(Lead::trace(Pos2::ZERO, pos2(17., 0.), pos2(125., 0.), hull).is_none());
+}
+
+#[test]
 fn shadow_tracks_a_diagonal_bridge_and_fades_within_the_deck() {
     let frame = Rect::from_center_size(pos2(64., 64.), vec2(128., 110.));
     let uv = Rect::from_min_max(pos2(0.3, 0.35), pos2(0.6, 0.64));
@@ -129,6 +265,7 @@ fn shadow_tracks_a_diagonal_bridge_and_fades_within_the_deck() {
             kind: Kind::Cloud,
             frame,
             at: pos2(104., 94.),
+            turn: None,
             outward: vec2(0.8, 0.6),
             scale,
             tint: FG,

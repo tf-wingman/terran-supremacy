@@ -1,6 +1,6 @@
 //! Draw the prospective route in the same layer as the deployed bridges,
 //! with the destination reticle above the ship and the labels kept clear.
-use super::{View, along, arrow_site, conduits, path_length, targeting};
+use super::{View, along, arrow_site, conduits, docks, path_length, targeting};
 use crate::{
     art::{BLUE, DEEP, FG, MINT, RED, line},
     icons::{Icon, glyph},
@@ -120,17 +120,20 @@ impl View {
             ghost.set_opacity(if target.is_some() { 0.91 } else { 0.72 });
             // The editing port is outside a narrow hull. Let the artwork
             // cover the inner rail. Stop short of the open center of a ring.
-            let dock = |key, pt: Pos2, moving| {
+            let dock = |key, pt: Pos2, next, moving| {
                 if moving && target.is_none() {
                     return None;
                 }
                 let &(kind, frame) = cache.hulls.get(&key)?;
-                let depth = if kind == Kind::Cloud { 0.29 } else { 0.72 };
-                Some(pt.lerp(frame.center(), depth))
+                let depth = if kind == Kind::Cloud { 0.33 } else { 0.12 };
+                let radius = frame.size().min_elem() * depth;
+                docks::Lead::trace(frame.center(), pt, next, |dir| {
+                    Some(frame.center() + dir * radius)
+                })
             };
             let docks = [
-                dock(link.from, *first, moving_source),
-                dock(link.to, *last, !moving_source),
+                dock(link.from, *first, path[1], moving_source),
+                dock(link.to, *last, path[path.len() - 2], !moving_source),
             ];
             if link.kind == station::LinkKind::Bridge {
                 conduits::orbit_link(&ghost, path, docks, color, tube, true, None);
