@@ -134,7 +134,9 @@ fn specialist_atlas() -> image::RgbaImage {
     // Pack those two silhouettes into separate UVs before downsampling.
     for (y, row) in sheet
         .as_mut()
-        .chunks_exact_mut(1254 * 4)
+        .as_chunks_mut::<{ 1254 * 4 }>()
+        .0
+        .iter_mut()
         .enumerate()
         .skip(803)
     {
