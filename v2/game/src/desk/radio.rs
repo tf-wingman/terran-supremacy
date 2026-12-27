@@ -11,7 +11,28 @@ impl Desk {
         }
         let p = ui.painter().clone();
         let bottom = r.bottom() - 80.;
-        let history = Rect::from_min_max(r.left_top(), pos2(r.right(), bottom));
+        let mut history = Rect::from_min_max(r.left_top(), pos2(r.right(), bottom));
+        if let Some(mode @ (Mode::Emma | Mode::Text)) = self.comms.voice.mode()
+            && history.height() >= 48.
+        {
+            let row = rect(r.left(), r.top(), r.width(), 44.);
+            let end = rect(row.right() - 137., row.top() + 5., 125., 34.);
+            let label = if mode == Mode::Emma { "Voice" } else { "Text" };
+            let status = format!("{label}  ·  {}", self.comms.voice.status());
+            let live = rect(row.left() + 28., row.top(), row.width() - 175., 44.);
+            p.circle_filled(row.left_center() + vec2(17., 0.), 3., MINT);
+            skin::nameplate(&p, live, &status, 14., skin::ICE);
+            line(&p, row.left_bottom(), row.right_bottom(), LINE, 1.);
+            if skin::order(ui, end, "End session", Icon::Stop, false)
+                .on_hover_text("Disconnect Emma. Keep this transcript and any fleet work.")
+                .clicked()
+            {
+                self.comms.end_session(&mut self.audio);
+                self.audio.cue(Cue::Cancel);
+                return;
+            }
+            history.min.y = row.bottom();
+        }
         ui.scope_builder(
             UiBuilder::new()
                 .id_salt("chat")

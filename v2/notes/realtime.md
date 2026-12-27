@@ -16,6 +16,13 @@ mode is active. These sessions can incur API charges.
 | Emma | Microphone audio, editor context and requested tool results | Spoken responses, transcripts and editor actions. |
 | Text | Typed turns, editor context and requested tool results | Silent text responses and editor actions. No microphone. |
 
+Press **F4** during a voice conversation to turn off the microphone and
+continue by typing. Closing the panel leaves the connection open. Use
+**End session** in the captain’s channel to disconnect and stop playback.
+Your draft and recent messages stay in the editor until you quit or reload.
+The next conversation starts with fresh project context. Fleet assignments
+keep running independently.
+
 For dictation, focus the destination before speaking. If you switch fields
 or diagrams while a phrase is being transcribed, the editor checks where
 you began speaking. When it cannot identify the destination safely, it

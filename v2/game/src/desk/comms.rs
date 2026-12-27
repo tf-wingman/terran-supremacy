@@ -65,6 +65,18 @@ impl Comms {
         self.turn = None;
     }
 
+    pub(super) fn end_session(&mut self, audio: &mut crate::audio::Audio) {
+        self.voice.stop(audio);
+        // A late tool result belongs only to the session that requested it.
+        // Keep the local transcript, draft and any independent fleet work.
+        self.tools.clear();
+        self.turn = None;
+        self.push(
+            Speaker::Activity,
+            "Session ended. Your next message starts a new conversation.",
+        );
+    }
+
     fn stamp(&mut self, book: &Book) -> &str {
         if self.turn.as_ref().is_none_or(|turn| !turn.current(book)) {
             self.turn = Some(Turn::new(book));
@@ -325,6 +337,38 @@ mod tests {
         c.push(Speaker::Activity, "Testing the local preview");
         c.push(Speaker::Activity, "Reading release code");
         assert_eq!(c.log.len(), 5);
+    }
+
+    #[test]
+    fn ending_a_session_retires_tools_and_keeps_the_local_transcript_and_draft() {
+        let mut desk = Desk::default();
+        let old_stamp = desk.comms.stamp(&desk.book).to_owned();
+        desk.comms.entry = "Keep this draft".into();
+        desk.comms
+            .push(Speaker::Emma, "Message from previous session");
+        desk.comms
+            .tools
+            .insert("token".into(), ("old call".into(), "/api/search"));
+        desk.comms.end_session(&mut desk.audio);
+        let next = desk.comms.stamp(&desk.book).to_owned();
+        assert_ne!(old_stamp, next);
+        assert_eq!(desk.comms.entry, "Keep this draft");
+        assert_eq!(
+            desk.comms.log.front().unwrap().1,
+            "Message from previous session"
+        );
+        assert!(
+            desk.comms
+                .log
+                .back()
+                .unwrap()
+                .1
+                .starts_with("Session ended")
+        );
+        desk.tool_reply("token".into(), Ok("Stale answer".into()));
+        assert_eq!(desk.comms.log.len(), 2);
+        assert_eq!(desk.comms.voice.mode(), None);
+        assert!(!desk.audio.listening());
     }
 
     #[test]
