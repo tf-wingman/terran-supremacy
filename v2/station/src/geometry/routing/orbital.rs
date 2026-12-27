@@ -156,18 +156,76 @@ fn simplify(points: Vec<Point>, bend: Option<Point>) -> Vec<Point> {
     run
 }
 
+// Separate reciprocal links along the longest clear straight. Moving an
+// interior span keeps its two right angles. At a fixed port, split and
+// rejoin at 45 degrees after leaving a short straight approach.
+fn split_lane(d: &Diagram, line: &[Point], lane: f32) -> Option<Vec<Point>> {
+    let mut spans: Vec<_> = line
+        .windows(2)
+        .enumerate()
+        .map(|(i, w)| {
+            let len = (w[0][0] - w[1][0]).abs() + (w[0][1] - w[1][1]).abs();
+            (i, len)
+        })
+        .collect();
+    spans.sort_by(|a, b| b.1.total_cmp(&a.1));
+    for limit in [64., 20., 8.] {
+        let amount = lane * limit / (limit + lane.abs());
+        for &(i, len) in &spans {
+            let [mut p, mut q] = [line[i], line[i + 1]];
+            let axis = usize::from(p[0] == q[0]);
+            let side = 1 - axis;
+            let sign = (q[axis] - p[axis]).signum();
+            p[side] += sign * amount;
+            q[side] += sign * amount;
+            let mut run = line.to_vec();
+            if i > 0 && i + 2 < line.len() {
+                run[i] = p;
+                run[i + 1] = q;
+                if (run[i - 1][side] - p[side]).abs() < 6.
+                    || (run[i + 2][side] - q[side]).abs() < 6.
+                    || folds(&run)
+                {
+                    continue;
+                }
+            } else {
+                let lead = 8.;
+                let inset = lead + amount.abs();
+                if len <= 2. * inset + 4. {
+                    continue;
+                }
+                let [mut a, mut b] = [line[i], line[i + 1]];
+                a[axis] += lead * sign;
+                b[axis] -= lead * sign;
+                p[axis] += inset * sign;
+                q[axis] -= inset * sign;
+                run.splice(i + 1..i + 1, [a, p, q, b]);
+            }
+            if !d
+                .nodes
+                .iter()
+                .any(|n| obstacle(n) && ports::crosses(Bounds::hull(n, 0.), &run))
+            {
+                return Some(run);
+            }
+        }
+    }
+    None
+}
+
 fn pinned(d: &Diagram, a: &Node, b: &Node, edge: &Link) -> Vec<Point> {
     use ports::Mode;
     let reverse = a.id > b.id;
     let (a, b) = if reverse { (b, a) } else { (a, b) };
     let lane = lane(d, edge);
-    let route = |mode| ports::route(d, edge, a, b, lane, mode);
-    let mut run = simplify(follow(&route(Mode::Original), Route::Direct), edge.bend);
-    // A diagonal around a port may have to double back on its own lead.
-    // Keep the same pins, manually positioned bend and draft lane, but
-    // try the orthogonal router's wider channels when a heading is unsafe.
-    if folds(&run) || blocked(d, a, b, &run, Bounds::around) {
-        run = simplify(route(Mode::Detour), edge.bend);
+    let route = |mode| ports::route(d, edge, a, b, 0., mode);
+    // A pair of outward-facing pins can require a long chain of tiny
+    // diagonals. Prefer a wider channel when a span needs over four turns.
+    let direct = (lane == 0.)
+        .then(|| simplify(follow(&route(Mode::Original), Route::Direct), edge.bend))
+        .filter(|p| p.len() <= 6 && !folds(p) && !blocked(d, a, b, p, Bounds::around));
+    let mut run = direct.unwrap_or_else(|| {
+        let mut run = simplify(route(Mode::Detour), edge.bend);
         let hits_hull = |p: &[Point]| blocked(d, a, b, p, |n| Bounds::hull(n, 0.));
         if hits_hull(&run) {
             let tight = simplify(route(Mode::Tight), edge.bend);
@@ -175,6 +233,10 @@ fn pinned(d: &Diagram, a: &Node, b: &Node, edge: &Link) -> Vec<Point> {
                 run = tight;
             }
         }
+        run
+    });
+    if lane != 0. {
+        run = split_lane(d, &run, lane).unwrap_or(run);
     }
     if reverse {
         run.reverse();
@@ -398,5 +460,43 @@ mod tests {
         assert_eq!(run[0], [64., -23.5]);
         assert_eq!(run.last(), Some(&[536., -23.5]));
         assert!(!ports::crosses(Bounds::hull(&d.nodes[2], 0.), &run));
+    }
+
+    #[test]
+    fn reciprocal_port_links_keep_distinct_lanes_even_after_a_detour() {
+        use crate::Port;
+        let mut d = Diagram::new("Parallel");
+        let a = Node::new(Kind::Server, 0., 0.);
+        let b = Node::new(Kind::Worker, -350., -120.);
+        let mut e = Link::new(a.id, b.id);
+        e.from_port = Some(Port::Left);
+        e.to_port = Some(Port::Right);
+        d.nodes = vec![a, b];
+        d.links.push(e.clone());
+        let mut back = e.clone();
+        back.id = crate::Id::now_v7();
+        back.reverse();
+        for blocker in [false, true] {
+            if blocker {
+                d.nodes.push(Node::new(Kind::Worker, -175., -60.));
+            }
+            let preview = orbital_path(&d, &back);
+            d.links.push(back.clone());
+            let mut other = orbital_path(&d, &back);
+            assert_eq!(other, preview);
+            other.reverse();
+            let run = orbital_path(&d, &e);
+            assert_ne!(run, other);
+            for p in [&run, &other] {
+                check(p);
+                assert!(!folds(p));
+                assert!(
+                    d.nodes
+                        .iter()
+                        .all(|n| !ports::crosses(Bounds::hull(n, 0.), p))
+                );
+            }
+            d.links.pop();
+        }
     }
 }
