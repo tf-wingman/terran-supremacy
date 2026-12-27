@@ -3,6 +3,7 @@ mod construction;
 mod docks;
 mod draft;
 mod operations;
+mod signals;
 mod structures;
 mod targeting;
 mod tender;
@@ -573,7 +574,13 @@ impl View {
             for p in &e.trace.via {
                 p.map(f32::to_bits).hash(&mut graph);
             }
-            (e.locked, &e.label).hash(&mut screen);
+            (
+                e.locked,
+                &e.label,
+                e.kind,
+                e.trace.label.map(|b| b.map(f32::to_bits)),
+            )
+                .hash(&mut screen);
         }
         let mut view = self.cache.0.borrow_mut();
         let stamp = (graph.finish(), screen.finish());
@@ -883,12 +890,32 @@ impl View {
         let mut handles = Vec::new();
         for ((e, path), route) in d.links.iter().zip(paths.iter()).zip(world.iter()) {
             let chosen = selected.contains(&e.id);
-            let c = if chosen { AMBER } else { color(e.color) };
+            let c = if chosen { AMBER } else { signals::tint(e) };
             if path.len() < 2 {
                 continue;
             }
             let hot = chosen || hover == Some(e.id);
-            if self.flat {
+            if e.kind != station::LinkKind::Bridge {
+                let contact = |id, pt| {
+                    let &(kind, frame) = hulls.get(&id)?;
+                    docks::Socket::new(art, kind, frame, pt, tube_scale, c).map(|d| d.endpoint())
+                };
+                let contacts = [
+                    contact(e.from, path[0]),
+                    contact(e.to, path[path.len() - 1]),
+                ];
+                self.wire(
+                    p,
+                    path,
+                    contacts,
+                    signals::Wire {
+                        edge: e,
+                        tint: c,
+                        hot,
+                        time: t,
+                    },
+                );
+            } else if self.flat {
                 let width = if hot { 3.0_f32 } else { 1.75 };
                 p.add(Shape::line(path.clone(), Stroke::new(width, c)));
             } else {
@@ -939,7 +966,13 @@ impl View {
                     ((13. * tube_scale).clamp(11., 13.), padding, tint)
                 };
                 let text = show.then(|| {
-                    p.layout_no_wrap(shorten(&e.label, 22), FontId::proportional(height), tint)
+                    if e.trace.label.is_some() {
+                        let units = if e.kind.sequence() { 15. } else { 14. };
+                        let face = FontId::proportional((units * self.scale).clamp(9.5, 21.));
+                        p.layout_no_wrap(e.label.clone(), face, tint)
+                    } else {
+                        p.layout_no_wrap(shorten(&e.label, 22), FontId::proportional(height), tint)
+                    }
                 });
                 let lock_scale = if self.flat || !show {
                     size
@@ -948,7 +981,11 @@ impl View {
                 };
                 let mut tag = Caption::new(text, locked, lock_scale, padding);
                 let placed = placements.entry(e.id).or_insert_with(|| {
-                    link_caption(path, tag.rect.size(), &occupied, paths, 9. * size, field)
+                    if let Some(offset) = e.trace.label {
+                        signals::label(path, tag.rect.size(), offset, self.scale)
+                    } else {
+                        link_caption(path, tag.rect.size(), &occupied, paths, 9. * size, field)
+                    }
                 });
                 if let Some(rect) = *placed {
                     tag.rect = rect;
