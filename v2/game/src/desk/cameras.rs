@@ -69,7 +69,7 @@ pub(super) struct Cameras {
 }
 
 impl Cameras {
-    fn go(&mut self, view: &mut View, target: Pose, now: f64) {
+    fn go(&mut self, view: &mut View, target: Pose, now: f64, audio: &mut Audio) {
         self.automatic = None;
         let from = Pose::read(view);
         self.flight = None;
@@ -78,6 +78,11 @@ impl Cameras {
             return;
         }
         let octaves = (target.1 / from.1).log2().abs().min(3.);
+        let travel = (target.0 - from.0) * from.1;
+        if octaves > 0.2 || travel.length() > 100. {
+            let pan = travel.x * 2. / view.area.width().max(1.);
+            audio.cue_at(Cue::Flight, pan.clamp(-1., 1.));
+        }
         self.flight = Some(Flight {
             from,
             to: target,
@@ -196,7 +201,7 @@ impl Desk {
             camera.focus = Some((target, here));
             target
         };
-        camera.go(&mut self.view, next, self.time);
+        camera.go(&mut self.view, next, self.time, &mut self.audio);
         Ok(())
     }
 
@@ -324,7 +329,7 @@ impl Desk {
             camera.focus = None;
             if camera.explicit && !switched {
                 pose.apply(&mut self.view);
-                camera.go(&mut self.view, target, self.time);
+                camera.go(&mut self.view, target, self.time, &mut self.audio);
             } else {
                 camera.flight = None;
                 camera.automatic = (!camera.explicit).then_some(target);

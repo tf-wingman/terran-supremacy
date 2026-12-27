@@ -58,6 +58,7 @@ pub enum Cue {
     Deploy,
     Connect,
     Assign,
+    Flight,
     Complete,
     Alert,
 }
@@ -179,6 +180,17 @@ impl Cue {
                     ]
                 }
             }
+            // A short burn peaks at mid-flight, then the targeting tone
+            // lands as the camera settles. Keep the score at full level.
+            Self::Flight => {
+                const {
+                    &[
+                        layer(Switch, 0, 13, 83, 1.06, 0.30, 0.),
+                        layer(Drive, 0, 278, 856, 1.61, 0.53, -0.33),
+                        layer(Ping, 294, 89, 240, 1.18, 0.41, 0.08),
+                    ]
+                }
+            }
             Self::Complete => {
                 const {
                     &[
@@ -205,6 +217,7 @@ impl Cue {
             Self::Select => 0.048,
             Self::Launch | Self::Assign | Self::Complete | Self::Alert => 0.36,
             Self::Deploy | Self::Dock => 0.135,
+            Self::Flight => 0.29,
             _ => 0.083,
         }
     }
@@ -377,11 +390,27 @@ mod tests {
     }
 
     #[test]
+    fn flight_sounds_follow_the_camera_without_ducking_the_score() {
+        let mut d = Director::default();
+        let left = d.trigger(Cue::Flight, -1., 0.).collect::<Vec<_>>();
+        assert_eq!(d.trigger(Cue::Select, 0., 0.).count(), 0);
+        assert_eq!(d.trigger(Cue::Flight, 1., 0.2).count(), 0);
+        let right = d.trigger(Cue::Flight, 1., 0.43).collect::<Vec<_>>();
+        assert_eq!(left.len(), 3);
+        assert_eq!(right.len(), left.len());
+        for (a, b) in left.iter().zip(right) {
+            assert!(a.pan < 0. && b.pan > 0.);
+            assert!(a.delay + a.duration < 0.6);
+        }
+        assert_eq!(d.targets([0.66, 0.55], false, false, 0.51), [0.66, 0.55]);
+    }
+
+    #[test]
     fn each_action_has_an_immediate_attack_and_valid_fades() {
         use Cue::*;
         let cues = [
             Select, Dock, Confirm, Servo, Cancel, Launch, Radial, Step, Deploy, Connect, Assign,
-            Complete, Alert,
+            Flight, Complete, Alert,
         ];
         let mut d = Director::default();
         for (i, cue) in cues.into_iter().enumerate() {

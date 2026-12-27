@@ -215,8 +215,9 @@ impl Desk {
                 f.route.extend(route);
                 f.route.push(f.to.0);
                 f.duration = 0.43;
+            } else {
+                self.audio.cue_at(Cue::Servo, pan);
             }
-            self.audio.cue_at(Cue::Servo, pan);
             ui.ctx().request_repaint();
         }
     }
