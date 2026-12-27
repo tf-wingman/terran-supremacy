@@ -1,6 +1,8 @@
 //! Import native draw.io XML, including raw-DEFLATE pages. No embedded HTML,
 //! remote resources, links to scripts or other actions are executed.
-use crate::{Arrows, Diagram, Id, Kind, Library, Link, Node, Port, Project, Route};
+use crate::{
+    Arrows, Cardinality, Diagram, Id, Kind, Library, Link, LinkKind, Node, Port, Project, Route,
+};
 use base64::{Engine, engine::general_purpose as b64};
 use roxmltree::{Document, ParsingOptions};
 use std::collections::{HashMap, HashSet};
@@ -256,14 +258,82 @@ impl<'a> Cell<'a> {
             (name.trim() == key).then_some(value.trim())
         })
     }
-    fn port(self, x: &str, y: &str) -> Option<Port> {
-        // Both coordinates must have explicit values. Leave corners and
-        // other custom constraints free to follow the route.
-        let coord = |key| self.style_value(key, "")?.parse::<f64>().ok();
-        let point = (coord(x)?, coord(y)?);
-        Port::ALL
-            .into_iter()
-            .find(|&p| super::port_point(p) == point)
+    fn attachment(self, prefix: &str) -> (Option<Port>, Option<[f32; 2]>) {
+        let coord = |key: &str| {
+            self.style_value(key, "")?
+                .parse::<f32>()
+                .ok()
+                .filter(|n| (0. ..=1.).contains(n))
+        };
+        if let (Some(x), Some(y)) = (coord(&format!("{prefix}X")), coord(&format!("{prefix}Y"))) {
+            if self.style(&format!("{prefix}Perimeter")) != Some("0")
+                && let Some(side) = Port::ALL.into_iter().find(|p| p.fraction() == [x, y])
+            {
+                return (Some(side), None);
+            }
+            return (None, Some([x, y]));
+        }
+        (None, None)
+    }
+
+    fn point(self, key: &str) -> Result<Option<[f32; 2]>, String> {
+        self.geo
+            .and_then(|g| {
+                g.children()
+                    .find(|n| n.has_tag_name("mxPoint") && n.attribute("as") == Some(key))
+            })
+            .map(|p| point(Some(p)).map(|v| v.map(|x| x as f32)))
+            .transpose()
+    }
+
+    fn notation(self, e: &mut Link, [dx, dy]: [f64; 2], sequence: bool) -> Result<(), String> {
+        let start = self.style("startArrow");
+        let end = self.style("endArrow");
+        let arity = |value| match value {
+            Some("ERone") => Some(Cardinality::One),
+            Some("ERmany") => Some(Cardinality::Many),
+            _ => Cardinality::ALL
+                .into_iter()
+                .find(|k| Some(super::marker(*k)) == value),
+        };
+        let dashed = self.style("dashed") == Some("1");
+        e.trace.label = self.point("offset")?;
+        if let Some(array) = self.geo.and_then(|g| child(g, "Array")) {
+            for pt in array.children().filter(|p| p.has_tag_name("mxPoint")) {
+                let [x, y] = point(Some(pt))?;
+                e.trace.via.push([(x + dx) as f32, (y + dy) as f32]);
+            }
+            if e.trace.via.len() == 1 && self.style("noEdgeStyle") != Some("1") {
+                e.bend = e.trace.via.pop();
+            }
+        }
+        if let (Some(a), Some(b)) = (arity(start), arity(end)) {
+            e.set_kind(LinkKind::Relationship);
+            e.cardinality = Some([a, b]);
+        } else {
+            let first = start.is_some_and(|v| v != "none");
+            let last = end != Some("none");
+            e.kind = LinkKind::ALL
+                .into_iter()
+                .find(|k| k.name() == self.attr("tsLinkKind"))
+                .unwrap_or(match (sequence, dashed, first || last) {
+                    (true, true, _) => LinkKind::Reply,
+                    (true, false, _) => LinkKind::Message,
+                    (_, true, false) => LinkKind::Reference,
+                    (_, true, true) => LinkKind::Signal,
+                    _ => LinkKind::Bridge,
+                });
+            e.arrows = match (first, last) {
+                (true, true) => Arrows::Both,
+                (false, false) => Arrows::None,
+                (true, false) => {
+                    e.reverse();
+                    Arrows::Forward
+                }
+                _ => Arrows::Forward,
+            };
+        }
+        Ok(())
     }
     fn label(self) -> String {
         let value = self
@@ -396,32 +466,6 @@ fn anchor(x: f32, y: f32) -> Node {
     n
 }
 
-// The editor requires distinct endpoints. Keep self-references editable as
-// a two-leg return path through an empty text waypoint.
-fn add_loop(page: &mut Diagram, mut edge: Link) -> Result<(), String> {
-    let node = page.node(edge.from).ok_or("Loop has no shape")?;
-    let x = node.x + node.w * 0.5 + 110.;
-    let y = node.y;
-    let mut via = anchor(x, y);
-    via.locked = edge.locked;
-    let mut back = Link::new(via.id, node.id);
-    back.locked = edge.locked;
-    back.color = edge.color;
-    back.route = Route::Curve;
-    back.bend = Some([x - 20., y + node.h * 0.5 + 45.]);
-    back.arrows = edge.arrows;
-    back.to_port = edge.to_port.take();
-    edge.to = via.id;
-    edge.route = Route::Curve;
-    edge.bend = Some([x - 20., y - node.h * 0.5 - 45.]);
-    if edge.arrows == Arrows::Forward {
-        edge.arrows = Arrows::None
-    }
-    page.nodes.push(via);
-    page.links.extend([edge, back]);
-    Ok(())
-}
-
 // Vertex positions belong to their parent. Flatten nested groups into the
 // shared world plane. A depth limit also rejects cyclic parent references.
 fn origin<'a>(mut c: Cell<'a>, cells: &HashMap<&str, Cell<'a>>) -> Result<[f64; 2], String> {
@@ -545,10 +589,10 @@ fn read_page(
             endpoint("target", "targetPoint")?,
         );
         if ids.contains_key(c.attr("source")) {
-            e.from_port = c.port("exitX", "exitY");
+            (e.from_port, e.trace.start) = c.attachment("exit");
         }
         if ids.contains_key(c.attr("target")) {
-            e.to_port = c.port("entryX", "entryY");
+            (e.to_port, e.trace.end) = c.attachment("entry");
         }
         e.id = id(c.key, used);
         e.label = c.label();
@@ -574,31 +618,8 @@ fn read_page(
         } else {
             Route::Direct
         };
-        let start = c.style("startArrow").is_some_and(|v| v != "none");
-        let end = c.style("endArrow") != Some("none");
-        e.arrows = match (start, end) {
-            (true, true) => Arrows::Both,
-            (false, false) => Arrows::None,
-            (true, false) => {
-                std::mem::swap(&mut e.from, &mut e.to);
-                std::mem::swap(&mut e.from_port, &mut e.to_port);
-                Arrows::Forward
-            }
-            _ => Arrows::Forward,
-        };
-        if let Some(p) = c
-            .geo
-            .and_then(|g| child(g, "Array"))
-            .and_then(|points| child(points, "mxPoint"))
-        {
-            let [x, y] = point(Some(p))?;
-            e.bend = Some([(x + dx) as f32, (y + dy) as f32]);
-        }
-        if e.from == e.to {
-            add_loop(page, e)?
-        } else {
-            page.links.push(e)
-        }
+        c.notation(&mut e, [dx, dy], false)?;
+        page.links.push(e);
     }
     Ok(())
 }

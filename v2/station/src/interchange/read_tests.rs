@@ -61,10 +61,13 @@ fn only_side_midpoints_pin_connections() {
     for edge in &edges[1..] {
         assert_eq!((edge.from_port, edge.to_port), (None, None));
     }
+    assert_eq!(edges[1].trace.start, Some([1., 0.]));
+    assert_eq!(edges[1].trace.end, Some([0., 0.25]));
+    assert!(edges[2].trace.is_empty() && edges[3].trace.is_empty());
     let xml = drawio(&p);
     assert!(xml.contains("exitX=0;exitY=0.5;entryX=0.5;entryY=1;"));
     for key in ["exitX=", "exitY=", "entryX=", "entryY="] {
-        assert_eq!(xml.matches(key).count(), 1);
+        assert_eq!(xml.matches(key).count(), 2);
     }
 }
 
@@ -165,22 +168,21 @@ fn copied_pages_reuse_local_ids_but_never_cross_wire_edges() {
 }
 
 #[test]
-fn self_link_is_a_closed_route_via_a_moveable_waypoint() {
+fn self_link_stays_a_single_editable_connection() {
     let input = r#"<mxGraphModel><root>
        <mxCell id="x" vertex="1"/>
        <mxCell id="loop" edge="1" source="x" target="x" value="retry" style="exitX=.5;exitY=0;entryX=.5;entryY=1;"/>
     </root></mxGraphModel>"#;
     let p = from_drawio(input).unwrap();
     let d = &p.diagrams[0];
-    assert_eq!((d.nodes.len(), d.links.len()), (2, 2));
-    assert_eq!(d.links[0].from, d.links[1].to);
-    assert_eq!(d.links[0].to, d.links[1].from);
-    assert_eq!(d.links[0].from_port, Some(Port::Top));
-    assert_eq!(d.links[1].to_port, Some(Port::Bottom));
-    assert_eq!((d.links[0].to_port, d.links[1].from_port), (None, None));
-    assert_eq!(d.links[0].label, "retry");
-    assert_ne!(d.links[0].bend, d.links[1].bend);
-    assert_eq!(d.links[1].arrows, Arrows::Forward);
+    assert_eq!((d.nodes.len(), d.links.len()), (1, 1));
+    let e = &d.links[0];
+    assert_eq!(e.from, e.to);
+    assert_eq!(e.from_port, Some(Port::Top));
+    assert_eq!(e.to_port, Some(Port::Bottom));
+    assert_eq!(e.label, "retry");
+    assert_eq!(e.arrows, Arrows::Forward);
+    assert!(crate::geometry::path(d, e).len() >= 4);
     assert_eq!(p, from_drawio(&drawio(&p)).unwrap());
 }
 
@@ -209,4 +211,35 @@ fn rejects_external_entities_broken_graphs_and_cycles() {
     ] {
         assert!(from_drawio(input).is_err(), "{input}")
     }
+}
+
+#[test]
+fn reads_and_reexports_crow_feet_signals_waypoints_and_label_offsets() {
+    use crate::{Cardinality, LinkKind};
+    let xml = r#"<mxGraphModel><root>
+        <mxCell id="a" vertex="1"/><mxCell id="b" vertex="1"/>
+        <mxCell id="e" edge="1" source="a" target="b"
+          style="startArrow=ERzeroToOne;endArrow=ERoneToMany;exitX=1;exitY=.5;exitPerimeter=0;entryX=0;entryY=.3;">
+          <mxGeometry relative="1"><mxPoint x="4" y="-12" as="offset"/>
+          <Array as="points"><mxPoint x="170" y="42"/><mxPoint x="170" y="88"/></Array></mxGeometry>
+        </mxCell>
+        <mxCell id="f" edge="1" source="a" target="b" style="dashed=1;endArrow=open;"/>
+        <mxCell id="g" edge="1" source="a" target="b" style="dashed=1;endArrow=none;"/>
+    </root></mxGraphModel>"#;
+    let p = from_drawio(xml).unwrap();
+    let edges = &p.diagrams[0].links;
+    let e = &edges[0];
+    assert_eq!(e.kind, LinkKind::Relationship);
+    assert_eq!(
+        e.cardinality,
+        Some([Cardinality::Optional, Cardinality::OneOrMore])
+    );
+    assert_eq!(e.arrows, Arrows::None);
+    assert_eq!(e.trace.start, Some([1., 0.5]));
+    assert_eq!(e.trace.end, Some([0., 0.3]));
+    assert_eq!(e.trace.via, [[170., 42.], [170., 88.]]);
+    assert_eq!(e.trace.label, Some([4., -12.]));
+    assert_eq!(edges[1].kind, LinkKind::Signal);
+    assert_eq!(edges[2].kind, LinkKind::Reference);
+    assert_eq!(p, from_drawio(&drawio(&p)).unwrap());
 }

@@ -10,7 +10,7 @@ mod read_tests;
 pub use docs::markdown;
 pub use read::{fresh_ids, from_drawio};
 
-use crate::{Arrows, Kind, Port, Project, Route};
+use crate::{Arrows, Cardinality, Kind, Link, Port, Project, Route};
 use std::fmt::Write;
 
 // Dark ink and related light fills keep printouts legible on white paper.
@@ -75,20 +75,80 @@ fn lock(locked: bool) -> &'static str {
     if locked { "locked=1;" } else { "" }
 }
 
-fn port_point(port: Port) -> (f64, f64) {
-    match port {
-        Port::Left => (0., 0.5),
-        Port::Top => (0.5, 0.),
-        Port::Right => (1., 0.5),
-        Port::Bottom => (0.5, 1.),
+fn port_style(prefix: &str, port: Option<Port>, anchor: Option<[f32; 2]>) -> String {
+    if let Some([x, y]) = anchor {
+        return format!("{prefix}X={x};{prefix}Y={y};{prefix}Perimeter=0;");
     }
-}
-
-fn port_style(prefix: &str, port: Option<Port>) -> String {
-    let Some((x, y)) = port.map(port_point) else {
+    let Some([x, y]) = port.map(Port::fraction) else {
         return String::new();
     };
     format!("{prefix}X={x};{prefix}Y={y};")
+}
+
+fn marker(arity: Cardinality) -> &'static str {
+    match arity {
+        Cardinality::One => "ERmandOne",
+        Cardinality::Optional => "ERzeroToOne",
+        Cardinality::Many => "ERzeroToMany",
+        Cardinality::OneOrMore => "ERoneToMany",
+    }
+}
+
+fn edge_style(e: &Link) -> String {
+    let mut style = match e.route {
+        Route::Direct => "edgeStyle=none;",
+        Route::Curve => "curved=1;",
+        Route::Orthogonal => "edgeStyle=orthogonalEdgeStyle;",
+    }
+    .to_owned();
+    if let Some([a, b]) = e.cardinality {
+        write!(
+            style,
+            "startArrow={};endArrow={};startFill=0;endFill=0;",
+            marker(a),
+            marker(b)
+        )
+        .unwrap();
+    } else {
+        let arrow = if e.kind.dashed() { "open" } else { "classic" };
+        if e.arrows == Arrows::Both {
+            write!(style, "startArrow={arrow};").unwrap();
+        }
+        write!(
+            style,
+            "endArrow={};",
+            if e.arrows == Arrows::None {
+                "none"
+            } else {
+                arrow
+            }
+        )
+        .unwrap();
+    }
+    if e.kind.dashed() {
+        style.push_str("dashed=1;");
+    }
+    if !e.trace.via.is_empty() {
+        style.push_str("noEdgeStyle=1;");
+    }
+    style.push_str(&port_style("exit", e.from_port, e.trace.start));
+    style.push_str(&port_style("entry", e.to_port, e.trace.end));
+    style
+}
+
+fn edge_points(e: &Link) -> String {
+    let mut geometry = String::new();
+    if let Some([x, y]) = e.trace.label {
+        write!(geometry, r#"<mxPoint x="{x}" y="{y}" as="offset"/>"#).unwrap();
+    }
+    if e.bend.is_some() || !e.trace.via.is_empty() {
+        geometry.push_str(r#"<Array as="points">"#);
+        for [x, y] in e.bend.iter().chain(&e.trace.via) {
+            write!(geometry, r#"<mxPoint x="{x}" y="{y}"/>"#).unwrap();
+        }
+        geometry.push_str("</Array>");
+    }
+    geometry
 }
 
 /// Uncompressed, editable, multipage .drawio XML. Metadata belongs on a
@@ -135,27 +195,14 @@ pub fn drawio(project: &Project) -> String {
             ).unwrap();
         }
         for e in &page.links {
-            let route = match e.route {
-                Route::Direct => "edgeStyle=none;",
-                Route::Curve => "curved=1;",
-                Route::Orthogonal => "edgeStyle=orthogonalEdgeStyle;",
-            };
-            let arrows = match e.arrows {
-                Arrows::Both => "startArrow=classic;endArrow=classic;",
-                Arrows::Forward => "endArrow=classic;",
-                Arrows::None => "endArrow=none;",
-            };
-            let exit = port_style("exit", e.from_port);
-            let entry = port_style("entry", e.to_port);
-            let bend = e
-                .bend
-                .map(|[x, y]| format!(r#"<Array as="points"><mxPoint x="{x}" y="{y}"/></Array>"#))
-                .unwrap_or_default();
+            let style = edge_style(e);
+            let points = edge_points(e);
+            let kind = e.kind.name();
             writeln!(
                 out,
-                r#"        <UserObject id="{}" label="{}" tsColor="{}" note="{}">
-          <mxCell edge="1" parent="1" source="{}" target="{}" style="{route}{arrows}{exit}{entry}{}html=0;strokeColor={};">
-            <mxGeometry relative="1" as="geometry">{bend}</mxGeometry>
+                r#"        <UserObject id="{}" label="{}" tsLinkKind="{kind}" tsColor="{}" note="{}">
+          <mxCell edge="1" parent="1" source="{}" target="{}" style="{style}{}html=0;strokeColor={};">
+            <mxGeometry relative="1" as="geometry">{points}</mxGeometry>
           </mxCell>
         </UserObject>"#,
                 e.id, xml(&e.label), e.color, xml(&e.note), e.from, e.to,
