@@ -206,15 +206,22 @@ impl Desk {
                 Some(Ok(paths)) => paths,
             };
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(
+                let width = ((ui.available_width() - 8.) * 0.5).clamp(98., 151.);
+                skin::option(
+                    ui,
+                    width,
                     &mut self.report.changed_only,
                     false,
-                    format!("All files ({})", paths.len()),
+                    &format!("All files ({})", paths.len()),
+                    true,
                 );
-                ui.selectable_value(
+                skin::option(
+                    ui,
+                    width,
                     &mut self.report.changed_only,
                     true,
-                    format!("Changed ({})", run.files.len()),
+                    &format!("Changed ({})", run.files.len()),
+                    true,
                 );
             });
             for path in paths {
@@ -326,7 +333,7 @@ impl Desk {
         }
         if let Some(docs) = &run.documents {
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut self.report.raw_markdown, "Raw Markdown");
+                skin::switch(ui, 166., "Raw Markdown", &mut self.report.raw_markdown);
                 if ui.small_button("Copy documents").clicked() {
                     ui.ctx().copy_text(
                         docs.sections()
@@ -394,16 +401,25 @@ impl Desk {
             ),
         );
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.;
-            ui.selectable_value(&mut self.report.tab, Tab::All, "Overview");
+            ui.spacing_mut().item_spacing = vec2(3., 4.);
+            let mut tabs = vec![(Tab::All, "Overview")];
             if let Some(docs) = &run.documents {
                 for (i, (title, _)) in docs.sections().into_iter().enumerate() {
-                    ui.selectable_value(&mut self.report.tab, Tab::Section(i), title);
+                    tabs.push((Tab::Section(i), title));
                 }
             }
-            ui.selectable_value(&mut self.report.tab, Tab::Design, "Diagram");
+            tabs.push((Tab::Design, "Diagram"));
             if run.phase == Phase::Complete {
-                ui.selectable_value(&mut self.report.tab, Tab::Files, "Files");
+                tabs.push((Tab::Files, "Files"));
+            }
+            // Keep the entire document strip readable on narrow windows.
+            // Balance two rows instead of wrapping the last tab on its own.
+            let row = ui.available_width() + 3.;
+            let room = ((row / 104.).floor() as usize).max(1);
+            let cols = tabs.len().div_ceil(tabs.len().div_ceil(room));
+            let width = (row / cols as f32 - 3.).floor().min(171.);
+            for (tab, label) in tabs {
+                skin::option(ui, width, &mut self.report.tab, tab, label, true);
             }
         });
         close
