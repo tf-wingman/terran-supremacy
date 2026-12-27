@@ -32,18 +32,23 @@ impl Task {
 
     fn step(&mut self, page: &Diagram, direction: Vec2) {
         match self {
-            Self::Grid { ship, step, .. } => {
+            Self::Grid { ship, step, origin } => {
                 // Preserve the untouched coordinate on imported off-grid ships.
-                let axis = |x: f32, d: f32| {
+                let axis = |x: f32, d: f32, i: usize| {
                     if d == 0. {
                         x
                     } else {
-                        ((x / CELL).round() * CELL + d.signum() * *step)
-                            .clamp(-1_000_000., 1_000_000.)
+                        let next = ((x / CELL).round() * CELL + d.signum() * *step)
+                            .clamp(-1_000_000., 1_000_000.);
+                        // Returning to the starting cell also restores the
+                        // sub-cell offset of an imported or free-placed ship.
+                        origin
+                            .filter(|pos| (pos[i] / CELL).round() * CELL == next)
+                            .map_or(next, |pos| pos[i])
                     }
                 };
-                ship.x = axis(ship.x, direction.x);
-                ship.y = axis(ship.y, direction.y);
+                ship.x = axis(ship.x, direction.x, 0);
+                ship.y = axis(ship.y, direction.y, 1);
             }
             Self::Link(e) => {
                 if let Some(node) = page.node(e.to)
@@ -430,6 +435,13 @@ mod tests {
         assert_eq!(d.book.page(), &original);
         d.order_command(Back);
         assert!(!d.ordering() && !d.book.can_undo());
+        d.start_move();
+        for dir in [Vec2::RIGHT, Vec2::UP, Vec2::LEFT, Vec2::DOWN] {
+            d.order_command(Step(dir));
+        }
+        d.order_command(Activate);
+        assert_eq!(d.book.page(), &original);
+        assert!(!d.book.can_undo());
         d.start_move();
         for action in [
             Next,
