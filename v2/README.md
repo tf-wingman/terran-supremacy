@@ -86,6 +86,10 @@ The built-in preview serves a root `index.html` on a separate loopback port. Use
 - **Saved** on the ribbon indicates that the host has acknowledged changes. Independent edits can merge automatically. For a conflict, click the status and choose **Keep local copies** when offered. This preserves the host originals and copies changed projects with new IDs. Otherwise export each edited project as JSON before discarding unsaved changes.
 - **Ctrl+O** imports project JSON or compatible draw.io XML, including compressed pages, up to 8 MiB. Each import gets new IDs. **Ctrl+S** exports a multi-page draw.io file. Project operations also exports project JSON, Markdown and an SVG of the active diagram. Use JSON to preserve all Terran-specific data. Diagrams and source ZIPs are separate exports.
 
+### Import a collection of diagrams
+
+Run `cargo run --locked -p station --example assemble -- "My project" DIAGRAMS/*/*.drawio.svg > project.json` from `v2/` and open the result with **Ctrl+O**. Supply editable SVGs with embedded draw.io models, or use `.drawio` files. The first page in filename order becomes the master. The command validates the assembled project and writes the inventory count for each page to stderr. It leaves the live library untouched.
+
 ## Verification
 
 ```sh
