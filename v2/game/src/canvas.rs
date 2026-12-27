@@ -560,12 +560,32 @@ impl View {
             .map(|q| self.at(q.into()))
             .collect()
     }
-    fn projection(&self, d: &Diagram) -> RefMut<'_, Projection> {
-        // Live drags can move geometry between saved revisions. Only the
-        // visible inputs belong in this fingerprint, never the note bodies.
+    // Live drags and controller previews can move geometry between saved
+    // revisions. Sharing routes depends only on these inputs.
+    fn route_stamp(&self, d: &Diagram) -> u64 {
         let mut graph = DefaultHasher::new();
-        let mut screen = DefaultHasher::new();
         (d.id, self.flat).hash(&mut graph);
+        for n in &d.nodes {
+            (n.id, n.kind as u8).hash(&mut graph);
+            [n.x, n.y, n.w, n.h].map(f32::to_bits).hash(&mut graph);
+        }
+        for e in &d.links {
+            (e.id, e.from, e.to, e.from_port, e.to_port, e.route as u8).hash(&mut graph);
+            e.bend.map(|b| b.map(f32::to_bits)).hash(&mut graph);
+            e.trace.start.map(|b| b.map(f32::to_bits)).hash(&mut graph);
+            e.trace.end.map(|b| b.map(f32::to_bits)).hash(&mut graph);
+            e.trace.via.len().hash(&mut graph);
+            for p in &e.trace.via {
+                p.map(f32::to_bits).hash(&mut graph);
+            }
+        }
+        graph.finish()
+    }
+    fn routes(&self, d: &Diagram) -> Vec<Vec<[f32; 2]>> {
+        d.links.iter().map(|e| self.path(d, e)).collect()
+    }
+    fn projection(&self, d: &Diagram) -> RefMut<'_, Projection> {
+        let mut screen = DefaultHasher::new();
         (d.locked, self.labels).hash(&mut screen);
         let origin = self.at(Pos2::ZERO);
         [
@@ -578,19 +598,9 @@ impl View {
         .map(f32::to_bits)
         .hash(&mut screen);
         for n in &d.nodes {
-            (n.id, n.kind as u8).hash(&mut graph);
-            [n.x, n.y, n.w, n.h].map(f32::to_bits).hash(&mut graph);
             (n.locked, &n.label, &n.stack, n.detail).hash(&mut screen);
         }
         for e in &d.links {
-            (e.id, e.from, e.to, e.from_port, e.to_port, e.route as u8).hash(&mut graph);
-            e.bend.map(|b| b.map(f32::to_bits)).hash(&mut graph);
-            e.trace.start.map(|b| b.map(f32::to_bits)).hash(&mut graph);
-            e.trace.end.map(|b| b.map(f32::to_bits)).hash(&mut graph);
-            e.trace.via.len().hash(&mut graph);
-            for p in &e.trace.via {
-                p.map(f32::to_bits).hash(&mut graph);
-            }
             (
                 e.locked,
                 &e.label,
@@ -600,10 +610,10 @@ impl View {
                 .hash(&mut screen);
         }
         let mut view = self.cache.0.borrow_mut();
-        let stamp = (graph.finish(), screen.finish());
+        let stamp = (self.route_stamp(d), screen.finish());
         // Pan, zoom, label changes and locks never rerun obstacle routing.
         if view.stamp.is_none_or(|last| last.0 != stamp.0) {
-            view.world = d.links.iter().map(|e| self.path(d, e)).collect();
+            view.world = self.routes(d);
         }
         if view.stamp != Some(stamp) {
             view.paths = view
@@ -653,10 +663,19 @@ impl View {
         let cache = self.cache.0.borrow();
         f(&cache.paths, &cache.tags, cache.preview)
     }
-    /// Reproject the active diagram onto a second surface without rerunning
-    /// the obstacle router or rounding through the main camera's pixels.
+    /// Reuse world paths on secondary surfaces when the graph matches.
+    /// A chart of a different revision must never evict the active preview.
     pub fn with_world_paths<R>(&self, d: &Diagram, draw: impl FnOnce(&[Vec<[f32; 2]>]) -> R) -> R {
-        draw(&self.projection(d).world)
+        let cache = self.cache.0.borrow();
+        if cache
+            .stamp
+            .is_some_and(|(stamp, _)| stamp == self.route_stamp(d))
+        {
+            draw(&cache.world)
+        } else {
+            drop(cache);
+            draw(&self.routes(d))
+        }
     }
     /// Visible area of node and link captions covered by a proposed overlay,
     /// in square screen points. Exclude transient notes so a hovering
@@ -1475,6 +1494,30 @@ mod tests {
             }
         }
         assert_eq!(d.links, [e]);
+    }
+
+    #[test]
+    fn a_radar_read_of_the_saved_page_keeps_the_live_move_and_tags_intact() {
+        let view = View {
+            area: Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.)),
+            ..Default::default()
+        };
+        let saved = station::examples::atlas().diagrams.remove(0);
+        let mut preview = saved.clone();
+        let source = preview.links[0].from;
+        let ship = preview.nodes.iter_mut().find(|n| n.id == source).unwrap();
+        ship.y += 192.;
+        let tag = (source, view.rect(ship));
+        view.projection(&preview).tags.push(tag);
+        let stored = view.path(&saved, &saved.links[0]);
+        assert_ne!(stored, view.path(&preview, &preview.links[0]));
+        view.with_world_paths(&saved, |paths| assert_eq!(paths[0], stored));
+        view.drawn_geometry(|paths, tags, _| {
+            assert_eq!(paths[0], view.route(&preview, &preview.links[0]));
+            assert_eq!(tags, [tag]);
+        });
+        let cached = view.cache.0.borrow().world.as_ptr();
+        view.with_world_paths(&preview, |paths| assert_eq!(paths.as_ptr(), cached));
     }
 
     #[test]
