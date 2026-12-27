@@ -76,10 +76,10 @@ fn follow(guide: Vec<Point>, route: Route) -> Vec<Point> {
     points
 }
 
-fn blocked(d: &Diagram, a: &Node, b: &Node, run: &[Point]) -> bool {
-    d.nodes.iter().any(|n| {
-        n.id != a.id && n.id != b.id && obstacle(n) && ports::crosses(Bounds::around(n), run)
-    })
+fn blocked(d: &Diagram, a: &Node, b: &Node, run: &[Point], bounds: fn(&Node) -> Bounds) -> bool {
+    d.nodes
+        .iter()
+        .any(|n| n.id != a.id && n.id != b.id && obstacle(n) && ports::crosses(bounds(n), run))
 }
 
 // Drop redundant collinear port leads, but keep a visible anchor on an
@@ -102,19 +102,27 @@ fn simplify(points: Vec<Point>, bend: Option<Point>) -> Vec<Point> {
 }
 
 fn pinned(d: &Diagram, a: &Node, b: &Node, edge: &Link) -> Vec<Point> {
+    use ports::Mode;
     let reverse = a.id > b.id;
     let (a, b) = if reverse { (b, a) } else { (a, b) };
     let lane = lane(d, edge);
-    let route = |style| ports::route(d, edge, a, b, lane, style);
-    let mut run = simplify(follow(route(Route::Direct), Route::Direct), edge.bend);
+    let route = |mode| ports::route(d, edge, a, b, lane, mode);
+    let mut run = simplify(follow(route(Mode::Original), Route::Direct), edge.bend);
     // A diagonal around a port may have to double back on its own lead.
     // Keep the same pins, manually positioned bend and draft lane, but
     // try the orthogonal router's wider channels when a heading is unsafe.
     if run.windows(3).any(|p| {
         (p[1][0] - p[0][0]) * (p[2][0] - p[1][0]) + (p[1][1] - p[0][1]) * (p[2][1] - p[1][1]) < 0.
-    }) || blocked(d, a, b, &run)
+    }) || blocked(d, a, b, &run, Bounds::around)
     {
-        run = simplify(route(Route::Orthogonal), edge.bend);
+        run = simplify(route(Mode::Detour), edge.bend);
+        let hits_hull = |p: &[Point]| blocked(d, a, b, p, |n| Bounds::hull(n, 0.));
+        if hits_hull(&run) {
+            let tight = simplify(route(Mode::Tight), edge.bend);
+            if !hits_hull(&tight) {
+                run = tight;
+            }
+        }
     }
     if reverse {
         run.reverse();
@@ -140,7 +148,7 @@ fn free(d: &Diagram, a: &Node, b: &Node, lane: f32) -> Vec<Point> {
         t[axis] = s[axis];
     }
     let mut run = orbital_span(s, t);
-    if blocked(d, a, b, &run) {
+    if blocked(d, a, b, &run, Bounds::around) {
         // Reuse the clearance channels for orthogonal links, which also
         // account for captions and reserve separate lanes for return traffic.
         run = elbow(d, a, b, None, lane);
@@ -281,6 +289,24 @@ mod tests {
             if let Some(b) = bend {
                 assert!(run.contains(&b));
             }
+        }
+    }
+
+    #[test]
+    fn short_port_leads_make_room_in_narrow_passages() {
+        let mut d = Diagram::new("Narrow");
+        d.nodes = vec![
+            Node::new(Kind::Server, 0., 0.),
+            Node::new(Kind::Worker, -350., -180.),
+            Node::new(Kind::Worker, -175., -90.),
+        ];
+        let mut e = Link::new(d.nodes[0].id, d.nodes[1].id);
+        e.from_port = Some(crate::Port::Left);
+        e.to_port = Some(crate::Port::Bottom);
+        let run = orbital_path(&d, &e);
+        check(&run);
+        for n in &d.nodes {
+            assert!(!ports::crosses(Bounds::hull(n, 0.), &run), "{run:?}");
         }
     }
 }

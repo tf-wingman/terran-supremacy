@@ -32,11 +32,17 @@ fn normal(port: Port) -> (usize, f32) {
     }
 }
 
-fn dock(node: &Node, port: Port, other: &Node) -> [Point; 2] {
+fn dock(node: &Node, port: Port, other: &Node, tight: bool) -> [Point; 2] {
     let (axis, sign) = normal(port);
     let mut anchor = [node.x, node.y];
     anchor[axis] += sign * [node.w, node.h][axis] * 0.5;
-    let mut lead = if port == Port::Bottom { 72. } else { 30. };
+    let mut lead = if tight {
+        8.
+    } else if port == Port::Bottom {
+        72.
+    } else {
+        30.
+    };
     let center = [other.x, other.y];
     let half = [other.w * 0.5, other.h * 0.5];
     if (anchor[1 - axis] - center[1 - axis]).abs() <= half[1 - axis] {
@@ -235,14 +241,34 @@ fn parallel_bend(guide: &[Point], obstacles: &[Bounds], lane: f32) -> Option<Poi
     best
 }
 
+/// The last two passes are orbital fallbacks for pinned spans. A narrowing
+/// between ships can fit the bridge even when there is no room for a caption.
+pub(super) enum Mode {
+    Original,
+    Detour,
+    Tight,
+}
+
 pub(super) fn route(
     d: &Diagram,
     link: &Link,
     a: &Node,
     b: &Node,
     lane: f32,
-    style: Route,
+    mode: Mode,
 ) -> Vec<Point> {
+    let style = match mode {
+        Mode::Original => link.route,
+        _ => Route::Orthogonal,
+    };
+    let tight = matches!(mode, Mode::Tight);
+    let bounds = |n: &Node| {
+        if tight {
+            Bounds::hull(n, 4.)
+        } else {
+            Bounds::around(n)
+        }
+    };
     let (pa, pb) = if a.id == link.from {
         (link.from_port, link.to_port)
     } else {
@@ -250,15 +276,15 @@ pub(super) fn route(
     };
     let pa = pa.unwrap_or_else(|| facing(a, link.bend.unwrap_or([b.x, b.y])));
     let pb = pb.unwrap_or_else(|| facing(b, link.bend.unwrap_or([a.x, a.y])));
-    let start = dock(a, pa, b);
-    let end = dock(b, pb, a);
-    let mut obstacles = vec![Bounds::around(a), Bounds::around(b)];
+    let start = dock(a, pa, b, tight);
+    let end = dock(b, pb, a, tight);
+    let mut obstacles = vec![bounds(a), bounds(b)];
     if style == Route::Orthogonal {
         obstacles.extend(
             d.nodes
                 .iter()
                 .filter(|n| n.id != a.id && n.id != b.id && super::obstacle(n))
-                .map(Bounds::around),
+                .map(bounds),
         );
     }
     let [s, t] = [start[1], end[1]];

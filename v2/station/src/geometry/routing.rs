@@ -109,13 +109,18 @@ struct Bounds {
     bottom: f32,
 }
 impl Bounds {
-    fn around(n: &Node) -> Self {
+    fn hull(n: &Node, padding: f32) -> Self {
         Self {
-            left: n.x - n.w * 0.5 - 16.,
-            right: n.x + n.w * 0.5 + 16.,
-            top: n.y - n.h * 0.5 - 16.,
-            bottom: n.y + n.h * 0.5 + 16. + super::CAPTION,
+            left: n.x - n.w * 0.5 - padding,
+            right: n.x + n.w * 0.5 + padding,
+            top: n.y - n.h * 0.5 - padding,
+            bottom: n.y + n.h * 0.5 + padding,
         }
+    }
+    fn around(n: &Node) -> Self {
+        let mut bounds = Self::hull(n, 16.);
+        bounds.bottom += super::CAPTION;
+        bounds
     }
     fn include(&mut self, b: Self) {
         self.left = self.left.min(b.left);
@@ -303,7 +308,7 @@ pub fn path(diagram: &Diagram, edge: &Link) -> Vec<[f32; 2]> {
         return points;
     }
     if edge.from_port.is_some() || edge.to_port.is_some() {
-        let mut points = ports::route(diagram, edge, a, b, lane, edge.route);
+        let mut points = ports::route(diagram, edge, a, b, lane, ports::Mode::Original);
         if reverse {
             points.reverse();
         }
