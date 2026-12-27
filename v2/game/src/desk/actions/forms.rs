@@ -6,6 +6,12 @@ use super::*;
 use editor::icons::{Icon, icon_button};
 
 impl Dialog {
+    // The deck binds Cross to Enter. Keep destructive and approval dialogs
+    // on their own explicit controls.
+    pub(in crate::desk) fn uses_deck(self) -> bool {
+        matches!(self, Self::Inventory | Self::Name(_))
+    }
+
     fn icon(self) -> Icon {
         match self {
             Self::Name(Name::NewProject | Name::Project) => Icon::Folder,
@@ -177,12 +183,22 @@ impl Desk {
             }
         }
         let create = matches!(n, Name::NewPage | Name::NewProject | Name::Detail(_));
-        if ui.button(if create { "Create" } else { "Save" }).clicked()
-            || response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
-        {
+        let submit = ui
+            .horizontal_wrapped(|ui| {
+                let save = ui.button(if create { "Create" } else { "Save" });
+                if self.pad_active {
+                    ui.colored_label(skin::ICE, "Cross to confirm   ·   Triangle to type");
+                }
+                save.clicked()
+            })
+            .inner;
+        if submit || response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
             match self.name(n) {
                 Ok(()) => return true,
-                Err(e) => self.form_error = e,
+                Err(e) => {
+                    self.form_error = e;
+                    response.request_focus();
+                }
             }
         }
         false
@@ -302,8 +318,7 @@ fn volume_slider(ui: &mut Ui, name: &str, value: &mut f32) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn ordinary_laptop_height_keeps_plan_action_visible() {
+    fn context() -> Context {
         let ctx = Context::default();
         let mut fonts = FontDefinitions::default();
         fonts.families.insert(
@@ -311,6 +326,52 @@ mod tests {
             fonts.families[&FontFamily::Proportional].clone(),
         );
         ctx.set_fonts(fonts);
+        ctx
+    }
+
+    #[test]
+    fn a_name_accepts_the_deck_enter_key_even_after_an_empty_attempt() {
+        let ctx = context();
+        let mut desk = Desk {
+            pad_active: true,
+            ..Default::default()
+        };
+        desk.dialog(Dialog::Name(Name::NewPage));
+        assert!(desk.dialog.is_some_and(Dialog::uses_deck));
+        for dialog in [
+            Dialog::Delete(true),
+            Dialog::Discard,
+            Dialog::Plan,
+            Dialog::Report(desk.book.page().id),
+        ] {
+            assert!(!dialog.uses_deck());
+        }
+        let frame = |d: &mut Desk, enter: bool| {
+            let mut input = RawInput::default();
+            if enter {
+                input.events.extend([true, false].map(|pressed| Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }));
+            }
+            let _ = ctx.run(input, |ctx| d.dialogs(ctx));
+        };
+        frame(&mut desk, false);
+        frame(&mut desk, true);
+        assert!(!desk.form_error.is_empty());
+        assert!(ctx.memory(|m| m.has_focus(Id::new("name field"))));
+        desk.field = "Listening post".into();
+        frame(&mut desk, true);
+        assert!(desk.dialog.is_none());
+        assert_eq!(desk.book.page().name, "Listening post");
+    }
+
+    #[test]
+    fn ordinary_laptop_height_keeps_plan_action_visible() {
+        let ctx = context();
         let mut desk = Desk::default();
         desk.new_plan();
         desk.review.direction = "Check this requirement.\n".repeat(80);
