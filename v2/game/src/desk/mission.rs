@@ -22,7 +22,7 @@ impl Log {
         for n in d
             .nodes
             .iter()
-            .filter(|n| !matches!(n.kind, Kind::Note | Kind::Text))
+            .filter(|n| !n.kind.backdrop() && !matches!(n.kind, Kind::Note | Kind::Text))
         {
             systems += 1;
             if n.note.trim().is_empty() {

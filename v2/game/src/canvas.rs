@@ -3,6 +3,7 @@ mod construction;
 mod docks;
 mod draft;
 mod operations;
+mod structures;
 mod targeting;
 mod tender;
 
@@ -645,7 +646,7 @@ impl View {
     pub fn hit(&self, d: &Diagram, pt: Pos2) -> Option<Key> {
         // Resize and connection handles have priority over nearby labels.
         for n in d.nodes.iter().rev() {
-            if self.rect(n).expand(6.).contains(pt) {
+            if structures::hit(n, self.rect(n), pt, true) {
                 return Some(n.id);
             }
         }
@@ -664,7 +665,11 @@ impl View {
                 return Some(e.id);
             }
         }
-        None
+        d.nodes
+            .iter()
+            .rev()
+            .find(|n| structures::hit(n, self.rect(n), pt, false))
+            .map(|n| n.id)
     }
     fn node_caption(&self, p: &Painter, n: &Node, locked: bool, size: f32) -> Option<Caption> {
         let show = self.labels && self.scale >= 0.28 && !matches!(n.kind, Kind::Text | Kind::Note);
@@ -834,10 +839,28 @@ impl View {
         } else {
             self.area.shrink(3.)
         };
-        let mut occupied: Vec<_> = d.nodes.iter().map(|n| self.rect(n).expand(6.)).collect();
+        let mut occupied: Vec<_> = d
+            .nodes
+            .iter()
+            .map(|n| {
+                let r = self.rect(n);
+                if n.kind.backdrop() || n.kind == Kind::Lifeline {
+                    structures::header(n, r)
+                } else {
+                    r
+                }
+            })
+            .map(|r| r.expand(6.))
+            .collect();
         let mut captions = HashMap::new();
         for n in &d.nodes {
             let r = self.rect(n);
+            if structures::special(n.kind) {
+                if self.area.intersects(r) {
+                    self.foundation(p, n, color(n.color));
+                }
+                continue;
+            }
             if !self.flat && n.kind.ship() {
                 hulls
                     .entry(n.id)
@@ -977,7 +1000,11 @@ impl View {
                 continue;
             }
             let ship = hulls.get(&n.id);
-            if let Some(&(_, frame)) = ship {
+            if structures::special(n.kind) {
+                if let Some(caption) = self.structure(p, art, n, c, locked) {
+                    tags.push((n.id, caption));
+                }
+            } else if let Some(&(_, frame)) = ship {
                 let offset = if self.motion {
                     (t * 1.34 + i as f32 * 2.7).sin() * (r.height() * 0.025).min(2.)
                 } else {

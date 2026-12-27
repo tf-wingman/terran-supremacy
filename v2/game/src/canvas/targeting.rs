@@ -175,7 +175,7 @@ pub(super) fn lock_on(p: &Painter, r: Rect, tint: Color32, time: f32, acquisitio
     line(p, at(index, -2.), at(index, 5.), FG, 1.55);
 }
 
-fn cut_corners(r: Rect, cut: f32) -> Vec<Pos2> {
+pub(super) fn cut_corners(r: Rect, cut: f32) -> Vec<Pos2> {
     vec![
         r.min + vec2(cut, 0.),
         r.right_top(),
