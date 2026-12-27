@@ -3,6 +3,8 @@ pub mod examples;
 pub mod fleet;
 pub mod geometry;
 pub mod interchange;
+mod notation;
+pub use notation::{Cardinality, LinkKind, Trace};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 pub use uuid::Uuid as Id;
@@ -141,6 +143,13 @@ pub struct Link {
     pub note: String,
     pub route: Route,
     pub arrows: Arrows,
+    #[serde(default, skip_serializing_if = "LinkKind::is_bridge")]
+    pub kind: LinkKind,
+    /// Source and destination multiplicities, in that order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cardinality: Option<[Cardinality; 2]>,
+    #[serde(default, skip_serializing_if = "Trace::is_empty")]
+    pub trace: Trace,
     pub color: u8,
     pub locked: bool,
     pub bend: Option<[f32; 2]>,
@@ -157,6 +166,9 @@ impl Link {
             note: String::new(),
             route: Route::Direct,
             arrows: Arrows::Forward,
+            kind: LinkKind::Bridge,
+            cardinality: None,
+            trace: Trace::default(),
             color: 0,
             locked: false,
             bend: None,
@@ -310,7 +322,7 @@ impl Library {
                 }
                 for e in &d.links {
                     if !fresh(e.id)
-                        || e.from == e.to
+                        || !e.valid_notation()
                         || !nodes.contains(&e.from)
                         || !nodes.contains(&e.to)
                         || e.label.len() > 512

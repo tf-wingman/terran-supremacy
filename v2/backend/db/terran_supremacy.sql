@@ -120,8 +120,17 @@ CREATE TABLE design.link (
         ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY (diagram_id, target_node_id) REFERENCES design.node(diagram_id, id)
         ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
-    CHECK (source_node_id <> target_node_id),
-    CHECK ((bend_x IS NULL) = (bend_y IS NULL)),
+    link_kind text NOT NULL DEFAULT 'Bridge'
+        CHECK (link_kind IN ('Bridge', 'Signal', 'Reference', 'Relationship', 'Message', 'Reply')),
+    cardinality text[],
+    trace jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(trace) = 'object'),
+    CONSTRAINT link_multiplicity CHECK (
+        (link_kind <> 'Relationship' AND cardinality IS NULL)
+        OR (link_kind = 'Relationship' AND arrows = 'None' AND cardinality IS NOT NULL
+            AND array_ndims(cardinality) = 1 AND cardinality(cardinality) = 2
+            AND cardinality <@ ARRAY['One', 'Optional', 'Many', 'OneOrMore'])
+    ),
+    CONSTRAINT link_bend_pair CHECK ((bend_x IS NULL) = (bend_y IS NULL)),
     UNIQUE (diagram_id, ordinal) DEFERRABLE INITIALLY DEFERRED
 );
 

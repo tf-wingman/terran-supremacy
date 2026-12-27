@@ -197,3 +197,32 @@ async fn database_rejects_invalid_references(pool: PgPool) -> Result<()> {
     assert_eq!(load(&mut db).await?, library);
     Ok(())
 }
+
+#[sqlx::test]
+#[ignore = "requires PostgreSQL 18 DATABASE_URL with CREATEDB"]
+async fn loop_geometry_and_relationships_survive_updates(pool: PgPool) -> Result<()> {
+    use station::{Cardinality, LinkKind};
+    let mut library = example();
+    let d = &mut library.projects[0].diagrams[0];
+    let mut link = Link::new(d.nodes[0].id, d.nodes[0].id);
+    link.set_kind(LinkKind::Relationship);
+    link.trace.start = Some([0.2, 0.]);
+    link.trace.end = Some([0.8, 0.]);
+    link.trace.via = vec![[18., -440.], [38., -440.]];
+    link.trace.label = Some([3., -5.]);
+    d.links.push(link);
+    seed(&pool, &library).await?;
+    let mut db = pool.acquire().await?;
+    assert_eq!(load(&mut db).await?, library);
+    for kind in LinkKind::ALL.into_iter().rev() {
+        let link = library.projects[0].diagrams[0].links.last_mut().unwrap();
+        link.set_kind(kind);
+        if kind == LinkKind::Relationship {
+            link.cardinality = Some([Cardinality::Optional, Cardinality::OneOrMore]);
+        }
+        link.trace.via[0][0] += 1.;
+        library.revision = save(&mut db, &library).await?;
+        assert_eq!(load(&mut db).await?, library);
+    }
+    Ok(())
+}
