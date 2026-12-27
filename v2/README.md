@@ -51,11 +51,13 @@ For a partial assignment, Shift-click the relevant items and request a plan for 
 
 **F1** opens the in-game manual. **Q** opens quick orders and a right-click brings up actions at the pointer. Drag from a ship's port to another ship to route automatically, or drop on a specific port to pin that end. A ship can link to a detail diagram through **E**. Use **Ctrl+Shift+N** for a new project and **Ctrl+N** to add a diagram.
 
+When **Snap to grid** is on, a new ship lines up with nearby centers and edges. Green guides show the row and column before you release it. For example, drop a queue directly below Storefront and pull a bridge from the lower port to make a straight route. Turn snapping off in **View and sound** for free placement.
+
 Use **WASD** or Space and drag to pan. The wheel zooms toward the pointer. **Z** focuses the selection or returns to the previous view. At high zoom, select a ship and click a destination marker to travel along its bridge. **F** fits the diagram. **F10** hides the HUD. An active microphone keeps its stop button.
 
 With a PlayStation controller, move the cursor with the left stick and pan or scroll with the right. Cross selects or drags, Circle backs out, Square opens actions and Triangle opens tools or the text keyboard. Use the D-pad to hop between ships, L1/R1 for diagrams, L2/R2 for zoom, L3 for fit, R3 for dictation, Share/Create for Emma and Options for the command deck.
 
-The gear opens the sky and sound controls. Orbital Dawn starts at 66% music with effects at 55%. The mix ducks for speech. Desktop preferences live under `$XDG_CONFIG_HOME/terran-supremacy/v2/settings.json` or `~/.config/terran-supremacy/v2/settings.json`. Browsers store these choices per origin. Neither preference store enables a microphone.
+The gear opens **View and sound**. Switch between *Orbital Dawn* and *Voyage* without interrupting the map. The default mix plays *Orbital Dawn* at 66% with effects at 55%. Engine sounds follow camera movement across the stereo field. Music and effects fade down for speech. Desktop preferences live under `$XDG_CONFIG_HOME/terran-supremacy/v2/settings.json` or `~/.config/terran-supremacy/v2/settings.json`. Browsers store these choices per origin. Neither preference store enables a microphone.
 
 ## Emma and local agents
 
@@ -69,7 +71,9 @@ The map works offline with the local host. Voice, web research and generation se
 | Emma, dictation and search | Set `OPENAI_API_KEY` for the host or use `[ai.openai]` and `api_key` in the repository root's ignored `.env.toml`. The host also checks `.env.toml.example` as a local fallback. Keep both private. |
 | Emma preview tests | Put `agent-browser` on the host's path and install `/usr/bin/chromium`. |
 
-Click Emma's portrait for text chat. **F4** starts or stops live conversation. **F3** transcribes speech without agent actions. The microphone starts off. Try “Show me the connections to Orders API,” “Switch to Gravastar and set Orbital Dawn to 70 percent,” or “Ask Codex to plan the selected items.” Emma can operate the map, search public sources, coordinate assignments, read published code and interact with an isolated local preview. She cannot approve a build. See [Voice and Captain Emma](notes/realtime.md) for data flow and transport details.
+Click Emma’s portrait for text chat. Close the panel to keep drawing. **New reply** appears on her nameplate when she answers. **F4** starts live conversation. Press it again to stop the mic and continue typing. Choose **End session** in the panel to disconnect. **F3** transcribes speech without agent actions. The microphone starts off.
+
+Try “Show me the connections to Orders API,” “Switch to Gravastar and set Orbital Dawn to 70 percent,” or “Ask Codex to plan the selected items.” Emma can operate the map, search public sources, coordinate assignments, read published code and interact with an isolated local preview. She cannot approve a build. See [Voice and Captain Emma](notes/realtime.md) for data flow and transport details.
 
 Each planning or implementation turn uses a fresh local CLI session. It receives the locked design, direction and current project source. The host validates the returned data and publishes approved files in a new read-only release. Workers have no shell or direct workspace access. A release is limited to 256 source files, 128 KiB per file and 512 KiB total. **Source ready** means the files were published. Run the acceptance checks to verify behavior.
 
