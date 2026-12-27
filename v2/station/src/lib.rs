@@ -25,9 +25,20 @@ pub enum Kind {
     Decision,
     Text,
     Note,
+    Process,
+    Gateway,
+    Model,
+    Bucket,
+    Wallet,
+    Success,
+    Failure,
+    Table,
+    Lifeline,
+    Frame,
+    Phase,
 }
 impl Kind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 25] = [
         Self::User,
         Self::App,
         Self::Server,
@@ -42,7 +53,33 @@ impl Kind {
         Self::Decision,
         Self::Text,
         Self::Note,
+        Self::Process,
+        Self::Gateway,
+        Self::Model,
+        Self::Bucket,
+        Self::Wallet,
+        Self::Success,
+        Self::Failure,
+        Self::Table,
+        Self::Lifeline,
+        Self::Frame,
+        Self::Phase,
     ];
+    pub fn backdrop(self) -> bool {
+        matches!(self, Self::Frame | Self::Phase)
+    }
+    pub fn ship(self) -> bool {
+        !matches!(
+            self,
+            Self::Rectangle
+                | Self::Ellipse
+                | Self::Decision
+                | Self::Text
+                | Self::Note
+                | Self::Frame
+                | Self::Phase
+        )
+    }
     pub fn name(self) -> &'static str {
         match self {
             Self::User => "User",
@@ -59,6 +96,17 @@ impl Kind {
             Self::Decision => "Decision",
             Self::Text => "Text",
             Self::Note => "Note",
+            Self::Process => "Process",
+            Self::Gateway => "Gateway",
+            Self::Model => "Model",
+            Self::Bucket => "Bucket",
+            Self::Wallet => "Wallet",
+            Self::Success => "Success",
+            Self::Failure => "Failure",
+            Self::Table => "Table",
+            Self::Lifeline => "Lifeline",
+            Self::Frame => "Frame",
+            Self::Phase => "Phase",
         }
     }
 }
@@ -85,6 +133,10 @@ impl Node {
             Kind::Note => (186., 110.),
             Kind::Text => (145., 48.),
             Kind::Server => (158., 110.),
+            Kind::Table => (260., 184.),
+            Kind::Frame => (520., 300.),
+            Kind::Phase => (640., 36.),
+            Kind::Lifeline => (172., 480.),
             _ => (128., 94.),
         };
         Self {

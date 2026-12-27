@@ -112,7 +112,7 @@ fn silhouette(out: &mut String, n: &Node) {
         }
         Kind::App | Kind::Ellipse => writeln!(out, r#"<ellipse rx="{x}" ry="{y}"/>"#).unwrap(),
         Kind::Decision => writeln!(out, r#"<path d="M0 -{y} L{x} 0 L0 {y} L-{x} 0 Z"/>"#).unwrap(),
-        Kind::Database | Kind::Cache => {
+        Kind::Database | Kind::Cache | Kind::Bucket | Kind::Wallet => {
             let r = (y * 0.22).min(14.);
             let h = y - r;
             writeln!(
@@ -136,7 +136,16 @@ fn silhouette(out: &mut String, n: &Node) {
                 x / 100., y / 100.
             ).unwrap();
         }
-        Kind::Worker | Kind::Server | Kind::Rectangle => {
+        Kind::Worker
+        | Kind::Server
+        | Kind::Rectangle
+        | Kind::Process
+        | Kind::Success
+        | Kind::Failure
+        | Kind::Frame
+        | Kind::Phase
+        | Kind::Lifeline
+        | Kind::Table => {
             writeln!(
                 out,
                 r#"<rect x="-{x}" y="-{y}" width="{}" height="{}" rx="4"/>"#,
@@ -148,7 +157,7 @@ fn silhouette(out: &mut String, n: &Node) {
                 writeln!(out, r#"<path d="M-{dx} -{y} V{y} M{dx} -{y} V{y}"/>"#).unwrap();
             }
         }
-        Kind::External => {
+        Kind::External | Kind::Gateway | Kind::Model => {
             let inner = x * 0.72;
             writeln!(
                 out,

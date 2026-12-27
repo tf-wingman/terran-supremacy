@@ -5,7 +5,7 @@ use editor::icons::{Icon, glyph};
 use skin::*;
 
 fn system(kind: Kind) -> bool {
-    Kind::ALL[..9].contains(&kind)
+    kind.ship()
 }
 fn matches(kind: Kind, q: &str) -> bool {
     let keywords = match kind {
@@ -17,7 +17,18 @@ fn matches(kind: Kind, q: &str) -> bool {
         Kind::External => "external integration third party",
         Kind::Worker => "worker job",
         Kind::Cache => "cache redis",
-        Kind::Queue => "queue bus event",
+        Kind::Queue => "queue bus event sqs",
+        Kind::Process => "process action step flow",
+        Kind::Gateway => "gateway proxy ingress router nginx",
+        Kind::Model => "model ai registry llm inference",
+        Kind::Bucket => "bucket objects storage s3",
+        Kind::Wallet => "wallet payment credits billing",
+        Kind::Success => "success done complete outcome",
+        Kind::Failure => "failure fail error warning outcome",
+        Kind::Lifeline => "lifeline participant actor sequence",
+        Kind::Table => "table entity erd schema columns database sql",
+        Kind::Frame => "frame group container boundary",
+        Kind::Phase => "phase stage band sequence",
         _ => kind.name(),
     };
     keywords.to_ascii_lowercase().contains(q)
@@ -283,6 +294,9 @@ mod tests {
     #[test]
     fn synonyms_and_the_first_keyboard_drop_find_a_free_slot() {
         assert!(matches(Kind::Cloud, "aws"));
+        assert!(matches(Kind::Table, "erd"));
+        assert!(matches(Kind::Lifeline, "sequence"));
+        assert!(matches(Kind::Model, "llm"));
         assert!(matches(Kind::Database, "sql"));
         assert!(matches(Kind::User, "person"));
         let b = Book::new(station::examples::library());
