@@ -50,6 +50,7 @@ enum Command {
     Build(Bay),
     Link(LinkKind),
     Voice(Voice),
+    Move,
     Plan,
     More,
     Notes,
@@ -60,7 +61,8 @@ impl Command {
     fn flick(self) -> bool {
         matches!(
             self,
-            Self::Action(Act::Tool(_) | Act::Inventory | Act::Fit | Act::Detail)
+            Self::Action(Act::Inventory | Act::Fit | Act::Detail)
+                | Self::Move
                 | Self::Panel(_)
                 | Self::Ship(_)
                 | Self::Build(_)
@@ -89,7 +91,7 @@ fn slots(mode: Mode, book: &Book) -> [Slot; 8] {
         enabled,
     };
     let edit = !book.page().locked;
-    let connect = slot("Connect", Link, Action(Act::Tool(Tool::Connect)), edit);
+    let connect = slot("Connect", Link, Command::Link(LinkKind::Bridge), edit);
     match mode {
         Mode::Quick => [
             slot("Build", Plus, Command::Build(Bay::Ships), edit),
@@ -113,7 +115,12 @@ fn slots(mode: Mode, book: &Book) -> [Slot; 8] {
                     true,
                 ),
                 connect,
-                slot("Duplicate", Copy, Action(Act::Duplicate), edit),
+                slot(
+                    "Move",
+                    Hand,
+                    Command::Move,
+                    edit && node.is_some() && !locked,
+                ),
                 slot(
                     if detail { "Open detail" } else { "New detail" },
                     Page,
@@ -314,7 +321,7 @@ impl Ring {
                 self.draw_tabs(p, bay, pad);
                 if bay == Bay::Links {
                     "LINKS"
-                } else if here {
+                } else if here && !desk.pad_snap && !dial.keyboard {
                     "DEPLOY"
                 } else {
                     "BUILD"
@@ -416,7 +423,9 @@ impl Desk {
     }
 
     fn choose(&mut self, ctx: &Context, mut dial: Dial, command: Command, pad: bool) {
+        let snap = dial.keyboard || (pad && self.pad_snap);
         match command {
+            Command::Move => self.start_move(),
             Command::Action(act) => self.act(act),
             Command::Panel(panel) => self.inspect(panel),
             Command::Notes => {
@@ -436,6 +445,7 @@ impl Desk {
             }
             Command::Plan => self.new_plan(),
             Command::More => self.toggle_menu(Menu::Edit, dial.point),
+            Command::Link(kind) if snap => self.start_order(Tool::Connect, kind),
             Command::Link(kind) => {
                 self.act(Act::Tool(Tool::Connect));
                 self.gesture.connector = kind;
@@ -451,6 +461,7 @@ impl Desk {
                 self.audio.cue(Cue::Radial);
                 return;
             }
+            Command::Ship(kind) if snap => self.start_order(Tool::Place(kind), LinkKind::Bridge),
             Command::Ship(kind) if matches!(dial.mode, Mode::Build { here: true, .. }) => {
                 let node =
                     editor::gesture::placement(&self.view, &self.book, kind, dial.world, None);
@@ -739,7 +750,44 @@ mod tests {
         );
         frame(&ctx, &mut desk, &mut pad, vec![key(Key::Enter, false)]);
         assert!(!desk.wheel.open());
-        assert_eq!(desk.tool, Tool::Place(Kind::Database));
+        assert!(desk.ordering());
+        assert_eq!(desk.book.page().nodes.len(), 1);
+        assert!(desk.order_command(PadAction::Activate));
+        assert_eq!(desk.book.page().nodes[1].kind, Kind::Database);
+    }
+
+    #[test]
+    fn snap_wheel_preview_needs_a_separate_cross_to_build_move_or_link() {
+        let (ctx, mut desk, mut pad) = scene();
+        desk.pad_snap = true;
+        pad.active = true;
+        let choose = |desk: &mut Desk, pad: &mut Pad, i| {
+            desk.launch_wheel(false, desk.view.area.center());
+            pad.dial.extend([
+                DialInput::Aim(axis(i)),
+                DialInput::CommitWheel { held: false },
+            ]);
+            frame(&ctx, desk, pad, vec![]);
+            assert!(desk.ordering() && !desk.wheel.open());
+        };
+        choose(&mut desk, &mut pad, 0);
+        assert_eq!(desk.book.page().nodes.len(), 1);
+        desk.order_command(PadAction::Activate);
+        let ship = desk.book.page().nodes[1].clone();
+        assert_eq!(ship.kind, Kind::Server);
+        choose(&mut desk, &mut pad, 2);
+        desk.order_command(PadAction::Step(Vec2::RIGHT));
+        assert_eq!(desk.book.page().node(ship.id), Some(&ship));
+        desk.order_command(PadAction::Activate);
+        assert!(desk.book.page().node(ship.id).unwrap().x > ship.x);
+        choose(&mut desk, &mut pad, 1);
+        desk.order_command(PadAction::Next);
+        assert!(desk.book.page().links.is_empty());
+        desk.order_command(PadAction::Activate);
+        let edge = &desk.book.page().links[0];
+        assert_eq!(edge.kind, LinkKind::Bridge);
+        assert_eq!(edge.from, ship.id);
+        assert_eq!(edge.to, desk.book.page().nodes[0].id);
     }
 
     #[test]
