@@ -250,7 +250,7 @@ pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> 
         obstacles.extend(
             d.nodes
                 .iter()
-                .filter(|n| n.id != a.id && n.id != b.id)
+                .filter(|n| n.id != a.id && n.id != b.id && super::obstacle(n))
                 .map(Bounds::around),
         );
     }

@@ -180,6 +180,15 @@ pub enum Port {
 }
 impl Port {
     pub const ALL: [Self; 4] = [Self::Left, Self::Top, Self::Right, Self::Bottom];
+
+    pub fn fraction(self) -> [f32; 2] {
+        match self {
+            Self::Left => [0., 0.5],
+            Self::Top => [0.5, 0.],
+            Self::Right => [1., 0.5],
+            Self::Bottom => [0.5, 1.],
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -1,5 +1,10 @@
 use crate::{Diagram, Kind, Link, Node, Route};
 mod ports;
+mod trace;
+
+fn obstacle(node: &Node) -> bool {
+    !node.kind.backdrop() && node.kind != Kind::Lifeline
+}
 
 type Point = [f32; 2];
 
@@ -193,7 +198,7 @@ fn elbow(d: &Diagram, a: &Node, b: &Node, bend: Option<Point>, lane: f32) -> Vec
     let obstacles = || {
         d.nodes
             .iter()
-            .filter(|n| n.id != a.id && n.id != b.id)
+            .filter(|n| n.id != a.id && n.id != b.id && obstacle(n))
             .map(Bounds::around)
     };
     let mut blocked = false;
@@ -285,6 +290,9 @@ pub fn path(diagram: &Diagram, edge: &Link) -> Vec<[f32; 2]> {
     let reverse = from.id > to.id;
     let (a, b) = if reverse { (to, from) } else { (from, to) };
     let lane = lane(diagram, edge);
+    if let Some(points) = trace::route(from, to, edge, lane) {
+        return points;
+    }
     if edge.from_port.is_some() || edge.to_port.is_some() {
         let mut points = ports::route(diagram, edge, a, b, lane);
         if reverse {

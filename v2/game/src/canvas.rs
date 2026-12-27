@@ -566,6 +566,12 @@ impl View {
         for e in &d.links {
             (e.id, e.from, e.to, e.from_port, e.to_port, e.route as u8).hash(&mut graph);
             e.bend.map(|b| b.map(f32::to_bits)).hash(&mut graph);
+            e.trace.start.map(|b| b.map(f32::to_bits)).hash(&mut graph);
+            e.trace.end.map(|b| b.map(f32::to_bits)).hash(&mut graph);
+            e.trace.via.len().hash(&mut graph);
+            for p in &e.trace.via {
+                p.map(f32::to_bits).hash(&mut graph);
+            }
             (e.locked, &e.label).hash(&mut screen);
         }
         let mut view = self.cache.0.borrow_mut();
