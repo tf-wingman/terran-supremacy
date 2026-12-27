@@ -63,8 +63,9 @@ pub struct Pad {
     pub dial: Vec<DialInput>,
     /// Set by the editor while a radial menu owns the controls.
     pub wheel: bool,
-    /// The command deck uses row focus, independent of the diagram pointer.
+    /// Menus and the station list use row focus, independent of the pointer.
     pub deck: bool,
+    pub manual: bool,
     /// Keep D-pad pixel steps while placing ships or connecting ports.
     pub precise: bool,
     /// Outside the canvas the right stick scrolls the panel under the cursor.
@@ -290,12 +291,12 @@ impl Pad {
             return;
         }
         self.active = true;
-        if self.deck && self.held.is_none() {
-            self.command_deck(p, input, dt);
+        if self.held.is_none() && !self.wheel && self.type_with_controller(ctx, id, p, input, dt) {
             self.voice(p);
             return;
         }
-        if self.held.is_none() && !self.wheel && self.type_with_controller(ctx, id, p, input, dt) {
+        if (self.deck || self.manual) && self.held.is_none() {
+            self.command_deck(p, input, dt);
             self.voice(p);
             return;
         }
@@ -370,6 +371,28 @@ impl Pad {
         if p.any_just_pressed([East, Start]) {
             tap(input, Key::Escape);
             self.wait_for_neutral = true;
+            return;
+        }
+        if self.manual {
+            let dir = dpad(p);
+            let stick = p.left_stick();
+            let dx = (dir.x + dir.y).signum();
+            let axis = if stick.x.abs() > stick.y.abs() {
+                stick.x
+            } else {
+                -stick.y
+            };
+            let step = if dx == 0 && axis.abs() > 0.55 {
+                axis.signum() as i32
+            } else {
+                dx
+            };
+            let turn = self.nudge.step(IVec2::new(step, 0), dt, 0.28).x;
+            if turn > 0 || p.any_just_pressed([RightTrigger, South]) {
+                tap(input, Key::PageDown);
+            } else if turn < 0 || p.just_pressed(LeftTrigger) {
+                tap(input, Key::PageUp);
+            }
             return;
         }
         let mut y = dpad(p).y;
@@ -498,11 +521,11 @@ fn overlay(pad: Res<Pad>, mut contexts: Query<&mut EguiContext, With<PrimaryEgui
         return;
     };
     let ctx = context.get_mut();
-    if pad.deck {
-        return;
-    }
     if let Some(keyboard) = &pad.keyboard {
         keyboard.draw(ctx);
+        return;
+    }
+    if pad.deck || pad.manual {
         return;
     }
     let Some(pos) = pad.reticle() else { return };

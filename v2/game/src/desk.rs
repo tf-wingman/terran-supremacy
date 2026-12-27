@@ -315,7 +315,8 @@ impl Desk {
         }
         self.popup(ui.ctx());
         self.dialogs(ui.ctx());
-        pad.deck = matches!(self.menu, Some((Menu::Command, _)));
+        pad.deck = self.menu.is_some() || self.dialog == Some(Dialog::Inventory);
+        pad.manual = self.dialog == Some(Dialog::Help);
         if ui.input(|i| i.pointer.any_click()) {
             self.audio.cue(Cue::Select)
         }

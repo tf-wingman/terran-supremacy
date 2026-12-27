@@ -363,7 +363,7 @@ impl Desk {
                                 let mut name = r;
                                 name.min.x += 36.;
                                 name.max.x -= 13.;
-                                if !row.key.is_empty() {
+                                if !row.key.is_empty() && !self.pad_active {
                                     let key = p.layout_no_wrap(
                                         row.key.to_owned(),
                                         FontId::proportional(12.),

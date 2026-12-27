@@ -53,6 +53,28 @@ fn command_deck_focus_confirm_and_back_do_not_touch_the_cursor() {
 }
 
 #[test]
+fn turn_the_flight_manual_without_a_pointer_or_map_input() {
+    let ctx = egui::Context::default();
+    let mut pad = Pad {
+        manual: true,
+        ..Default::default()
+    };
+    let mut device = Gamepad::default();
+    for (button, key) in [
+        (DPadRight, Key::PageDown),
+        (LeftTrigger, Key::PageUp),
+        (South, Key::PageDown),
+        (East, Key::Escape),
+    ] {
+        device.digital_mut().reset_all();
+        device.digital_mut().press(button);
+        frame(&ctx, &mut pad, &mut device);
+        assert!(ctx.input(|i| i.key_pressed(key) && !i.pointer.any_down()));
+        assert!(pad.reticle().is_none() && pad.actions.is_empty());
+    }
+}
+
+#[test]
 fn deck_stick_repeats_and_confirm_cannot_spill_into_canvas_movement() {
     let ctx = egui::Context::default();
     let mut pad = Pad {
