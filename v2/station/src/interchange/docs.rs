@@ -1,5 +1,5 @@
 //! A plain, reviewable brief for sharing without an editor or a running agent.
-use crate::{Arrows, Project};
+use crate::{Arrows, Kind, LinkKind, Project};
 use std::{collections::HashMap, fmt::Write};
 
 // Preserve free text as text even in renderers that allow raw HTML.
@@ -59,7 +59,11 @@ pub fn markdown(p: &Project) -> String {
             let name = format!("{}. {}", i + 1, inline(&n.label));
             writeln!(out, "\n### {name}\n\n{}{}", n.kind.name(), lock(n.locked)).unwrap();
             names.insert(n.id, name);
-            if !n.stack.trim().is_empty() {
+            if n.kind == Kind::Table {
+                for field in n.stack.lines() {
+                    writeln!(out, "- {}", inline(field)).unwrap();
+                }
+            } else if !n.stack.trim().is_empty() {
                 writeln!(out, "\n**Technology** {}", inline(&n.stack)).unwrap();
             }
             if let Some(detail) = n.detail.and_then(|id| pages.get(&id)) {
@@ -84,9 +88,20 @@ pub fn markdown(p: &Project) -> String {
             } else {
                 format!(" · {}", inline(&link.label))
             };
+            let meaning = if let Some([left, right]) = link.cardinality {
+                format!(
+                    " · Relationship `{}` to `{}`",
+                    left.symbol(),
+                    right.symbol()
+                )
+            } else if link.kind != LinkKind::Bridge {
+                format!(" · {}", link.kind.name())
+            } else {
+                String::new()
+            };
             writeln!(
                 out,
-                "\n- **{from} {arrow} {to}**{}{label}",
+                "\n- **{from} {arrow} {to}**{}{meaning}{label}",
                 lock(link.locked),
             )
             .unwrap();
@@ -100,6 +115,20 @@ pub fn markdown(p: &Project) -> String {
 mod tests {
     use super::*;
     use crate::{Diagram, Kind, Link, Node};
+
+    #[test]
+    fn table_fields_and_endpoint_counts_appear_in_the_brief() {
+        let mut p = Project::new("Inventory");
+        let mut table = Node::new(Kind::Table, 0., 0.);
+        table.stack = "PK  id\nFK  parent_id".into();
+        let mut edge = Link::new(table.id, table.id);
+        edge.set_kind(LinkKind::Relationship);
+        p.diagrams[0].nodes.push(table);
+        p.diagrams[0].links.push(edge);
+        let doc = markdown(&p);
+        assert!(doc.contains("- PK  id\n- FK  parent\\_id"));
+        assert!(doc.contains("Relationship `1` to `0..*`"));
+    }
 
     #[test]
     fn includes_notes_scope_and_direction_without_embedding_active_content() {
