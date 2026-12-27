@@ -1,10 +1,13 @@
 //! In orbit, straight links use the eight compass headings. The conventional
 //! path and saved coordinates remain independent of this projection.
-use super::{Bounds, Point, centerline, clip, elbow, lane, obstacle, path, ports};
+use super::{Bounds, Point, centerline, clip, elbow, lane, obstacle, path, ports, radius};
 use crate::{Diagram, Kind, Link, Node, Route};
 
 /// An open bridge preview or one span between two fixed waypoints.
 pub fn orbital_span(start: Point, end: Point) -> Vec<Point> {
+    if start == end {
+        return vec![start];
+    }
     let dx = (end[0] - start[0]).abs();
     let dy = (end[1] - start[1]).abs();
     if dx == 0. || dy == 0. || dx == dy {
@@ -244,6 +247,22 @@ fn pinned(d: &Diagram, a: &Node, b: &Node, edge: &Link) -> Vec<Point> {
     run
 }
 
+// If the diagonal would end less than one socket away from the hull,
+// extend it straight into the hull and let clipping find the contact.
+fn seat_diagonal(node: &Node, run: &mut Vec<Point>) {
+    let [_, elbow, next, ..] = run.as_slice() else {
+        return;
+    };
+    if elbow[0] == next[0] || elbow[1] == next[1] || radius(node, *elbow) <= 1. {
+        return;
+    }
+    let inside = [0, 1].map(|i| elbow[i] - 8. * (next[i] - elbow[i]).signum());
+    if radius(node, inside) < 1. {
+        run.remove(0);
+        run[0] = inside;
+    }
+}
+
 fn free(d: &Diagram, a: &Node, b: &Node, lane: f32) -> Vec<Point> {
     let reverse = a.id > b.id;
     let (a, b) = if reverse { (b, a) } else { (a, b) };
@@ -266,6 +285,11 @@ fn free(d: &Diagram, a: &Node, b: &Node, lane: f32) -> Vec<Point> {
         // Reuse the clearance channels for orthogonal links, which also
         // account for captions and reserve separate lanes for return traffic.
         run = elbow(d, a, b, None, lane);
+    } else {
+        seat_diagonal(a, &mut run);
+        run.reverse();
+        seat_diagonal(b, &mut run);
+        run.reverse();
     }
     clip(a, b, lane, reverse, run)
 }
@@ -287,6 +311,7 @@ mod tests {
     #[test]
     fn preview_keeps_a_single_aligned_span_and_reverses_in_every_octant() {
         let a = [0., 0.];
+        assert_eq!(orbital_span(a, a), [a]);
         for b in [[170., 0.], [0., 100.], [80., -80.]] {
             assert_eq!(orbital_span(a, b), [a, b]);
         }
@@ -498,5 +523,24 @@ mod tests {
             }
             d.links.pop();
         }
+    }
+
+    #[test]
+    fn a_diagonal_reaches_the_hull_without_a_half_unit_terminal_jog() {
+        let mut d = Diagram::new("Flush");
+        d.nodes = vec![
+            Node::new(Kind::Server, 0., 0.),
+            Node::new(Kind::Worker, 175., 270.),
+        ];
+        let mut edge = Link::new(d.nodes[0].id, d.nodes[1].id);
+        let mut run = orbital_path(&d, &edge);
+        check(&run);
+        assert_eq!(run.len(), 2);
+        for (node, &point) in d.nodes.iter().zip(&run) {
+            assert!((radius(node, point) - 1.).abs() < 0.001);
+        }
+        run.reverse();
+        edge.reverse();
+        assert_eq!(orbital_path(&d, &edge), run);
     }
 }
