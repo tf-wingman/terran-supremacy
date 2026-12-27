@@ -1,16 +1,19 @@
 //! Clockwise from twelve. Keep the same compass slots even when a command
 //! is unavailable so a learned controller flick never changes meaning.
+mod catalog;
 use super::*;
 use crate::controller::DialInput;
 use editor::icons::{Icon, glyph};
+use hangar::Bay;
 use skin::{GOLD, ICE, STEEL, WHITE, ink};
+use station::LinkKind;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Quick,
     Selection,
-    Build { here: bool },
+    Build { here: bool, bay: Bay },
 }
 
 struct Dial {
@@ -42,7 +45,8 @@ enum Command {
     Action(Act),
     Panel(Panel),
     Ship(Kind),
-    Build,
+    Build(Bay),
+    Link(LinkKind),
     Plan,
     More,
     Notes,
@@ -56,7 +60,8 @@ impl Command {
             Self::Action(Act::Tool(_) | Act::Inventory | Act::Fit | Act::Detail)
                 | Self::Panel(_)
                 | Self::Ship(_)
-                | Self::Build
+                | Self::Build(_)
+                | Self::Link(_)
                 | Self::More
                 | Self::Notes
         )
@@ -72,7 +77,7 @@ struct Slot {
 }
 
 fn slots(mode: Mode, book: &Book) -> [Slot; 8] {
-    use Command::{Action, Ship};
+    use Command::Action;
     use Icon::*;
     let slot = |name, icon, command, enabled| Slot {
         name,
@@ -84,8 +89,8 @@ fn slots(mode: Mode, book: &Book) -> [Slot; 8] {
     let connect = slot("Connect", Link, Action(Act::Tool(Tool::Connect)), edit);
     match mode {
         Mode::Quick => [
-            slot("Build", Plus, Command::Build, edit),
-            connect,
+            slot("Build", Plus, Command::Build(Bay::Ships), edit),
+            slot("Links", Connect, Command::Build(Bay::Links), edit),
             slot("Redo", Redo, Action(Act::Redo), book.can_redo()),
             slot("Fleet", Fleet, Command::Panel(Panel::Fleet), true),
             slot("Diagrams", Pages, Action(Act::Inventory), true),
@@ -128,17 +133,7 @@ fn slots(mode: Mode, book: &Book) -> [Slot; 8] {
                 slot("Notes", Note, Command::Notes, book.single().is_some()),
             ]
         }
-        Mode::Build { .. } => [
-            Kind::Server,
-            Kind::App,
-            Kind::User,
-            Kind::External,
-            Kind::Cloud,
-            Kind::Queue,
-            Kind::Worker,
-            Kind::Database,
-        ]
-        .map(|k| slot(k.name(), Plus, Ship(k), edit)),
+        Mode::Build { bay, .. } => catalog::slots(bay, edit),
     }
 }
 
@@ -159,12 +154,17 @@ struct Ring {
 }
 
 impl Ring {
-    fn new(screen: Rect, point: Pos2) -> Self {
+    fn new(screen: Rect, point: Pos2, build: bool) -> Self {
         // The visual center may move in from a corner. The diagram anchor
         // always stays at the original click or reticle.
-        let scale = (screen.size().min_elem() / 400.).clamp(0.01, 1.);
+        let strip = if build { 44. } else { 0. };
+        let scale = (screen.width() / 400.)
+            .min(screen.height() / (400. + strip))
+            .clamp(0.01, 1.);
+        let mut bounds = screen.shrink(195. * scale);
+        bounds.max.y -= strip * scale;
         Self {
-            center: screen.shrink(195. * scale).clamp(point),
+            center: bounds.clamp(point),
             scale,
         }
     }
@@ -266,11 +266,16 @@ impl Ring {
             };
             if let Command::Ship(kind) = slot.command {
                 let r = Rect::from_center_size(point - vec2(0., 10.) * s, vec2(65., 52.) * s);
-                if let Some(art) = &desk.art {
+                if !desk.view.flat
+                    && kind.ship()
+                    && let Some(art) = &desk.art
+                {
                     art.ship(p, kind, r)
                 } else {
                     conventional(p, kind, r.shrink(5.), fg, DEEP)
                 }
+            } else if let Command::Link(kind) = slot.command {
+                catalog::sample(p, kind, point - vec2(0., 9.) * s, s, fg);
             } else {
                 glyph(p, slot.icon, point - vec2(0., 9.) * s, 30. * s, fg);
             }
@@ -302,8 +307,16 @@ impl Ring {
         let mode = match dial.mode {
             Mode::Quick => "TOOLS",
             Mode::Selection => "TARGET",
-            Mode::Build { here: true } => "DEPLOY",
-            Mode::Build { here: false } => "BUILD",
+            Mode::Build { here, bay } => {
+                self.draw_tabs(p, bay, pad);
+                if bay == Bay::Links {
+                    "LINKS"
+                } else if here {
+                    "DEPLOY"
+                } else {
+                    "BUILD"
+                }
+            }
         };
         let prompt = match dial.sector.map(|i| slots[i]) {
             Some(slot) if !slot.enabled => "Unavailable",
@@ -370,7 +383,10 @@ impl Desk {
         let mode = if quick {
             Mode::Quick
         } else if self.book.selection.is_empty() {
-            Mode::Build { here: true }
+            Mode::Build {
+                here: true,
+                bay: Bay::Ships,
+            }
         } else {
             Mode::Selection
         };
@@ -405,8 +421,12 @@ impl Desk {
             }
             Command::Plan => self.new_plan(),
             Command::More => self.toggle_menu(Menu::Edit, dial.point),
-            Command::Build => {
-                dial.mode = Mode::Build { here: false };
+            Command::Link(kind) => {
+                self.act(Act::Tool(Tool::Connect));
+                self.gesture.connector = kind;
+            }
+            Command::Build(bay) => {
+                dial.mode = Mode::Build { here: false, bay };
                 dial.opened = self.time;
                 dial.fresh = true;
                 if !pad && !dial.keyboard {
@@ -416,7 +436,7 @@ impl Desk {
                 self.audio.cue(Cue::Radial);
                 return;
             }
-            Command::Ship(kind) if dial.mode == (Mode::Build { here: true }) => {
+            Command::Ship(kind) if matches!(dial.mode, Mode::Build { here: true, .. }) => {
                 let node =
                     editor::gesture::placement(&self.view, &self.book, kind, dial.world, None);
                 if let Err(e) = self.book.add(node) {
@@ -434,6 +454,7 @@ impl Desk {
 
     pub(super) fn show_wheel(&mut self, ctx: &Context, pad: &mut Pad) {
         let mut confirm = None;
+        let mut page_step = 0;
         for event in std::mem::take(&mut pad.dial) {
             match event {
                 DialInput::Hop(direction) if !self.wheel.open() => {
@@ -481,6 +502,7 @@ impl Desk {
                         }
                     }
                 }
+                DialInput::Page(delta) => page_step = delta,
                 DialInput::CommitWheel { held } => confirm = Some(held),
                 DialInput::DismissWheel => self.wheel.close(),
                 _ => {}
@@ -498,7 +520,7 @@ impl Desk {
             return;
         }
         let screen = ctx.content_rect();
-        let ring = Ring::new(screen, dial.point);
+        let ring = Ring::new(screen, dial.point, matches!(dial.mode, Mode::Build { .. }));
         let layer = Id::new("command wheel");
         // Cover the gaps too, so a dismissing click cannot operate the HUD.
         Area::new(layer)
@@ -509,6 +531,11 @@ impl Desk {
             .show(ctx, |ui| {
                 ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
             });
+        if ring.change_bay(ctx, &mut dial, page_step, pad.using_gamepad()) {
+            dial.fresh = true;
+            confirm = None;
+            self.audio.cue(Cue::Servo);
+        }
         let choices = slots(dial.mode, &self.book);
         if !pad.using_gamepad() && !dial.fresh {
             let (point, clicked, moved) = ctx.input(|i| {
@@ -720,7 +747,7 @@ mod tests {
         let (ctx, mut desk, mut pad) = scene();
         let point = pos2(20., 20.);
         let q = editor::gesture::snap(&desk.view, desk.view.world(point));
-        let ring = Ring::new(desk.view.area, point);
+        let ring = Ring::new(desk.view.area, point, true);
         for target in [
             desk.view.area.right_bottom() - vec2(20., 20.),
             ring.center + axis(0) * 120.,
@@ -748,6 +775,109 @@ mod tests {
     }
 
     #[test]
+    fn every_object_and_connector_has_a_compass_slot_that_respects_the_page_lock() {
+        let mut book = Book::new(station::examples::library());
+        let mut ships = Vec::new();
+        let mut links = Vec::new();
+        for bay in [Bay::Ships, Bay::Logic, Bay::Shapes, Bay::Links] {
+            let mode = Mode::Build { here: false, bay };
+            for slot in slots(mode, &book) {
+                assert!(slot.enabled);
+                match slot.command {
+                    Command::Ship(kind) => ships.push(kind),
+                    Command::Link(kind) => links.push(kind),
+                    _ => panic!("unexpected build action"),
+                }
+            }
+            book.page_mut().locked = true;
+            assert!(slots(mode, &book).iter().all(|s| !s.enabled));
+            book.page_mut().locked = false;
+        }
+        assert!(Kind::ALL.into_iter().all(|k| ships.contains(&k)));
+        assert!(LinkKind::ALL.into_iter().all(|k| links.contains(&k)));
+    }
+
+    #[test]
+    fn bumpers_cycle_bays_without_committing_and_keep_the_aimed_direction() {
+        let (ctx, mut desk, mut pad) = scene();
+        desk.launch_wheel(false, desk.view.area.center());
+        pad.active = true;
+        pad.dial.push(DialInput::Aim(Vec2::DOWN));
+        for (delta, expected) in [(-1, Bay::Links), (1, Bay::Ships), (-1, Bay::Links)] {
+            pad.dial.extend([
+                DialInput::Page(delta),
+                DialInput::CommitWheel { held: true },
+            ]);
+            frame(&ctx, &mut desk, &mut pad, vec![]);
+            let dial = desk.wheel.0.as_ref().unwrap();
+            assert!(matches!(dial.mode, Mode::Build{bay, ..} if bay==expected));
+            assert_eq!(dial.sector, Some(4));
+            assert_eq!(desk.book.page().nodes.len(), 1);
+            assert_eq!(desk.tool, Tool::Select);
+        }
+        pad.dial.push(DialInput::CommitWheel { held: false });
+        frame(&ctx, &mut desk, &mut pad, vec![]);
+        assert!(!pad.wheel);
+        assert_eq!(desk.tool, Tool::Connect);
+        assert_eq!(desk.gesture.connector, LinkKind::Relationship);
+    }
+
+    #[test]
+    fn keyboard_and_pointer_switch_the_same_construction_tabs() {
+        let (ctx, mut desk, mut pad) = scene();
+        let point = desk.view.area.right_bottom();
+        desk.launch_wheel(false, point);
+        frame(
+            &ctx,
+            &mut desk,
+            &mut pad,
+            vec![Event::Key {
+                key: Key::PageDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(matches!(
+            desk.wheel.0.as_ref().unwrap().mode,
+            Mode::Build {
+                bay: Bay::Logic,
+                ..
+            }
+        ));
+        let ring = Ring::new(desk.view.area, point, true);
+        let tab = ring.center + vec2(35., 218.) * ring.scale;
+        for pressed in [true, false] {
+            frame(
+                &ctx,
+                &mut desk,
+                &mut pad,
+                vec![
+                    Event::PointerMoved(tab),
+                    Event::PointerButton {
+                        pos: tab,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        let dial = desk.wheel.0.as_ref().unwrap();
+        assert!(matches!(
+            dial.mode,
+            Mode::Build {
+                bay: Bay::Shapes,
+                ..
+            }
+        ));
+        assert!(dial.sector.is_none());
+        assert_eq!(dial.world, desk.view.world(point));
+        assert_eq!(desk.book.page().nodes.len(), 1);
+    }
+
+    #[test]
     fn sectors_match_at_all_edges_and_scales() {
         assert_eq!(sector(Vec2::ZERO), None);
         assert_eq!(sector(Vec2::UP), Some(0));
@@ -755,7 +885,7 @@ mod tests {
         for size in [vec2(1040., 780.), vec2(310., 240.)] {
             let screen = Rect::from_min_size(pos2(30., 40.), size);
             for anchor in [screen.left_top(), screen.right_bottom(), screen.center()] {
-                let ring = Ring::new(screen, anchor);
+                let ring = Ring::new(screen, anchor, true);
                 assert_eq!(ring.hit(ring.center), None);
                 for i in 0..8 {
                     let ray = axis(i) * ring.scale;
