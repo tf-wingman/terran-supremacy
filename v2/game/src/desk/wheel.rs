@@ -342,6 +342,12 @@ impl Ring {
             12. * s,
             ICE,
         );
+        if pad && !matches!(dial.mode, Mode::Build { .. }) {
+            glyph(p, Icon::Left, c - vec2(35., 0.) * s, 16. * s, STEEL);
+            title(p, c, A::CENTER_CENTER, "L1 / R1", 14. * s, GOLD);
+            glyph(p, Icon::Right, c + vec2(35., 0.) * s, 16. * s, STEEL);
+            return;
+        }
         for side in [-1., 1.] {
             line(
                 p,
@@ -549,6 +555,22 @@ impl Desk {
             self.audio.cue(Cue::Servo);
         }
         let choices = slots(dial.mode, &self.book);
+        // A digital player can reach diagonal orders without having to
+        // press two directions at once. Keep the compass layout fixed.
+        if page_step != 0 && !matches!(dial.mode, Mode::Build { .. }) {
+            let start = dial
+                .sector
+                .map_or(if page_step > 0 { 7 } else { 0 }, |i| i as i32);
+            let step = i32::from(page_step.signum());
+            dial.sector = (1..=8)
+                .map(|n| (start + n * step).rem_euclid(8) as usize)
+                .find(|&i| choices[i].enabled);
+            dial.keyboard = false;
+            confirm = None;
+            if let Some(i) = dial.sector {
+                self.audio.cue_at(Cue::Step, axis(i).x);
+            }
+        }
         if !pad.using_gamepad() && !dial.fresh {
             let (point, clicked, moved) = ctx.input(|i| {
                 (
@@ -733,6 +755,27 @@ mod tests {
         pad.dial.push(DialInput::CommitWheel { held: false });
         frame(&ctx, &mut desk, &mut pad, vec![]);
         assert!(!pad.wheel && desk.dialog == Some(Dialog::Plan));
+    }
+
+    #[test]
+    fn bumpers_rotate_through_enabled_commands_without_diagonal_input() {
+        let (ctx, mut desk, mut pad) = scene();
+        pad.active = true;
+        desk.launch_wheel(true, desk.view.area.center());
+        for (direction, index) in [(1, 0), (1, 1), (1, 3), (-1, 1), (-1, 0), (-1, 7), (1, 0)] {
+            pad.dial.push(DialInput::Page(direction));
+            frame(&ctx, &mut desk, &mut pad, vec![]);
+            assert_eq!(desk.wheel.0.as_ref().unwrap().sector, Some(index));
+        }
+        pad.dial.push(DialInput::CommitWheel { held: false });
+        frame(&ctx, &mut desk, &mut pad, vec![]);
+        assert!(matches!(
+            desk.wheel.0.as_ref().unwrap().mode,
+            Mode::Build {
+                bay: Bay::Ships,
+                ..
+            }
+        ));
     }
 
     #[test]
