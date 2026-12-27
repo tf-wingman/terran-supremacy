@@ -92,7 +92,7 @@ fn retraces(a: Point, b: Point, c: Point) -> bool {
 
 /// A bounded set of routing channels keeps interactive dragging predictable.
 /// Try a direct leg, the two elbows, then the inner and exterior channels.
-fn leg(
+pub(super) fn leg(
     [prev, a]: [Point; 2],
     [next, b]: [Point; 2],
     obstacles: &[Bounds],

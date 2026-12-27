@@ -48,13 +48,25 @@ pub fn orbital_path(diagram: &Diagram, edge: &Link) -> Vec<Point> {
             return free(diagram, a, b, lane(diagram, edge));
         }
     }
-    follow(path(diagram, edge), edge.route)
-}
-
-fn follow(guide: Vec<Point>, route: Route) -> Vec<Point> {
-    if route == Route::Curve || guide.len() < 2 {
+    let mut guide = path(diagram, edge);
+    if edge.route == Route::Curve || guide.len() < 2 {
         return guide;
     }
+    let run = follow(&guide, edge.route);
+    // Fractional anchors can be a few ulps inside a hull. A contact on
+    // its own side is not an obstruction.
+    if folds(&run)
+        || diagram
+            .nodes
+            .iter()
+            .any(|n| obstacle(n) && ports::crosses(Bounds::hull(n, -0.01), &run))
+    {
+        return detour(diagram, &mut guide);
+    }
+    run
+}
+
+fn follow(guide: &[Point], route: Route) -> Vec<Point> {
     let mut points = vec![guide[0]];
     for pair in guide.windows(2) {
         let (a, b) = (pair[0], pair[1]);
@@ -74,6 +86,49 @@ fn follow(guide: Vec<Point>, route: Route) -> Vec<Point> {
     }
     points.dedup();
     points
+}
+
+fn folds(run: &[Point]) -> bool {
+    run.windows(3).any(|p| {
+        (p[1][0] - p[0][0]) * (p[2][0] - p[1][0]) + (p[1][1] - p[0][1]) * (p[2][1] - p[1][1]) < 0.
+    })
+}
+
+// A moved endpoint can pass a fixed waypoint and fold the bridge back
+// onto itself. Route each span into the next on a compatible heading,
+// preserving even collinear waypoints for subsequent editing.
+fn detour(d: &Diagram, anchors: &mut [Point]) -> Vec<Point> {
+    let reverse = anchors.first() > anchors.last();
+    if reverse {
+        anchors.reverse();
+    }
+    let bound = |[x, y]: Point| Bounds {
+        left: x,
+        right: x,
+        top: y,
+        bottom: y,
+    };
+    let mut obstacles = vec![bound(anchors[0]); 2];
+    obstacles.extend(
+        d.nodes
+            .iter()
+            .filter(|n| obstacle(n))
+            .map(|n| Bounds::hull(n, 0.)),
+    );
+    let mut run = vec![anchors[0]];
+    for (i, pair) in anchors.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        obstacles[0] = bound(a);
+        obstacles[1] = bound(b);
+        let prev = run[run.len().saturating_sub(2)];
+        let next = anchors.get(i + 2).copied().unwrap_or(b);
+        let span = ports::leg([prev, a], [next, b], &obstacles, false, 0.);
+        run.extend_from_slice(&span[1..]);
+    }
+    if reverse {
+        run.reverse();
+    }
+    run
 }
 
 fn blocked(d: &Diagram, a: &Node, b: &Node, run: &[Point], bounds: fn(&Node) -> Bounds) -> bool {
@@ -107,14 +162,11 @@ fn pinned(d: &Diagram, a: &Node, b: &Node, edge: &Link) -> Vec<Point> {
     let (a, b) = if reverse { (b, a) } else { (a, b) };
     let lane = lane(d, edge);
     let route = |mode| ports::route(d, edge, a, b, lane, mode);
-    let mut run = simplify(follow(route(Mode::Original), Route::Direct), edge.bend);
+    let mut run = simplify(follow(&route(Mode::Original), Route::Direct), edge.bend);
     // A diagonal around a port may have to double back on its own lead.
     // Keep the same pins, manually positioned bend and draft lane, but
     // try the orthogonal router's wider channels when a heading is unsafe.
-    if run.windows(3).any(|p| {
-        (p[1][0] - p[0][0]) * (p[2][0] - p[1][0]) + (p[1][1] - p[0][1]) * (p[2][1] - p[1][1]) < 0.
-    }) || blocked(d, a, b, &run, Bounds::around)
-    {
+    if folds(&run) || blocked(d, a, b, &run, Bounds::around) {
         run = simplify(route(Mode::Detour), edge.bend);
         let hits_hull = |p: &[Point]| blocked(d, a, b, p, |n| Bounds::hull(n, 0.));
         if hits_hull(&run) {
@@ -308,5 +360,43 @@ mod tests {
         for n in &d.nodes {
             assert!(!ports::crosses(Bounds::hull(n, 0.), &run), "{run:?}");
         }
+    }
+
+    #[test]
+    fn dragging_past_an_imported_waypoint_never_doubles_back_on_a_bridge() {
+        let mut d = Diagram::new("Fold");
+        d.nodes = vec![
+            Node::new(Kind::Worker, 130., 165.),
+            Node::new(Kind::Worker, 460., 215.),
+        ];
+        let mut edge = Link::new(d.nodes[0].id, d.nodes[1].id);
+        edge.trace.start = Some([0.5, 1.]);
+        edge.trace.end = Some([0., 0.5]);
+        edge.trace.via = vec![[28., 215.], [300., 215.]];
+        let mut run = orbital_path(&d, &edge);
+        check(&run);
+        assert!(!folds(&run));
+        assert!(edge.trace.via.iter().all(|point| run.contains(point)));
+        run.reverse();
+        edge.reverse();
+        assert_eq!(orbital_path(&d, &edge), run);
+    }
+
+    #[test]
+    fn custom_contacts_stay_fixed_while_a_new_blocker_gets_a_bypass() {
+        let mut d = Diagram::new("Tug");
+        d.nodes = vec![
+            Node::new(Kind::Worker, 0., 0.),
+            Node::new(Kind::Worker, 600., 0.),
+            Node::new(Kind::Server, 300., 0.),
+        ];
+        let mut edge = Link::new(d.nodes[0].id, d.nodes[1].id);
+        edge.trace.start = Some([1., 0.25]);
+        edge.trace.end = Some([0., 0.25]);
+        let run = orbital_path(&d, &edge);
+        check(&run);
+        assert_eq!(run[0], [64., -23.5]);
+        assert_eq!(run.last(), Some(&[536., -23.5]));
+        assert!(!ports::crosses(Bounds::hull(&d.nodes[2], 0.), &run));
     }
 }
