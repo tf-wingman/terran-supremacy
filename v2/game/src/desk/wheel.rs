@@ -155,9 +155,10 @@ impl Ring {
         // The visual center may move in from a corner. The diagram anchor
         // always stays at the original click or reticle.
         let strip = if build { 44. } else { 0. };
+        let max_scale = (screen.width() / 1300.).clamp(1., 1.15);
         let scale = (screen.width() / 400.)
             .min(screen.height() / (400. + strip))
-            .clamp(0.01, 1.);
+            .clamp(0.01, max_scale);
         let mut bounds = screen.shrink(195. * scale);
         bounds.max.y -= strip * scale;
         Self {
@@ -272,7 +273,8 @@ impl Ring {
                 {
                     art.ship(p, kind, r)
                 } else {
-                    conventional(p, kind, r.shrink(5.), fg, DEEP)
+                    // Text and state markers use the compact symbol at heights below 36.
+                    conventional(p, kind, r.shrink2(vec2(9., 11.) * s), fg, DEEP)
                 }
             } else if let Command::Link(kind) = slot.command {
                 catalog::sample(p, kind, point - vec2(0., 9.) * s, s, fg);
@@ -649,6 +651,7 @@ impl Desk {
             return;
         }
         let painter = ctx.layer_painter(LayerId::new(Order::Foreground, layer));
+        painter.rect_filled(screen, 0., ink(0, 6, 12, 99));
         ring.draw(&painter, self, &dial, &choices, pad.using_gamepad());
         self.wheel.0 = Some(dial);
         pad.wheel = true;
@@ -959,11 +962,12 @@ mod tests {
         assert_eq!(sector(Vec2::ZERO), None);
         assert_eq!(sector(Vec2::UP), Some(0));
         assert_eq!(sector(Vec2::RIGHT), Some(2));
-        for size in [vec2(1040., 780.), vec2(310., 240.)] {
+        for size in [vec2(1680., 960.), vec2(1040., 780.), vec2(310., 240.)] {
             let screen = Rect::from_min_size(pos2(30., 40.), size);
             for anchor in [screen.left_top(), screen.right_bottom(), screen.center()] {
                 let ring = Ring::new(screen, anchor, true);
                 assert_eq!(ring.hit(ring.center), None);
+                assert!(screen.contains(ring.center + vec2(188., 235.) * ring.scale));
                 for i in 0..8 {
                     let ray = axis(i) * ring.scale;
                     assert!(screen.contains(ring.center + ray * 190.));
