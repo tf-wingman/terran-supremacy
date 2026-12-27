@@ -1,7 +1,7 @@
 //! Standalone SVG for reviews and printouts. Only static vector primitives and
 //! escaped text are emitted, including when a label contains markup.
 use super::{colors, xml};
-use crate::{Arrows, Diagram, Kind, Node, geometry};
+use crate::{Arrows, Cardinality, Diagram, Kind, Node, geometry};
 use std::fmt::Write;
 
 type Point = [f32; 2];
@@ -136,16 +136,7 @@ fn silhouette(out: &mut String, n: &Node) {
                 x / 100., y / 100.
             ).unwrap();
         }
-        Kind::Worker
-        | Kind::Server
-        | Kind::Rectangle
-        | Kind::Process
-        | Kind::Success
-        | Kind::Failure
-        | Kind::Frame
-        | Kind::Phase
-        | Kind::Lifeline
-        | Kind::Table => {
+        Kind::Worker | Kind::Server | Kind::Rectangle | Kind::Process | Kind::Table => {
             writeln!(
                 out,
                 r#"<rect x="-{x}" y="-{y}" width="{}" height="{}" rx="4"/>"#,
@@ -156,6 +147,31 @@ fn silhouette(out: &mut String, n: &Node) {
                 let dx = x - 8.;
                 writeln!(out, r#"<path d="M-{dx} -{y} V{y} M{dx} -{y} V{y}"/>"#).unwrap();
             }
+        }
+        Kind::Success | Kind::Failure => {
+            writeln!(
+                out,
+                r#"<rect x="-{x}" y="-{y}" width="{}" height="{}" rx="{y}"/>"#,
+                n.w, n.h
+            )
+            .unwrap();
+        }
+        Kind::Frame | Kind::Phase => {
+            let style = if n.kind == Kind::Frame {
+                r#"fill-opacity="0.36" stroke-dasharray="6 4""#
+            } else {
+                r#"stroke="none""#
+            };
+            writeln!(
+                out,
+                r#"<rect x="-{x}" y="-{y}" width="{}" height="{}" rx="5" {style}/>"#,
+                n.w, n.h
+            )
+            .unwrap();
+        }
+        Kind::Lifeline => {
+            let h = n.h.min(68.);
+            writeln!(out,r#"<path d="M0 {} V{y}" stroke-dasharray="6 6"/><rect x="-{x}" y="-{y}" width="{}" height="{h}" rx="4"/>"#,h-y,n.w).unwrap();
         }
         Kind::External | Kind::Gateway | Kind::Model => {
             let inner = x * 0.72;
@@ -186,6 +202,55 @@ fn silhouette(out: &mut String, n: &Node) {
     };
 }
 
+fn structure(out: &mut String, n: &Node, ink: &str) {
+    let top = -n.h * 0.5;
+    let left = -n.w * 0.5 + 9.;
+    let room = n.w - 18.;
+    let fit = |s: &str, size: f32| size.min(room / s.chars().map(width).sum::<f32>().max(1.));
+    let title_size = fit(&n.label, 15.);
+    if n.kind == Kind::Lifeline {
+        text(
+            out,
+            [0., top + n.h.min(68.) * 0.5 + title_size * 0.35],
+            &n.label,
+            title_size,
+            true,
+        );
+        return;
+    }
+    out.push_str(r#"<g text-anchor="start">"#);
+    let head = match n.kind {
+        Kind::Phase => n.h,
+        Kind::Table if !n.stack.is_empty() => (n.h * 0.45).min(38.),
+        _ => n.h.min(38.),
+    };
+    let title_size = title_size.min(head * 0.75);
+    text(
+        out,
+        [left, top + head * 0.5 + title_size * 0.35],
+        &n.label,
+        title_size,
+        true,
+    );
+    if n.kind == Kind::Table && !n.stack.is_empty() {
+        let y = top + head;
+        let x = n.w * 0.5;
+        writeln!(out, r#"<path d="M-{x} {y} H{x}" stroke="{ink}"/>"#).unwrap();
+        let dy = (n.h - head) / n.stack.lines().count().max(1) as f32;
+        for (i, field) in n.stack.lines().enumerate() {
+            let size = fit(field, 13_f32.min(dy * 0.74));
+            text(
+                out,
+                [left, y + (i as f32 + 0.5) * dy + size * 0.35],
+                field,
+                size,
+                false,
+            );
+        }
+    }
+    out.push_str("</g>\n");
+}
+
 fn node(out: &mut String, n: &Node) {
     let (ink, fill) = colors(n.color);
     let fill = if n.kind == Kind::Note && n.color == 0 {
@@ -208,12 +273,23 @@ fn node(out: &mut String, n: &Node) {
     .unwrap();
     silhouette(out, n);
     out.push_str("</g>\n");
+    if n.kind.backdrop() || matches!(n.kind, Kind::Table | Kind::Lifeline) {
+        structure(out, n, ink);
+        out.push_str("</g>\n");
+        return;
+    }
     let (w, h, y) = match n.kind {
-        Kind::App | Kind::Ellipse | Kind::Cloud | Kind::External | Kind::Queue => {
-            (n.w * 0.76, n.h * 0.62, 0.)
-        }
+        Kind::App
+        | Kind::Ellipse
+        | Kind::Cloud
+        | Kind::External
+        | Kind::Queue
+        | Kind::Model
+        | Kind::Gateway => (n.w * 0.76, n.h * 0.62, 0.),
         Kind::Decision => (n.w * 0.57, n.h * 0.48, 0.),
-        Kind::Database | Kind::Cache => (n.w - 16., n.h * 0.59, n.h * 0.05),
+        Kind::Database | Kind::Cache | Kind::Wallet | Kind::Bucket => {
+            (n.w - 16., n.h * 0.59, n.h * 0.05)
+        }
         Kind::User if n.h >= 54. => (
             n.w,
             if n.stack.is_empty() { 18. } else { 32. },
@@ -247,6 +323,22 @@ fn node(out: &mut String, n: &Node) {
         let bold = i < title.len();
         text(out, [0., baseline], s, if bold { size } else { 12. }, bold);
         baseline += size + 1.;
+    }
+    out.push_str("</g>\n");
+}
+
+fn multiplicity(out: &mut String, p: Point, q: Point, value: Cardinality, ink: &str) {
+    let angle = (q[1] - p[1]).atan2(q[0] - p[0]).to_degrees();
+    writeln!(out, r#"<g transform="translate({} {}) rotate({angle})" stroke="{ink}" fill="none" stroke-width="1.8">"#, p[0],p[1]).unwrap();
+    if matches!(value, Cardinality::Many | Cardinality::OneOrMore) {
+        out.push_str(r#"<path d="M2 -7 L14 0 L2 7"/>"#);
+    } else {
+        out.push_str(r#"<path d="M8 -6 V6"/>"#);
+    }
+    if matches!(value, Cardinality::Many | Cardinality::Optional) {
+        out.push_str(r#"<circle cx="20" r="4.4" fill="white"/>"#);
+    } else {
+        out.push_str(r#"<path d="M18 -6 V6"/>"#);
     }
     out.push_str("</g>\n");
 }
@@ -306,6 +398,14 @@ pub fn svg(d: &Diagram) -> String {
     }
     let mut body = String::new();
     let mut labels = String::new();
+    // Draw the stems and section bands behind messages, and the table bodies
+    // after their connectors, just like the in-game canvas.
+    let background = [Kind::Frame, Kind::Lifeline, Kind::Phase];
+    for layer in background {
+        for n in d.nodes.iter().filter(|n| n.kind == layer) {
+            node(&mut body, n);
+        }
+    }
     for edge in &d.links {
         let mut points = geometry::path(d, edge);
         if points.len() < 2 {
@@ -325,9 +425,14 @@ pub fn svg(d: &Diagram) -> String {
             xml(&edge.note)
         )
         .unwrap();
+        let dash = if edge.kind.dashed() {
+            r#" stroke-dasharray="8 5""#
+        } else {
+            ""
+        };
         write!(
             body,
-            r#"<polyline stroke="{ink}" stroke-width="1.8" fill="none" points=""#
+            r#"<polyline stroke="{ink}" stroke-width="1.8" fill="none"{dash} points=""#
         )
         .unwrap();
         for &[x, y] in &points {
@@ -336,6 +441,10 @@ pub fn svg(d: &Diagram) -> String {
         }
         body.push_str("\"/>\n");
         let end = points.len() - 1;
+        if let Some([from, to]) = edge.cardinality {
+            multiplicity(&mut body, points[0], points[1], from, ink);
+            multiplicity(&mut body, points[end], points[end - 1], to, ink);
+        }
         if edge.arrows != Arrows::None {
             arrow(&mut body, points[end], points[end - 1], ink)
         }
@@ -343,7 +452,12 @@ pub fn svg(d: &Diagram) -> String {
             arrow(&mut body, points[0], points[1], ink)
         }
         body.push_str("</g>\n");
-        let lines = wrap(&edge.label, 185., 12., 3);
+        let max = if edge.kind.sequence() || edge.trace.label.is_some() {
+            490.
+        } else {
+            185.
+        };
+        let lines = wrap(&edge.label, max, 12., 3);
         if lines.is_empty() {
             continue;
         }
@@ -354,10 +468,13 @@ pub fn svg(d: &Diagram) -> String {
             + 12.;
         let h = lines.len() as f32 * 14. + 6.;
         let p = [0.5, 0.38, 0.62, 0.25, 0.75].map(|f| along(&points, f));
-        let [x, y] = p
-            .into_iter()
-            .find(|&at| !occupied.iter().any(|b| b.overlaps(&Bounds::new(at, w, h))))
-            .unwrap_or(p[0]);
+        let [x, y] = if let Some([dx, dy]) = edge.trace.label {
+            [p[0][0] + dx, p[0][1] + dy]
+        } else {
+            p.into_iter()
+                .find(|&at| !occupied.iter().any(|b| b.overlaps(&Bounds::new(at, w, h))))
+                .unwrap_or(p[0])
+        };
         let box_ = Bounds::new([x, y], w, h);
         bounds.add(box_.min);
         bounds.add(box_.max);
@@ -379,7 +496,7 @@ pub fn svg(d: &Diagram) -> String {
         labels.push_str("</g>\n");
     }
     body.push_str(&labels);
-    for n in &d.nodes {
+    for n in d.nodes.iter().filter(|n| !background.contains(&n.kind)) {
         node(&mut body, n)
     }
     let x = bounds.min[0].floor() - 24.;
@@ -403,6 +520,29 @@ mod tests {
     use super::*;
     use crate::{Link, Route};
     use roxmltree::Document;
+
+    #[test]
+    fn field_rows_and_message_strokes_survive_print_export() {
+        let mut d = Diagram::new("Data");
+        let mut table = Node::new(Kind::Table, 0., 0.);
+        table.stack = "PK  id\nFK  parent_id".into();
+        let actor = Node::new(Kind::Lifeline, 310., 0.);
+        let mut relation = Link::new(table.id, table.id);
+        relation.set_kind(crate::LinkKind::Relationship);
+        let mut reply = Link::new(actor.id, actor.id);
+        reply.set_kind(crate::LinkKind::Reply);
+        d.nodes = vec![table, actor];
+        d.links = vec![relation, reply];
+        let source = svg(&d);
+        let doc = Document::parse(&source).unwrap();
+        assert!(
+            doc.descendants()
+                .any(|n| n.has_tag_name("text") && n.text() == Some("FK  parent_id"))
+        );
+        assert!(source.contains(r#"<circle cx="20""#));
+        assert!(source.contains(r#"stroke-dasharray="8 5""#));
+        assert!(source.find(r#"stroke-dasharray="6 6""#) < source.find("<polyline"));
+    }
 
     #[test]
     fn all_kinds_render_as_inert_text_and_primitives() {
