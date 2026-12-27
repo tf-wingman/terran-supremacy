@@ -108,6 +108,7 @@ struct Caption {
     rect: Rect,
     text: Option<Arc<Galley>>,
     lock: f32,
+    detail: bool,
     inlay: bool,
 }
 
@@ -128,6 +129,7 @@ impl Caption {
             rect: Rect::from_center_size(Pos2::ZERO, size),
             text,
             lock,
+            detail: false,
             inlay: false,
         }
     }
@@ -150,11 +152,16 @@ impl Caption {
         }
         if self.lock > 0. {
             let q = center - vec2(text_size.x * 0.5 + 1., 0.);
-            glyph(p, Icon::Lock, q, self.lock, AMBER);
+            if self.detail {
+                glyph(p, Icon::External, q, self.lock * 0.80, BLUE);
+            } else {
+                glyph(p, Icon::Lock, q, self.lock, AMBER);
+            }
         }
         if let Some(g) = &self.text {
             let pos = center + vec2(self.lock * 0.5, 0.) - text_size * 0.5;
-            p.galley(pos, g.clone(), tint);
+            // Center-aligned galleys have a negative left bearing.
+            p.galley(pos - g.rect.min.to_vec2(), g.clone(), tint);
         }
     }
 }
@@ -563,7 +570,7 @@ impl View {
         for n in &d.nodes {
             (n.id, n.kind as u8).hash(&mut graph);
             [n.x, n.y, n.w, n.h].map(f32::to_bits).hash(&mut graph);
-            (n.locked, &n.label).hash(&mut screen);
+            (n.locked, &n.label, &n.stack, n.detail).hash(&mut screen);
         }
         for e in &d.links {
             (e.id, e.from, e.to, e.from_port, e.to_port, e.route as u8).hash(&mut graph);
@@ -683,23 +690,72 @@ impl View {
         if !show && !locked {
             return None;
         }
+        if show && structures::wide(n) {
+            let r = self.rect(n);
+            let badge = locked || n.detail.is_some();
+            let pad = vec2(8., 4.) * size;
+            let width = if self.flat {
+                match n.kind {
+                    Kind::User => r.width() - r.height() * 0.7,
+                    Kind::Gateway | Kind::Model => r.width() * 0.72,
+                    Kind::Process | Kind::External | Kind::Queue => r.width() * 0.79,
+                    _ => r.width() * 0.94,
+                }
+            } else {
+                r.width()
+            };
+            let room = vec2(
+                width - pad.x - if badge { 16. * size } else { 0. },
+                r.height() * 0.69,
+            );
+            let g = structures::manifest(p, n, self.scale, room);
+            let mut tag = Caption::new(Some(g), badge, size, pad);
+            tag.detail = !locked && n.detail.is_some();
+            tag.inlay = self.flat;
+            let mut location = if self.flat {
+                r.center()
+            } else {
+                r.center_bottom() + vec2(0., 4. * self.scale)
+            };
+            if self.flat {
+                match n.kind {
+                    Kind::User => location.x += r.height() * 0.35,
+                    Kind::Database | Kind::Wallet | Kind::Bucket => location.y += r.height() * 0.12,
+                    _ => {}
+                }
+            }
+            tag.rect.set_center(location);
+            return Some(tag);
+        }
         let (height, padding) = if self.flat {
             (17. * size, vec2(16., 6.))
         } else {
             let padding = vec2(12., 4.) * (self.scale * 1.4).clamp(0.67, 1.);
             ((17.5 * self.scale.sqrt()).clamp(13., 24.), padding)
         };
-        let name = show.then(|| p.layout_no_wrap(shorten(&n.label, 26), font(height), FG));
-        let mut tag = Caption::new(name, locked, size, padding);
         let r = self.rect(n);
-        tag.inlay = !self.flat
-            && n.kind == Kind::Decision
-            && show
-            && !n.label.trim().is_empty()
-            && targeting::fits_decision(r, tag.rect.size() - padding);
-        let center = if tag.inlay {
-            r.center()
-        } else if show {
+        let badge = locked || n.detail.is_some();
+        if n.kind == Kind::Decision && show && !n.label.trim().is_empty() {
+            let fraction = if n.label.contains('\n') {
+                vec2(0.41, 0.33)
+            } else {
+                vec2(0.53, 0.21)
+            };
+            let room = r.size() * fraction - vec2(if badge { 16. * size } else { 0. }, 0.);
+            let text = structures::manifest(p, n, self.scale, room);
+            let mut tag = Caption::new(Some(text), badge, size, padding);
+            if targeting::fits_decision(r, tag.rect.size() - padding) {
+                tag.inlay = true;
+                tag.detail = !locked && n.detail.is_some();
+                tag.rect.set_center(r.center());
+                return Some(tag);
+            }
+        }
+        let name = show
+            .then(|| p.layout_no_wrap(shorten(&n.label.replace('\n', " "), 26), font(height), FG));
+        let mut tag = Caption::new(name, badge, size, padding);
+        tag.detail = !locked && n.detail.is_some();
+        let center = if show {
             r.center_bottom() + vec2(0., tag.rect.height() * 0.5 + (9. * size).max(7.))
         } else {
             r.right_top() + vec2(-1., 1.) * tag.rect.size() * 0.5
@@ -869,12 +925,19 @@ impl View {
                 continue;
             }
             if !self.flat && n.kind.ship() {
-                hulls
-                    .entry(n.id)
-                    .or_insert_with(|| (n.kind, self.ship_frame(r)));
+                hulls.entry(n.id).or_insert_with(|| {
+                    let frame = if structures::wide(n) && self.labels {
+                        let mut frame = r;
+                        frame.max.y -= r.height() * 0.10;
+                        frame
+                    } else {
+                        r
+                    };
+                    (n.kind, self.ship_frame(frame))
+                });
             }
             if let Some(mut tag) = self.node_caption(p, n, d.locked || n.locked, size) {
-                if !self.flat && tag.text.is_some() && !tag.inlay {
+                if !self.flat && tag.text.is_some() && !tag.inlay && !structures::wide(n) {
                     let placed = placements
                         .entry(n.id)
                         .or_insert_with(|| Some(place_name(tag.rect, r, field, &occupied, paths)));
@@ -983,6 +1046,7 @@ impl View {
                 let placed = placements.entry(e.id).or_insert_with(|| {
                     if let Some(offset) = e.trace.label {
                         signals::label(path, tag.rect.size(), offset, self.scale)
+                            .map(|r| clear_protocol(r, &occupied, 13. * size))
                     } else {
                         link_caption(path, tag.rect.size(), &occupied, paths, 9. * size, field)
                     }
@@ -1071,6 +1135,8 @@ impl View {
                 } else {
                     draw();
                 }
+            } else if self.flat && structures::wide(n) {
+                structures::flat_component(p, n, r, c);
             } else if n.kind == Kind::Decision && !self.flat {
                 let inlay = captions.get(&n.id).is_some_and(|tag| tag.inlay);
                 targeting::decision(p, r, c, inlay);
@@ -1092,7 +1158,7 @@ impl View {
             }
             if let Some(tag) = captions.get(&n.id) {
                 tags.push((n.id, tag.rect));
-                let style = if self.flat || tag.text.is_none() {
+                let style = if (self.flat && !tag.inlay) || tag.text.is_none() {
                     TagStyle::Diagram(if sel { c } else { LINE })
                 } else {
                     TagStyle::Name(sel.then_some(c))

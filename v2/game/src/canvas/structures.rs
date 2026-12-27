@@ -256,3 +256,98 @@ fn a_frame_can_be_picked_at_its_border_but_never_blocks_content() {
     assert_eq!(view.hit(&d, pos2(220., 0.)), None);
     assert_eq!(view.hit(&d, pos2(260., 0.)), Some(d.nodes[1].id));
 }
+
+// Wide components leave room for a two-line call sign. In orbit the
+// lower edge anchors the nameplate. In diagram view it sits inside the shape.
+pub(super) fn wide(n: &Node) -> bool {
+    n.kind.ship() && !special(n.kind) && n.w >= n.h * 1.65
+}
+
+pub(super) fn manifest(p: &Painter, n: &Node, zoom: f32, room: Vec2) -> Arc<Galley> {
+    let factor = zoom.sqrt();
+    let label = (17. * factor).clamp(11., 25.);
+    let sub = (13.5 * factor).clamp(9., 19.);
+    let compose = |k: f32| {
+        let mut job = text::LayoutJob {
+            halign: Align::Center,
+            ..Default::default()
+        };
+        job.append(&n.label, 0., TextFormat::simple(font(label * k), FG));
+        if !n.stack.is_empty() && zoom >= 0.44 {
+            let accent = Color32::from_rgb(163, 206, 228);
+            job.append(
+                "\n",
+                0.,
+                TextFormat::simple(FontId::proportional(sub * k), accent),
+            );
+            job.append(
+                &n.stack,
+                0.,
+                TextFormat::simple(FontId::proportional(sub * k), accent),
+            );
+        }
+        p.layout_job(job)
+    };
+    let g = compose(1.);
+    let ratio = (room / g.size().max(Vec2::splat(1.))).min_elem();
+    if ratio < 0.98 {
+        compose(ratio.max(0.60))
+    } else {
+        g
+    }
+}
+
+pub(super) fn flat_component(p: &Painter, n: &Node, r: Rect, c: Color32) {
+    let bg = Color32::from_rgb(12, 34, 52);
+    let s = Stroke::new(1.5_f32, c);
+    match n.kind {
+        Kind::User => {
+            let w = r.height() * 0.64;
+            let person = Rect::from_center_size(
+                r.left_center() + vec2(w * 0.5, 0.),
+                vec2(w, r.height() * 0.86),
+            );
+            conventional(p, n.kind, person, c, bg);
+        }
+        Kind::Server | Kind::Worker | Kind::Cache => {
+            p.rect(r, 4., bg, s, StrokeKind::Inside);
+        }
+        Kind::Queue | Kind::External => {
+            let delta = (r.width() * 0.10).min(r.height() * 0.42);
+            let points = if n.kind == Kind::Queue {
+                vec![
+                    r.left_top() + vec2(delta, 0.),
+                    r.right_top(),
+                    r.right_bottom() - vec2(delta, 0.),
+                    r.left_bottom(),
+                ]
+            } else {
+                vec![
+                    r.left_center(),
+                    r.left_top() + vec2(delta, 0.),
+                    r.right_top() - vec2(delta, 0.),
+                    r.right_center(),
+                    r.right_bottom() - vec2(delta, 0.),
+                    r.left_bottom() + vec2(delta, 0.),
+                ]
+            };
+            p.add(Shape::convex_polygon(points, bg, s));
+        }
+        _ => conventional(p, n.kind, r, c, bg),
+    }
+}
+
+#[test]
+fn rich_label_includes_the_technology_at_reading_scale() {
+    let ctx = Context::default();
+    let _art = Art::init(&ctx);
+    let _ = ctx.run(Default::default(), |ctx| {
+        let painter = ctx.debug_painter();
+        let mut n = Node::new(Kind::Bucket, 0., 0.);
+        n.w = 230.;
+        n.stack = "Private objects".to_owned();
+        let g = manifest(&painter, &n, 1., vec2(210., 50.));
+        assert_eq!(g.text(), "Bucket\nPrivate objects");
+        assert!(g.size().x < 210.);
+    });
+}

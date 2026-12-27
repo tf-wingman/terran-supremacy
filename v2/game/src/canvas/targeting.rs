@@ -187,7 +187,7 @@ pub(super) fn cut_corners(r: Rect, cut: f32) -> Vec<Pos2> {
 }
 
 pub(super) fn field_tag(p: &Painter, r: Rect, accent: Option<Color32>, protocol: bool) {
-    let ink = Color32::from_rgba_unmultiplied(3, 11, 20, if protocol { 176 } else { 213 });
+    let ink = Color32::from_rgba_unmultiplied(3, 11, 20, if protocol { 240 } else { 228 });
     p.add(Shape::convex_polygon(
         cut_corners(r, if protocol { 3. } else { 5. }),
         ink,
