@@ -107,6 +107,10 @@ impl Desk {
                 pos2(a.center().x - w - 20. * s, a.top() - h - 50. * s),
                 pos2(a.right() + off, a.center().y - h + 36. * s),
                 pos2(a.left() - w - off, a.center().y - h + 36. * s),
+                // At close range a bridge often leaves the hull horizontally.
+                // Give the full plate a berth just below that lane on either side.
+                pos2(a.left() - w - off, a.center().y + 17. * s),
+                pos2(a.right() + off, a.center().y + 17. * s),
                 pos2(a.right() + off, a.center().y - h * 0.52),
                 pos2(a.left() - w - off, a.center().y - h * 0.52),
                 pos2(a.center().x - w * 0.5, a.top() - h - 51. * s),
@@ -142,7 +146,9 @@ impl Desk {
             if score >= best.0 {
                 continue;
             }
-            score += self.view.labels_in(body.expand(5. * s)) * 13.;
+            // Account for the full width of the nameplate, including its
+            // corners. A short protocol such as SQL can fit under one bevel.
+            score += self.view.labels_in(r.expand(6. * s)) * 17.;
             for n in &self.book.page().nodes {
                 let hull = self.view.rect(n).expand2(vec2(10., 26.) * s);
                 score += overlap(body, hull) * 5.;
