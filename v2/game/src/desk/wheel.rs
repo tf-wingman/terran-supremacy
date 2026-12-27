@@ -308,9 +308,11 @@ impl Ring {
         let age = (desk.time - dial.opened) as f32;
         if desk.view.motion && age < 0.24 {
             let t = (age / 0.24).clamp(0., 1.);
+            // Keep the opening pulse on the rim so labels are legible
+            // immediately, even during a rapid hold-and-release.
             p.circle_stroke(
                 c,
-                (64. + 116. * t) * s,
+                (175. + 17. * t) * s,
                 Stroke::new(2.0_f32, ICE.gamma_multiply(1. - t)),
             );
             p.ctx().request_repaint();

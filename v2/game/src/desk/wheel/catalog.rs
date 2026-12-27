@@ -89,6 +89,11 @@ impl Ring {
         }
         let s = self.scale;
         for (i, (kind, name)) in BAYS.into_iter().enumerate() {
+            if pad {
+                let point = self.center + vec2((i as f32 - 1.5) * 8., 0.) * s;
+                let (radius, tint) = if kind == bay { (3., GOLD) } else { (2., STEEL) };
+                p.circle_filled(point, radius * s, tint);
+            }
             let r = self.tab(i);
             skin::blade(
                 p,
