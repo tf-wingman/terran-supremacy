@@ -1,7 +1,7 @@
 //! In orbit, straight links use the eight compass headings. The conventional
 //! path and saved coordinates remain independent of this projection.
-use super::{Point, path};
-use crate::{Diagram, Link, Route};
+use super::{Bounds, Point, centerline, clip, elbow, lane, obstacle, path, ports};
+use crate::{Diagram, Kind, Link, Node, Route};
 
 /// An open bridge preview or one span between two fixed waypoints.
 pub fn orbital_span(start: Point, end: Point) -> Vec<Point> {
@@ -32,6 +32,20 @@ pub fn orbital_span(start: Point, end: Point) -> Vec<Point> {
 /// Route an orbital bridge without moving the operator's anchors, even
 /// when the endpoints of an imported trace move off their original axes.
 pub fn orbital_path(diagram: &Diagram, edge: &Link) -> Vec<Point> {
+    if edge.route == Route::Direct
+        && edge.from != edge.to
+        && edge.bend.is_none()
+        && edge.from_port.is_none()
+        && edge.to_port.is_none()
+        && edge.trace.start.is_none()
+        && edge.trace.end.is_none()
+        && edge.trace.via.is_empty()
+        && let (Some(a), Some(b)) = (diagram.node(edge.from), diagram.node(edge.to))
+        && a.kind != Kind::Lifeline
+        && b.kind != Kind::Lifeline
+    {
+        return free(diagram, a, b, lane(diagram, edge));
+    }
     let guide = path(diagram, edge);
     if edge.route == Route::Curve || guide.len() < 2 {
         return guide;
@@ -57,10 +71,37 @@ pub fn orbital_path(diagram: &Diagram, edge: &Link) -> Vec<Point> {
     points
 }
 
+fn free(d: &Diagram, a: &Node, b: &Node, lane: f32) -> Vec<Point> {
+    let reverse = a.id > b.id;
+    let (a, b) = if reverse { (b, a) } else { (a, b) };
+    let horizontal = (a.x - b.x).abs() >= (a.y - b.y).abs();
+    let (mut s, mut t, _) = centerline(a, b, horizontal, lane);
+    // A tiny offset should not add two elbows. Slide the two unpinned
+    // contacts together without moving either ship or changing its links.
+    let axis = usize::from(horizontal);
+    let size = if horizontal {
+        a.h.min(b.h)
+    } else {
+        a.w.min(b.w)
+    };
+    if (s[axis] - t[axis]).abs() <= (size * 0.15).min(12.) {
+        s[axis] = (s[axis] + t[axis]) * 0.5;
+        t[axis] = s[axis];
+    }
+    let mut run = orbital_span(s, t);
+    if d.nodes.iter().any(|n| {
+        n.id != a.id && n.id != b.id && obstacle(n) && ports::crosses(Bounds::around(n), &run)
+    }) {
+        // Reuse the clearance channels for orthogonal links, which also
+        // account for captions and reserve separate lanes for return traffic.
+        run = elbow(d, a, b, None, lane);
+    }
+    clip(a, b, lane, reverse, run)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Kind, Node};
 
     fn check(run: &[Point]) {
         assert!(run.len() >= 2);
@@ -117,5 +158,51 @@ mod tests {
         e.trace = Default::default();
         e.route = Route::Curve;
         assert_eq!(orbital_path(&d, &e), path(&d, &e));
+    }
+
+    #[test]
+    fn free_links_slide_nearby_contacts_into_line_and_keep_their_lanes() {
+        let mut d = Diagram::new("Aligned");
+        d.nodes = vec![
+            Node::new(Kind::App, 0., 0.),
+            Node::new(Kind::Decision, 415., 9.),
+        ];
+        let e = Link::new(d.nodes[0].id, d.nodes[1].id);
+        let mut back = Link::new(e.to, e.from);
+        d.links = vec![e.clone(), back.clone()];
+        let forward = orbital_path(&d, &e);
+        let mut returning = orbital_path(&d, &back);
+        for run in [&forward, &returning] {
+            check(run);
+            assert_eq!(run.len(), 2);
+            assert_eq!(run[0][1], run[1][1]);
+        }
+        assert_ne!(forward[0][1], returning[0][1]);
+        back.reverse();
+        returning.reverse();
+        assert_eq!(orbital_path(&d, &back), returning);
+        d.nodes[1].y = 120.;
+        let bend = orbital_path(&d, &e);
+        check(&bend);
+        assert_eq!(bend.len(), 4);
+        assert_eq!((bend[1][0] - bend[2][0]).abs(), 120.);
+    }
+
+    #[test]
+    fn automatic_bridges_avoid_a_third_ship_and_its_tag() {
+        let mut d = Diagram::new("Bypass");
+        let source = Node::new(Kind::App, 0., 0.);
+        for [x, y] in [[500., 0.], [0., -500.], [560., 410.], [-420., 120.]] {
+            let target = Node::new(Kind::Database, x, y);
+            let blocker = Node::new(Kind::Worker, x * 0.5, y * 0.5);
+            d.nodes = vec![source.clone(), target.clone(), blocker.clone()];
+            let mut edge = Link::new(source.id, target.id);
+            let mut run = orbital_path(&d, &edge);
+            check(&run);
+            assert!(!ports::crosses(Bounds::around(&blocker), &run), "{run:?}");
+            edge.reverse();
+            run.reverse();
+            assert_eq!(orbital_path(&d, &edge), run);
+        }
     }
 }

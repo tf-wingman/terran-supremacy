@@ -66,7 +66,7 @@ fn dock(node: &Node, port: Port, other: &Node) -> [Point; 2] {
 
 // The box axes reject most segments. For a diagonal, test the segment's
 // normal too so a line just outside a corner remains unobstructed.
-fn crosses(b: Bounds, run: &[Point]) -> bool {
+pub(super) fn crosses(b: Bounds, run: &[Point]) -> bool {
     run.windows(2).any(|w| {
         if !b.crosses(w) {
             return false;
