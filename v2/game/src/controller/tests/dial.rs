@@ -108,6 +108,46 @@ fn bumpers_turn_wheel_pages_without_dispatching_a_station_change_or_flick() {
 }
 
 #[test]
+fn same_direction_can_be_aimed_again_after_a_bumper_turn() {
+    for digital in [true, false] {
+        for held in [true, false] {
+            let (ctx, mut pad, mut p) = diagram();
+            pad.wheel = true;
+            let right = |p: &mut Gamepad, down| {
+                if digital {
+                    if down {
+                        p.digital_mut().press(DPadRight);
+                    } else {
+                        p.digital_mut().release(DPadRight);
+                    }
+                } else {
+                    p.analog_mut().set(LeftStickX, if down { 1. } else { 0. });
+                }
+            };
+            right(&mut p, true);
+            frame(&ctx, &mut pad, &mut p);
+            assert_eq!(pad.dial, [Aim(egui::Vec2::RIGHT)]);
+            if !held {
+                right(&mut p, false);
+                frame(&ctx, &mut pad, &mut p);
+            }
+            p.digital_mut().press(RightTrigger);
+            frame(&ctx, &mut pad, &mut p);
+            assert_eq!(pad.dial, [Page(1)]);
+            p.digital_mut().release(RightTrigger);
+            frame(&ctx, &mut pad, &mut p);
+            assert!(pad.dial.is_empty());
+            right(&mut p, false);
+            frame(&ctx, &mut pad, &mut p);
+            assert!(pad.dial.is_empty());
+            right(&mut p, true);
+            frame(&ctx, &mut pad, &mut p);
+            assert_eq!(pad.dial, [Aim(egui::Vec2::RIGHT)]);
+        }
+    }
+}
+
+#[test]
 fn cross_can_accept_a_bumper_selection_with_both_sticks_at_rest() {
     let (ctx, mut pad, mut p) = diagram();
     pad.wheel = true;

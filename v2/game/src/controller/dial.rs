@@ -9,7 +9,7 @@ pub(super) struct Selector {
     opener: Option<Button>,
     direction: Vec2,
     aimed: bool,
-    stick_ready: bool,
+    ready: bool,
 }
 
 impl Pad {
@@ -17,6 +17,7 @@ impl Pad {
         let stick = p.left_stick();
         let stick = vec2(stick.x, -stick.y);
         let arrows = dpad(p);
+        let neutral = stick.length() <= 0.30 && arrows == IVec2::ZERO;
         if !self.wheel {
             if self.selector.take().is_some() {
                 self.capture = None;
@@ -25,8 +26,7 @@ impl Pad {
             // The same deflection that selected a command must not move the
             // pointer, jump to another ship, or pan the newly opened panel.
             if self.wait_for_neutral {
-                if stick.length() > 0.30 || arrows != IVec2::ZERO || p.right_stick().length() > 0.30
-                {
+                if !neutral || p.right_stick().length() > 0.30 {
                     return true;
                 }
                 self.wait_for_neutral = false;
@@ -53,7 +53,7 @@ impl Pad {
             self.selector = Some(Selector {
                 opener: p.pressed(button).then_some(button),
                 // Opening while moving the cursor must never arm a flick.
-                stick_ready: stick.length() <= 0.30,
+                ready: neutral,
                 ..Default::default()
             });
             return true;
@@ -62,7 +62,7 @@ impl Pad {
         self.capture = Some(id);
         // Also allow taking over a menu opened with the mouse.
         let state = self.selector.get_or_insert_with(|| Selector {
-            stick_ready: true,
+            ready: true,
             ..Default::default()
         });
         if p.any_just_pressed([North, West, East]) {
@@ -74,10 +74,16 @@ impl Pad {
                 // Paging cancels any flick. The new ring needs an explicit
                 // choice, even if the opening button is released this frame.
                 state.opener = None;
+                // The highlighted sector now belongs to the wheel. Forget
+                // the old aim, but don't let a held stick or D-pad take the
+                // highlight back until it has returned to neutral.
+                state.direction = Vec2::ZERO;
+                state.ready = neutral;
                 self.dial.push(DialInput::Page(delta));
                 return true;
             }
         }
+        state.ready |= neutral;
         let released = state.opener.is_some_and(|button| !p.pressed(button));
         let direction = state.aim(stick, arrows, released);
         if direction != state.direction {
@@ -103,19 +109,19 @@ impl Pad {
 }
 
 impl Selector {
-    fn aim(&mut self, stick: Vec2, arrows: IVec2, released: bool) -> Vec2 {
+    fn aim(&self, stick: Vec2, arrows: IVec2, released: bool) -> Vec2 {
+        if !self.ready {
+            return Vec2::ZERO;
+        }
         if arrows != IVec2::ZERO {
             return vec2(arrows.x as f32, arrows.y as f32).normalized();
         }
-        if stick.length() <= 0.30 {
-            self.stick_ready = true;
-            // Recenter while holding to cancel. A latched selection stays
-            // highlighted so the thumb can leave the stick to confirm.
-            if self.opener.is_some() && !released {
-                return Vec2::ZERO;
-            }
+        // Recenter while holding to cancel. A latched selection stays
+        // highlighted so the thumb can leave the stick to confirm.
+        if stick.length() <= 0.30 && self.opener.is_some() && !released {
+            return Vec2::ZERO;
         }
-        if !self.stick_ready || stick.length() < 0.55 {
+        if stick.length() < 0.55 {
             return self.direction;
         }
         // Require an extra six degrees past a sector boundary to switch.
