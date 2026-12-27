@@ -303,7 +303,7 @@ pub fn path(diagram: &Diagram, edge: &Link) -> Vec<[f32; 2]> {
         return points;
     }
     if edge.from_port.is_some() || edge.to_port.is_some() {
-        let mut points = ports::route(diagram, edge, a, b, lane);
+        let mut points = ports::route(diagram, edge, a, b, lane, edge.route);
         if reverse {
             points.reverse();
         }

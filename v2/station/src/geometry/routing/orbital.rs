@@ -34,9 +34,6 @@ pub fn orbital_span(start: Point, end: Point) -> Vec<Point> {
 pub fn orbital_path(diagram: &Diagram, edge: &Link) -> Vec<Point> {
     if edge.route == Route::Direct
         && edge.from != edge.to
-        && edge.bend.is_none()
-        && edge.from_port.is_none()
-        && edge.to_port.is_none()
         && edge.trace.start.is_none()
         && edge.trace.end.is_none()
         && edge.trace.via.is_empty()
@@ -44,17 +41,25 @@ pub fn orbital_path(diagram: &Diagram, edge: &Link) -> Vec<Point> {
         && a.kind != Kind::Lifeline
         && b.kind != Kind::Lifeline
     {
-        return free(diagram, a, b, lane(diagram, edge));
+        if edge.from_port.is_some() || edge.to_port.is_some() {
+            return pinned(diagram, a, b, edge);
+        }
+        if edge.bend.is_none() {
+            return free(diagram, a, b, lane(diagram, edge));
+        }
     }
-    let guide = path(diagram, edge);
-    if edge.route == Route::Curve || guide.len() < 2 {
+    follow(path(diagram, edge), edge.route)
+}
+
+fn follow(guide: Vec<Point>, route: Route) -> Vec<Point> {
+    if route == Route::Curve || guide.len() < 2 {
         return guide;
     }
     let mut points = vec![guide[0]];
     for pair in guide.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         if a[0] != b[0] && a[1] != b[1] {
-            if edge.route == Route::Orthogonal {
+            if route == Route::Orthogonal {
                 points.push(if a[0] < b[0] {
                     [a[0], b[1]]
                 } else {
@@ -69,6 +74,52 @@ pub fn orbital_path(diagram: &Diagram, edge: &Link) -> Vec<Point> {
     }
     points.dedup();
     points
+}
+
+fn blocked(d: &Diagram, a: &Node, b: &Node, run: &[Point]) -> bool {
+    d.nodes.iter().any(|n| {
+        n.id != a.id && n.id != b.id && obstacle(n) && ports::crosses(Bounds::around(n), run)
+    })
+}
+
+// Drop redundant collinear port leads, but keep a visible anchor on an
+// operator-positioned bend. Imported trace points never pass through here.
+fn simplify(points: Vec<Point>, bend: Option<Point>) -> Vec<Point> {
+    let mut run: Vec<Point> = Vec::with_capacity(points.len());
+    for c in points {
+        if let [.., a, b] = run.as_slice()
+            && Some(*b) != bend
+        {
+            let x = [b[0] - a[0], b[1] - a[1]];
+            let y = [c[0] - b[0], c[1] - b[1]];
+            if x[0] * y[1] == x[1] * y[0] && x[0] * y[0] + x[1] * y[1] > 0. {
+                run.pop();
+            }
+        }
+        run.push(c);
+    }
+    run
+}
+
+fn pinned(d: &Diagram, a: &Node, b: &Node, edge: &Link) -> Vec<Point> {
+    let reverse = a.id > b.id;
+    let (a, b) = if reverse { (b, a) } else { (a, b) };
+    let lane = lane(d, edge);
+    let route = |style| ports::route(d, edge, a, b, lane, style);
+    let mut run = simplify(follow(route(Route::Direct), Route::Direct), edge.bend);
+    // A diagonal around a port may have to double back on its own lead.
+    // Keep the same pins, manually positioned bend and draft lane, but
+    // try the orthogonal router's wider channels when a heading is unsafe.
+    if run.windows(3).any(|p| {
+        (p[1][0] - p[0][0]) * (p[2][0] - p[1][0]) + (p[1][1] - p[0][1]) * (p[2][1] - p[1][1]) < 0.
+    }) || blocked(d, a, b, &run)
+    {
+        run = simplify(route(Route::Orthogonal), edge.bend);
+    }
+    if reverse {
+        run.reverse();
+    }
+    run
 }
 
 fn free(d: &Diagram, a: &Node, b: &Node, lane: f32) -> Vec<Point> {
@@ -89,9 +140,7 @@ fn free(d: &Diagram, a: &Node, b: &Node, lane: f32) -> Vec<Point> {
         t[axis] = s[axis];
     }
     let mut run = orbital_span(s, t);
-    if d.nodes.iter().any(|n| {
-        n.id != a.id && n.id != b.id && obstacle(n) && ports::crosses(Bounds::around(n), &run)
-    }) {
+    if blocked(d, a, b, &run) {
         // Reuse the clearance channels for orthogonal links, which also
         // account for captions and reserve separate lanes for return traffic.
         run = elbow(d, a, b, None, lane);
@@ -203,6 +252,35 @@ mod tests {
             edge.reverse();
             run.reverse();
             assert_eq!(orbital_path(&d, &edge), run);
+        }
+    }
+
+    #[test]
+    fn pinned_bridges_keep_an_open_lane_past_a_blocker() {
+        let mut d = Diagram::new("Ports");
+        d.nodes = vec![
+            Node::new(Kind::App, 0., 0.),
+            Node::new(Kind::Worker, 500., 0.),
+        ];
+        let mut e = Link::new(d.nodes[0].id, d.nodes[1].id);
+        e.from_port = Some(crate::Port::Right);
+        e.to_port = Some(crate::Port::Left);
+        assert_eq!(orbital_path(&d, &e), [[64., 0.], [436., 0.]]);
+        d.nodes.push(Node::new(Kind::Worker, 250., 0.));
+        for bend in [None, Some([250., 150.])] {
+            e.bend = bend;
+            let run = orbital_path(&d, &e);
+            check(&run);
+            assert_eq!(run[0], [64., 0.]);
+            assert_eq!(run[1][1], 0.);
+            assert!(run[1][0] > 64.);
+            assert!(
+                !ports::crosses(Bounds::around(&d.nodes[2]), &run),
+                "{run:?}"
+            );
+            if let Some(b) = bend {
+                assert!(run.contains(&b));
+            }
         }
     }
 }

@@ -235,7 +235,14 @@ fn parallel_bend(guide: &[Point], obstacles: &[Bounds], lane: f32) -> Option<Poi
     best
 }
 
-pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> Vec<Point> {
+pub(super) fn route(
+    d: &Diagram,
+    link: &Link,
+    a: &Node,
+    b: &Node,
+    lane: f32,
+    style: Route,
+) -> Vec<Point> {
     let (pa, pb) = if a.id == link.from {
         (link.from_port, link.to_port)
     } else {
@@ -246,7 +253,7 @@ pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> 
     let start = dock(a, pa, b);
     let end = dock(b, pb, a);
     let mut obstacles = vec![Bounds::around(a), Bounds::around(b)];
-    if link.route == Route::Orthogonal {
+    if style == Route::Orthogonal {
         obstacles.extend(
             d.nodes
                 .iter()
@@ -257,7 +264,7 @@ pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> 
     let [s, t] = [start[1], end[1]];
     // Same-facing ports can usually share one straight exterior channel.
     // Place both lanes outwards so an offset never folds back into a lead.
-    if pa == pb && link.route == Route::Orthogonal && link.bend.is_none() {
+    if pa == pb && style == Route::Orthogonal && link.bend.is_none() {
         let (axis, sign) = normal(pa);
         let spacing = lane.abs() + if lane > 0. { 15. } else { 0. };
         let outer = (s[axis] * sign).max(t[axis] * sign) + spacing;
@@ -278,7 +285,7 @@ pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> 
         ]
     };
     let mut points = vec![start[0]];
-    if link.route == Route::Curve && s != t {
+    if style == Route::Curve && s != t {
         // A pair of top ports needs the opposite bow from two bottom ports.
         let bow = (distance * 0.18).clamp(20., 90.);
         for side in [bow, -bow] {
@@ -298,7 +305,7 @@ pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> 
         }
     }
     if points.len() == 1 {
-        let straight = link.route != Route::Orthogonal;
+        let straight = style != Route::Orthogonal;
         let through = if link.bend.is_none() && lane != 0. {
             let guide = leg(start, end, &obstacles, straight, 0.);
             parallel_bend(&guide, &obstacles, lane)
@@ -315,7 +322,7 @@ pub(super) fn route(d: &Diagram, link: &Link, a: &Node, b: &Node, lane: f32) -> 
     }
     points.push(end[0]);
     points.dedup();
-    if link.route == Route::Curve {
+    if style == Route::Curve {
         rounded(&points, link.bend)
     } else {
         points
