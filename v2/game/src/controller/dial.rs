@@ -85,7 +85,9 @@ impl Pad {
             state.aimed |= direction != Vec2::ZERO;
             self.dial.push(DialInput::Aim(direction));
         }
-        if p.just_pressed(South) && direction != Vec2::ZERO {
+        // A bumper can select a wedge without moving either stick. The
+        // displayed wheel owns that choice and ignores an empty sector.
+        if p.just_pressed(South) {
             state.opener = None;
             self.dial.push(DialInput::CommitWheel { held: false });
         } else if released {

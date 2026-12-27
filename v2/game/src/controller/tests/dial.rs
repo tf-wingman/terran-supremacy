@@ -108,6 +108,20 @@ fn bumpers_turn_wheel_pages_without_dispatching_a_station_change_or_flick() {
 }
 
 #[test]
+fn cross_can_accept_a_bumper_selection_with_both_sticks_at_rest() {
+    let (ctx, mut pad, mut p) = diagram();
+    pad.wheel = true;
+    p.digital_mut().press(RightTrigger);
+    frame(&ctx, &mut pad, &mut p);
+    assert_eq!(pad.dial, [Page(1)]);
+    p.digital_mut().reset_all();
+    p.digital_mut().press(South);
+    frame(&ctx, &mut pad, &mut p);
+    assert_eq!(pad.dial, [CommitWheel { held: false }]);
+    assert!(!ctx.input(|i| i.pointer.any_down()));
+}
+
+#[test]
 fn aiming_requires_a_fresh_deflection_and_recentering_cancels() {
     let (ctx, mut pad, mut p) = diagram();
     p.analog_mut().set(LeftStickX, 1.);
