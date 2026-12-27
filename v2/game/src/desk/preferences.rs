@@ -15,6 +15,12 @@ pub(super) struct Settings {
     labels: bool,
     grid: bool,
     snap: bool,
+    #[serde(default = "vibration_default")]
+    vibration: bool,
+}
+
+fn vibration_default() -> bool {
+    true
 }
 
 impl Settings {
@@ -29,6 +35,7 @@ impl Settings {
             labels: d.view.labels,
             grid: d.view.grid,
             snap: d.view.snap,
+            vibration: d.vibration,
         }
     }
 
@@ -38,6 +45,7 @@ impl Settings {
         d.view.labels = self.labels;
         d.view.grid = self.grid;
         d.view.snap = self.snap;
+        d.vibration = self.vibration;
         d.music = self.music.clamp(0., 1.);
         d.effects = self.effects.clamp(0., 1.);
         d.mute = self.mute;
@@ -140,6 +148,7 @@ mod tests {
     fn the_saved_mix_and_sky_do_not_restore_a_session() {
         let mut d = Desk {
             mute: true,
+            vibration: false,
             effects: 0.18,
             soundtrack: 1,
             ..Desk::default()
@@ -166,12 +175,14 @@ mod tests {
         let mut d = Desk::default();
         let mut data = serde_json::to_value(Settings::read(&d)).unwrap();
         assert_eq!(data["track"], "Orbital Dawn");
+        data.as_object_mut().unwrap().remove("vibration");
         data["music"] = 15.into();
         data["effects"] = (-8).into();
         serde_json::from_value::<Settings>(data.clone())
             .unwrap()
             .apply(&mut d);
         assert_eq!([d.music, d.effects], [1., 0.]);
+        assert!(d.vibration);
         data["track"] = "Unknown".into();
         assert!(serde_json::from_value::<Settings>(data).is_err());
     }

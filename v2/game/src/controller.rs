@@ -11,6 +11,7 @@ use bevy_egui::{
 };
 mod chords;
 mod dial;
+pub mod haptics;
 mod keyboard;
 mod navigation;
 
@@ -63,6 +64,7 @@ pub enum DialInput {
 #[derive(Resource, Default)]
 pub struct Pad {
     pub connected: bool,
+    pub confirming: Option<Entity>,
     pub active: bool,
     /// Drained by the editor once per frame, including on multipass frames.
     pub actions: Vec<PadAction>,
@@ -259,6 +261,7 @@ impl Pad {
         dt: f32,
     ) {
         use Button::*;
+        self.confirming = None;
         if let Some(timeout) = self.restore_click_timeout.take() {
             ctx.options_mut(|o| o.input_options.max_click_duration = timeout);
         }
@@ -301,6 +304,7 @@ impl Pad {
             return;
         }
         self.active = true;
+        self.confirming = p.just_pressed(South).then_some(id);
         if self.held.is_none() && !self.wheel && self.type_with_controller(ctx, id, p, input, dt) {
             self.voice(p);
             return;

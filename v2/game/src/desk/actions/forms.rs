@@ -202,6 +202,8 @@ impl Desk {
             skin::switch(ui, w, "Show labels", &mut self.view.labels);
             skin::switch(ui, w, "Show grid", &mut self.view.grid);
             skin::switch(ui, w, "Snap to grid", &mut self.view.snap);
+            #[cfg(not(target_arch = "wasm32"))]
+            skin::switch(ui, w, "Pad vibration", &mut self.vibration);
         });
         ui.separator();
         ui.label(

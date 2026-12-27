@@ -1,6 +1,7 @@
 //! A preview is a proposal on one station. Network saves, Emma, undo and
 //! the real diagram only ever see a complete, confirmed edit.
 use super::*;
+use crate::controller::haptics::Pulse;
 use station::{Link, LinkKind};
 
 const CELL: f32 = 16.;
@@ -257,12 +258,22 @@ impl Desk {
             PadAction::Activate => {
                 match order.task.commit(&mut self.book) {
                     Ok(Some(cue)) => {
+                        if self.pad_snap {
+                            self.haptics.queue(match cue {
+                                Cue::Connect => Pulse::Connect,
+                                Cue::Deploy => Pulse::Deploy,
+                                _ => Pulse::Move,
+                            });
+                        }
                         self.helm.order = None;
                         self.audio.cue(cue);
                     }
                     Ok(None) => self.audio.cue(Cue::Dock),
                     Err(e) => {
                         order.warning = Some(e.clone());
+                        if self.pad_snap {
+                            self.haptics.queue(Pulse::Blocked);
+                        }
                         self.audio.cue(Cue::Cancel);
                         self.show_notice(e);
                     }

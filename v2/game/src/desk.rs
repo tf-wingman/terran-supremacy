@@ -48,6 +48,8 @@ enum Panel {
 pub struct Desk {
     pad_active: bool,
     pad_snap: bool,
+    haptics: crate::controller::haptics::Haptics,
+    vibration: bool,
     helm: helm::Helm,
     wheel: wheel::Wheel,
     panel: Panel,
@@ -91,6 +93,8 @@ impl Default for Desk {
             book,
             pad_active: false,
             pad_snap: false,
+            haptics: Default::default(),
+            vibration: true,
             helm: Default::default(),
             wheel: Default::default(),
             panel: Panel::Properties,
@@ -135,6 +139,7 @@ pub fn frame(
     mut contexts: EguiContexts,
     mut desk: NonSendMut<Desk>,
     mut pad: ResMut<Pad>,
+    mut rumble: bevy::prelude::MessageWriter<bevy::input::gamepad::GamepadRumbleRequest>,
 ) -> bevy::prelude::Result {
     let ctx = contexts.ctx_mut()?;
     if desk.art.is_none() {
@@ -159,6 +164,9 @@ pub fn frame(
     egui::CentralPanel::default()
         .frame(Frame::NONE.fill(DEEP))
         .show(ctx, |ui| desk.show(ui, &mut pad));
+    let (enabled, now) = (desk.vibration, desk.time);
+    desk.haptics
+        .flush(pad.confirming, enabled, now, &mut rumble);
     if !ctx.input(|i| i.pointer.any_down()) {
         desk.save_settings();
     }
