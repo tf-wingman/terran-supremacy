@@ -64,13 +64,31 @@ For a partial assignment, Shift-click the relevant items and request a plan for 
 
 ## Flight controls
 
-**F1** opens the in-game manual. **Q** opens quick orders and a right-click brings up actions at the pointer. Drag from a ship's port to another ship to route automatically, or drop on a specific port to pin that end. A ship can link to a detail diagram through **E**. Use **Ctrl+Shift+N** for a new project and **Ctrl+N** to add a diagram.
+**Cross** or **Enter** picks the nearest ship. Use the left stick or arrow keys to pick a neighbor. The gold ring shows the active target. For a quick tour, press **R1** or **]** to highlight one of its bridges, then **Cross** or **Enter** to travel to the other end. You can follow an inbound bridge in reverse without changing its arrows.
 
-When **Snap to grid** is on, a new ship lines up with nearby centers and edges. Green guides show the row and column before you release it. For example, drop a queue directly below Storefront and pull a bridge from the lower port to make a straight route. Turn snapping off in **View and sound** for free placement.
+| Action | PlayStation | Keyboard |
+| --- | --- | --- |
+| Pick a target | Left stick or D-pad | Arrows. Tab cycles every object, including frames and bridges |
+| Inspect, follow a bridge or open a detail | Cross | Enter |
+| Cancel, step back or clear selection | Circle | Esc |
+| Cycle attached bridges, or switch stations when clear | L1 / R1 | [ / ] |
+| Open actions for the target or build on an empty selection | Square | R |
+| Open quick orders | Triangle | Q |
+| Pan and zoom | Right stick, L2 / R2 | WASD, + / − |
+| Toggle precision cursor | L3 | Move the mouse to resume pointer control |
+| Talk to Emma | Create / Share | F4 |
+| Dictate text | R3 | F3 |
+| Open the command deck | Options | Esc with no selection or panel |
 
-Use **WASD** or Space and drag to pan. The wheel zooms toward the pointer. **Z** focuses the selection or returns to the previous view. At high zoom, select a ship and click a destination marker to travel along its bridge. **F** fits the diagram. **F10** hides the HUD. An active microphone keeps its stop button.
+**Wheels.** Aim with the stick or D-pad and press Cross. L1 and R1 rotate through available orders or change construction bays. You can also hold the wheel button, aim and release when the center says **Release to use**. Voice actions require a button press. On the keyboard, use arrows to aim, Page Up and Page Down to change bays and Enter to confirm. On the map, Emma’s **Talk** and **Dictate** buttons switch the two voice channels directly.
 
-With a PlayStation controller, move the cursor with the left stick and pan or scroll with the right. Cross selects or drags, Circle backs out, Square opens actions and Triangle opens tools or the text keyboard. Use the D-pad to hop between ships, L1/R1 for diagrams, L2/R2 for zoom, L3 for fit, R3 for dictation, Share/Create for Emma and Options for the command deck.
+**Build.** Pick **Build** from quick orders, choose a ship, then position its hologram. From the action wheel **Move** repositions a ship and **Connect** starts a bridge. The keyboard shortcuts are **G** and **C**. During placement, L1 and R1 or the bracket keys set fine and wide steps. A red berth is occupied. When building from a selected ship, press **Square** or **Space** to add a bridge to the preview. Confirm once to deploy both, or cancel to leave the station untouched.
+
+**Edit.** Press **F2** to rename and **E** for details. To dictate from a controller, focus a field and toggle R3. Triangle opens the text keyboard. In name dialogs Cross accepts the name once the keyboard is closed. Hold Ctrl or Shift with an arrow to nudge a selection by 1 or 10 units. **Ctrl+Shift+N** creates a project. **Ctrl+N** adds a diagram.
+
+**Mouse.** Right-click for actions. Drag a port to another ship or pin the endpoint by dropping it on a port. Automatic orbital bridges turn in 45° or 90° steps. Explicit curves and the flat diagram view (**M**) retain their own routing. **Snap to grid** aligns new ships with nearby rows and columns. Turn it off in **View and sound** for free placement with the mouse.
+
+**Camera.** Space and drag pans. The wheel zooms toward the pointer. **Z** focuses the selection or returns to the previous view. At high zoom, click a destination marker to follow its bridge. **F** fits the diagram. **F10** hides the HUD while keeping the mic controls accessible. **F1** opens the manual. On supported native controllers, **Pad vibration** controls feedback on construction and blocked orders.
 
 The gear opens **View and sound**. Switch between *Orbital Dawn* and *Voyage* without interrupting the map. The default mix plays *Orbital Dawn* at 66% with effects at 55%. Engine sounds follow camera movement across the stereo field. Music and effects fade down for speech. Desktop preferences live under `$XDG_CONFIG_HOME/terran-supremacy/v2/settings.json` or `~/.config/terran-supremacy/v2/settings.json`. Browsers store these choices per origin. Neither preference store enables a microphone.
 
