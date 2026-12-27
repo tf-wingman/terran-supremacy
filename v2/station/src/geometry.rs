@@ -3,6 +3,8 @@ mod layout;
 pub use layout::layout;
 mod routing;
 pub use routing::path;
+mod orbital;
+pub use orbital::{orbital_path, orbital_span};
 
 use crate::{Diagram, Id, Node};
 use std::collections::HashSet;
