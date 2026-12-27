@@ -136,6 +136,67 @@ pub fn blade(p: &Painter, r: Rect, slant: f32, active: bool, hot: bool) {
     );
 }
 
+/// Use the map's primary and secondary command shapes inside the consoles.
+/// Keep the interaction tied to the action even when a status update
+/// replaces a neighboring button between pointer press and release.
+pub(super) fn order(
+    ui: &mut Ui,
+    r: Rect,
+    label: &str,
+    icon: editor::icons::Icon,
+    primary: bool,
+) -> Response {
+    let hit = ui
+        .interact(
+            r,
+            ui.make_persistent_id(("order", label, icon)),
+            Sense::click(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand);
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+    let p = ui.painter();
+    let hot = hit.hovered() || hit.has_focus();
+    let r = r.shrink(1.);
+    blade(p, r, 9., primary, hot);
+    if hot && primary {
+        line(
+            p,
+            r.left_top() + vec2(9., 1.),
+            r.right_top() + vec2(-1., 1.),
+            WHITE,
+            1.7,
+        );
+    }
+    let color = if primary || hot { WHITE } else { ICE };
+    let width = (r.width() - 43.).max(70.);
+    let mut g = p.layout_no_wrap(label.to_owned(), font(14.5), color);
+    if g.size().x > width {
+        g = p.layout_no_wrap(
+            label.to_owned(),
+            font((14.5 * width / g.size().x).max(11.)),
+            color,
+        );
+    }
+    let center = r.center()
+        + vec2(
+            0.,
+            if hit.is_pointer_button_down_on() {
+                1.
+            } else {
+                0.
+            },
+        );
+    editor::icons::glyph(
+        p,
+        icon,
+        center - vec2((g.size().x + 7.) * 0.5, 0.),
+        17.,
+        color,
+    );
+    p.galley(center - g.size() * 0.5 + vec2(12., 0.), g, color);
+    hit
+}
+
 pub fn target(
     ui: &mut Ui,
     r: Rect,
@@ -266,4 +327,58 @@ pub(super) fn console_title(ui: &mut Ui, icon: editor::icons::Icon, label: &str,
         editor::icons::glyph(ui.painter(), icon, r.center(), 23., tint);
     }
     ui.add(Label::new(RichText::new(label).font(font(21.)).color(WHITE)).truncate());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use editor::icons::Icon;
+
+    #[test]
+    fn approval_requires_its_own_pointer_press_and_release() {
+        let ctx = Context::default();
+        let mut fonts = FontDefinitions::default();
+        fonts.families.insert(
+            FontFamily::Name("Display".into()),
+            fonts.families[&FontFamily::Proportional].clone(),
+        );
+        ctx.set_fonts(fonts);
+        let frame = |run: u32, label: &str, down: Option<bool>| {
+            let r = rect(100., 90., 208., 36.);
+            let mut events = vec![Event::PointerMoved(r.center())];
+            if let Some(pressed) = down {
+                events.push(Event::PointerButton {
+                    pos: r.center(),
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            let mut clicked = false;
+            let _ = ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(rect(0., 0., 600., 400.)),
+                    focused: true,
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        ui.push_id(run, |ui| {
+                            clicked = order(ui, r, label, Icon::Play, true).clicked()
+                        });
+                    });
+                },
+            );
+            clicked
+        };
+        let approve = "Approve and implement";
+        frame(1, "View assignment", None);
+        assert!(!frame(1, "View assignment", Some(true)));
+        assert!(!frame(1, approve, Some(false)));
+        assert!(!frame(1, approve, Some(true)));
+        assert!(!frame(2, approve, Some(false)));
+        assert!(!frame(2, approve, Some(true)));
+        assert!(frame(2, approve, Some(false)));
+    }
 }

@@ -1,7 +1,7 @@
 //! Direct editing of the object under selection. A focused field coalesces
 //! typing into one undo step without postponing autosave until focus moves.
 use super::*;
-use editor::icons::{Icon, action_button, glyph, icon_button};
+use editor::icons::{Icon, glyph, icon_button};
 use station::{Arrows, Link, Port, Route};
 
 fn port_name(port: Option<Port>) -> &'static str {
@@ -128,9 +128,9 @@ impl Changes {
 pub(super) fn caption(ui: &mut Ui, label: &str) {
     ui.label(RichText::new(label).size(13.).color(MUTED));
 }
-pub(super) fn wide(ui: &mut Ui, label: &str, icon: Icon, accent: Option<C>) -> Response {
+pub(super) fn wide(ui: &mut Ui, label: &str, icon: Icon, primary: bool) -> Response {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::hover());
-    action_button(ui, r, label, icon, accent)
+    skin::order(ui, r, label, icon, primary)
 }
 pub(super) fn scroll(ui: &mut Ui, r: Rect, id: impl std::hash::Hash, f: impl FnOnce(&mut Ui)) {
     if r.width() < 50. || r.height() < 16. {
@@ -234,7 +234,7 @@ impl Desk {
             ui,
             caption,
             if locked { Icon::Unlock } else { Icon::Lock },
-            None,
+            false,
         )
         .on_hover_text(availability)
         .clicked()
@@ -259,10 +259,10 @@ impl Desk {
                         quantity(extra, "internal link")
                     ));
                 }
-                if wide(ui, "Align and distribute", Icon::Align, None).clicked() {
+                if wide(ui, "Align and distribute", Icon::Align, false).clicked() {
                     self.toggle_menu(Menu::Arrange, ui.cursor().left_top())
                 }
-                if wide(ui, "Duplicate", Icon::Copy, None).clicked() {
+                if wide(ui, "Duplicate", Icon::Copy, false).clicked() {
                     self.act(Act::Duplicate)
                 }
                 self.action_row(ui);
@@ -271,7 +271,7 @@ impl Desk {
             let page = self.book.page();
             ui.label(RichText::new(&page.name).size(18.).strong());
             caption(ui, &counts(page.nodes.len(), page.links.len()));
-            if wide(ui, "Rename diagram", Icon::Pen, None).clicked() {
+            if wide(ui, "Rename diagram", Icon::Pen, false).clicked() {
                 self.act(Act::RenamePage)
             }
             self.action_row(ui);
@@ -282,14 +282,14 @@ impl Desk {
             skin::switch(ui, w, "Snap to grid", &mut self.view.snap);
             skin::switch(ui, w, "Show labels", &mut self.view.labels);
             skin::switch(ui, w, "Animate ships", &mut self.view.motion);
-            if wide(ui, "View and sound", Icon::Gear, None).clicked() {
+            if wide(ui, "View and sound", Icon::Gear, false).clicked() {
                 self.act(Act::Settings)
             }
             ui.separator();
-            if wide(ui, "Auto layout", Icon::Layout, None).clicked() {
+            if wide(ui, "Auto layout", Icon::Layout, false).clicked() {
                 self.act(Act::Layout)
             }
-            if wide(ui, "Export diagram", Icon::Export, None).clicked() {
+            if wide(ui, "Export diagram", Icon::Export, false).clicked() {
                 self.toggle_menu(Menu::Export, ui.cursor().left_top())
             }
             return;
@@ -429,11 +429,11 @@ impl Desk {
                     }
                 });
                 change.swatches(ui, &mut edge.color);
-                if wide(ui, "Reverse connection", Icon::Refresh, None).clicked() {
+                if wide(ui, "Reverse connection", Icon::Refresh, false).clicked() {
                     reverse(&mut edge);
                     change.changed = true;
                 }
-                if edge.bend.is_some() && wide(ui, "Reset bend", Icon::Route, None).clicked() {
+                if edge.bend.is_some() && wide(ui, "Reset bend", Icon::Route, false).clicked() {
                     edge.bend = None;
                     change.changed = true
                 }

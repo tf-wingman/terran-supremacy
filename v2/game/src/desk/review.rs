@@ -347,7 +347,7 @@ impl Desk {
             );
             "Lock scope and request plan"
         };
-        if wide(ui, button, Icon::Plan, Some(AMBER)).clicked() {
+        if wide(ui, button, Icon::Plan, true).clicked() {
             match self.submit_form() {
                 Ok(()) => return true,
                 Err(e) => self.form_error = e,
@@ -357,7 +357,7 @@ impl Desk {
     }
 
     pub(super) fn fleet_panel(&mut self, ui: &mut Ui) {
-        if wide(ui, "Create plan", Icon::Plan, None).clicked() {
+        if wide(ui, "Create plan", Icon::Plan, false).clicked() {
             self.new_plan()
         }
         if self.net.submitting() {
@@ -418,12 +418,12 @@ impl Desk {
                 if !run.instruction.is_empty() {
                     ui.label(shorten(&run.instruction, 160));
                 }
-                let (label, icon, accent) = match run.phase {
-                    Phase::Review => ("Review plan", Icon::Plan, Some(AMBER)),
-                    Phase::Complete => ("Open release", Icon::Code, None),
-                    _ => ("View assignment", Icon::Eye, None),
+                let (label, icon, primary) = match run.phase {
+                    Phase::Review => ("Review plan", Icon::Plan, true),
+                    Phase::Complete => ("Open release", Icon::Code, false),
+                    _ => ("View assignment", Icon::Eye, false),
                 };
-                if wide(ui, label, icon, accent).clicked() {
+                if wide(ui, label, icon, primary).clicked() {
                     details = Some(run.id)
                 }
                 ui.horizontal_wrapped(|ui| {

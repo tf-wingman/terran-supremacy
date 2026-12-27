@@ -1,7 +1,7 @@
 //! Only the human-facing review window can submit an Approval. It sends the
 //! exact documents displayed here. The host compares all five sections.
 use super::*;
-use editor::icons::{Icon, action_button, icon_button};
+use editor::icons::{Icon, icon_button};
 use inspector::caption;
 use serde_json::json;
 use station::fleet::{Approval, Phase, Run};
@@ -475,7 +475,7 @@ impl Desk {
             }
             if run.phase == Phase::Review && blocked.is_none() {
                 let (r, _) = ui.allocate_exact_size(vec2(208., 36.), Sense::hover());
-                if action_button(ui, r, "Approve and implement", Icon::Play, Some(AMBER)).clicked()
+                if skin::order(ui, r, "Approve and implement", Icon::Play, true).clicked()
                 {
                     match approve(run, &self.book) {
                         Ok(approval) => {

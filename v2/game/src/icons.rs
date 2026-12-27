@@ -1,6 +1,6 @@
 //! Line icons in a common 24-unit grid. Painter paths avoid font-specific
 //! symbols on the web and make disabled actions legible on both clients.
-use crate::art::{BLUE, FG, LINE, MUTED, RAISED};
+use crate::art::{BLUE, FG, LINE, MUTED};
 use bevy_egui::egui::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
@@ -573,43 +573,4 @@ pub fn icon_button(
         },
     );
     resp.on_hover_text(tip)
-}
-pub fn action_button(
-    ui: &mut Ui,
-    r: Rect,
-    label: &str,
-    icon: Icon,
-    accent: Option<Color32>,
-) -> Response {
-    let resp = ui
-        .interact(
-            r,
-            ui.make_persistent_id((label, icon, r.min.x as i32, r.min.y as i32)),
-            Sense::click(),
-        )
-        .on_hover_cursor(CursorIcon::PointingHand);
-    let p = ui.painter();
-    let fill = accent.unwrap_or(RAISED);
-    let c = if accent.is_some() {
-        Color32::from_rgb(12, 22, 34)
-    } else {
-        FG
-    };
-    p.rect_filled(
-        r,
-        6.,
-        if resp.hovered() {
-            fill.lerp_to_gamma(Color32::WHITE, 0.12)
-        } else {
-            fill
-        },
-    );
-    if accent.is_none() {
-        p.rect_stroke(r, 6., Stroke::new(1.0_f32, LINE), StrokeKind::Inside);
-    }
-    let g = p.layout_no_wrap(label.to_owned(), crate::art::font(14.), c);
-    let mid = r.center();
-    glyph(p, icon, mid - vec2((g.size().x + 7.) * 0.5, 0.), 17., c);
-    p.galley(mid - g.size() * 0.5 + vec2(12., 0.), g, c);
-    resp
 }
