@@ -369,6 +369,7 @@ impl Desk {
         self.dialogs(ui.ctx());
         pad.deck = self.menu.is_some() || self.dialog.is_some_and(Dialog::uses_deck);
         pad.manual = self.dialog == Some(Dialog::Help);
+        pad.positioning = self.positioning();
         pad.station = (self.dialog.is_none()
             && self.menu.is_none()
             && !self.gesture.active()

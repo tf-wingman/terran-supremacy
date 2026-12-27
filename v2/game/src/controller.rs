@@ -76,6 +76,8 @@ pub struct Pad {
     pub manual: bool,
     /// Where to resume precise control. None while a form owns the pad.
     pub station: Option<Pos2>,
+    /// Grid movement repeats faster than selecting individual ships.
+    pub positioning: bool,
     free: bool,
     /// Keep D-pad pixel steps while placing ships or connecting ports.
     pub precise: bool,

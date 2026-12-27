@@ -425,6 +425,49 @@ fn focus_mode_does_not_generate_pointer_clicks_or_drag_the_station() {
 }
 
 #[test]
+fn grid_taps_are_single_steps_but_holding_covers_more_ground() {
+    for rate in [30, 60, 120] {
+        let count = |positioning, frames| {
+            let mut p = Gamepad::default();
+            p.digital_mut().press(DPadRight);
+            let mut pad = Pad {
+                positioning,
+                ..Pad::default()
+            };
+            for _ in 0..frames {
+                pad.navigate(&p, 1. / rate as f32);
+                p.digital_mut().clear();
+            }
+            pad.actions.len()
+        };
+        assert_eq!(count(true, rate / 5), 1);
+        assert!(count(true, rate) >= count(false, rate) + 3);
+    }
+}
+
+#[test]
+fn new_button_press_after_flick_does_not_require_releasing_stick_first() {
+    let ctx = egui::Context::default();
+    let mut p = Gamepad::default();
+    let mut pad = Pad {
+        station: Some(pos2(10., 10.)),
+        wait_for_neutral: true,
+        ..Pad::default()
+    };
+    p.analog_mut().set(LeftStickX, 1.);
+    frame(&ctx, &mut pad, &mut p);
+    assert!(pad.actions.is_empty());
+    for (button, action) in [(RightTrigger, PadAction::Next), (East, PadAction::Back)] {
+        p.digital_mut().press(button);
+        frame(&ctx, &mut pad, &mut p);
+        assert_eq!(pad.actions, [action]);
+        p.digital_mut().release(button);
+        frame(&ctx, &mut pad, &mut p);
+        assert!(pad.actions.is_empty());
+    }
+}
+
+#[test]
 fn thumb_click_enters_free_motion_at_selected_ship_and_returns_to_snapping() {
     let ctx = egui::Context::default();
     let mut device = Gamepad::default();

@@ -50,7 +50,8 @@ impl Pad {
             }
         }
         let dir = compass(p, self.nudge.direction);
-        let step = self.nudge.step(dir, dt, 0.175);
+        let interval = if self.positioning { 0.080 } else { 0.175 };
+        let step = self.nudge.step(dir, dt, interval);
         if step != IVec2::ZERO {
             self.actions.push(Step(vec2(step.x as f32, step.y as f32)));
         }

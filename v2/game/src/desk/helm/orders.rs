@@ -220,6 +220,13 @@ impl Task {
 }
 
 impl Desk {
+    pub(in crate::desk) fn positioning(&self) -> bool {
+        self.helm
+            .order
+            .as_ref()
+            .is_some_and(|o| matches!(o.task, Task::Grid { .. }))
+    }
+
     pub(in crate::desk) fn ordering(&self) -> bool {
         self.helm.order.is_some()
     }

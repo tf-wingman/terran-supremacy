@@ -30,10 +30,23 @@ impl Pad {
             // The same deflection that selected a command must not move the
             // pointer, jump to another ship, or pan the newly opened panel.
             if self.wait_for_neutral {
-                if !neutral || p.right_stick().length() > 0.30 {
+                if neutral && p.right_stick().length() <= 0.30 {
+                    self.wait_for_neutral = false;
+                } else if !self.steering()
+                    || !p.any_just_pressed([
+                        East,
+                        South,
+                        Start,
+                        LeftTrigger,
+                        RightTrigger,
+                        West,
+                        North,
+                    ])
+                {
+                    // Ignore held steering after a flick, but never swallow
+                    // a fresh button press, especially Circle to cancel.
                     return true;
                 }
-                self.wait_for_neutral = false;
             }
             let Some(button) = [North, West].into_iter().find(|&b| p.just_pressed(b)) else {
                 return false;
