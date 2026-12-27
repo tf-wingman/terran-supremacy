@@ -34,16 +34,20 @@ impl Pad {
             let Some(button) = [North, West].into_iter().find(|&b| p.just_pressed(b)) else {
                 return false;
             };
-            if !self.canvas.is_some_and(|area| area.contains(point))
+            if !self.steering() && !self.canvas.is_some_and(|area| area.contains(point))
                 || p.any_just_pressed([South, East])
             {
                 return false;
             }
-            self.dial.push(DialInput::Wheel {
-                quick: button == North,
-                point,
-            });
-            self.warp(point);
+            if self.steering() {
+                self.actions.push(PadAction::Orders(button == North));
+            } else {
+                self.dial.push(DialInput::Wheel {
+                    quick: button == North,
+                    point,
+                });
+                self.warp(point);
+            }
             self.capture = Some(id);
             self.nudge = Repeat::default();
             self.selector = Some(Selector {

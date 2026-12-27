@@ -47,6 +47,7 @@ enum Panel {
 
 pub struct Desk {
     pad_active: bool,
+    pad_snap: bool,
     helm: helm::Helm,
     wheel: wheel::Wheel,
     panel: Panel,
@@ -89,6 +90,7 @@ impl Default for Desk {
         Self {
             book,
             pad_active: false,
+            pad_snap: false,
             helm: Default::default(),
             wheel: Default::default(),
             panel: Panel::Properties,
@@ -206,6 +208,7 @@ impl Desk {
     }
     fn show(&mut self, ui: &mut Ui, pad: &mut Pad) {
         self.pad_active = pad.using_gamepad();
+        self.pad_snap = pad.steering();
         self.panels.width = ui.max_rect().width();
         let editing = self.gesture.active()
             || self.wheel.open()
@@ -271,10 +274,11 @@ impl Desk {
         self.flight_controls(ui.ctx());
         let full = ui.max_rect();
         self.frame_page(full);
-        let blocked = ui
-            .ctx()
-            .pointer_latest_pos()
-            .is_some_and(|pt| self.panels.blocks(pt));
+        let blocked = !self.pad_snap
+            && ui
+                .ctx()
+                .pointer_latest_pos()
+                .is_some_and(|pt| self.panels.blocks(pt));
         let drawing =
             self.dialog.is_none() && self.menu.is_none() && !self.wheel.open() && !blocked;
         pad.canvas = Some(if drawing { full } else { Rect::NOTHING });
@@ -288,17 +292,48 @@ impl Desk {
                         self.toggle_menu(Menu::Command, full.min);
                     }
                 }
-                _ if self.dialog.is_some() || !drawing => continue,
+                PadAction::Pointer(free) => {
+                    self.show_notice(if free {
+                        "Precision cursor   ·   L3 to target ships"
+                    } else {
+                        "Targeting ships   ·   L3 for cursor"
+                    });
+                    self.audio.cue(Cue::Servo);
+                }
+                _ if !drawing
+                    || self.dialog.is_some()
+                    || self.menu.is_some()
+                    || self.wheel.open() =>
+                {
+                    continue;
+                }
+                PadAction::Step(direction) => self.steer(direction),
+                PadAction::Activate => self.activate_target(),
+                PadAction::Back => self.pad_back(ui.ctx()),
+                PadAction::Orders(quick) => self.launch_wheel(quick, self.station_focus()),
                 PadAction::Fit => self.cameras.explicit = true,
-                PadAction::Zoom(k) => self.view.zoom(k, pad.reticle().unwrap_or(full.center())),
+                PadAction::Zoom(k) => {
+                    let at = if self.pad_snap {
+                        self.station_focus()
+                    } else {
+                        pad.reticle().unwrap_or(full.center())
+                    };
+                    self.view.zoom(k, at)
+                }
                 PadAction::Pan(x, y) => self.view.center += vec2(x, y) / self.view.scale,
                 PadAction::Previous | PadAction::Next => {
-                    self.gesture.cancel(&mut self.book);
-                    self.book.adjacent(if matches!(action, PadAction::Next) {
+                    let step = if matches!(action, PadAction::Next) {
                         1
                     } else {
                         -1
-                    });
+                    };
+                    if self.pad_snap && self.book.single().is_some() {
+                        self.cycle_bridge(step);
+                    } else {
+                        self.gesture.cancel(&mut self.book);
+                        self.book.adjacent(step);
+                        self.audio.cue(Cue::Servo);
+                    }
                 }
                 PadAction::Quick => self.launch_wheel(true, pad.reticle().unwrap_or(full.center())),
             }
@@ -320,6 +355,13 @@ impl Desk {
         self.dialogs(ui.ctx());
         pad.deck = self.menu.is_some() || self.dialog == Some(Dialog::Inventory);
         pad.manual = self.dialog == Some(Dialog::Help);
+        pad.station = (self.dialog.is_none()
+            && self.menu.is_none()
+            && !self.gesture.active()
+            && self.tool == Tool::Select
+            && !self.panels.visible(Side::Shapes)
+            && (!self.panels.visible(Side::Inspector) || self.panel == Panel::Properties))
+            .then(|| self.station_focus());
         if ui.input(|i| i.pointer.any_click()) {
             self.audio.cue(Cue::Select)
         }

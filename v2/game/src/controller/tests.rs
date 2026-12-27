@@ -385,3 +385,66 @@ fn a_frame_stall_preserves_an_adjacent_controller_tap_but_not_a_hold() {
         assert_eq!(ctx.options(|o| o.input_options.max_click_duration), timeout);
     }
 }
+
+#[test]
+fn focus_mode_does_not_generate_pointer_clicks_or_drag_the_station() {
+    let ctx = egui::Context::default();
+    let mut p = Gamepad::default();
+    let mut pad = Pad {
+        station: Some(pos2(140., 198.)),
+        canvas: Some(Rect::NOTHING),
+        ..Pad::default()
+    };
+    p.analog_mut().set(LeftStickX, 0.32);
+    frame(&ctx, &mut pad, &mut p);
+    assert!(pad.actions.is_empty());
+    p.analog_mut().set(LeftStickX, 1.);
+    frame(&ctx, &mut pad, &mut p);
+    assert_eq!(pad.actions, [PadAction::Step(vec2(1., 0.))]);
+    p.analog_mut().set(LeftStickY, 0.44);
+    frame(&ctx, &mut pad, &mut p);
+    assert!(pad.actions.is_empty());
+    p.analog_mut().set(LeftStickY, 0.88);
+    frame(&ctx, &mut pad, &mut p);
+    assert_eq!(pad.actions, [PadAction::Step(vec2(1., -1.))]);
+    p = Gamepad::default();
+    for (button, action) in [
+        (South, PadAction::Activate),
+        (East, PadAction::Back),
+        (RightTrigger, PadAction::Next),
+        (West, PadAction::Orders(false)),
+    ] {
+        p.digital_mut().press(button);
+        frame(&ctx, &mut pad, &mut p);
+        assert_eq!(pad.actions, [action]);
+        assert!(pad.reticle().is_none() && pad.dial.is_empty());
+        assert!(!ctx.input(|i| i.pointer.any_down() || i.pointer.any_click()));
+        p.digital_mut().release(button);
+        frame(&ctx, &mut pad, &mut p);
+    }
+}
+
+#[test]
+fn thumb_click_enters_free_motion_at_selected_ship_and_returns_to_snapping() {
+    let ctx = egui::Context::default();
+    let mut device = Gamepad::default();
+    let anchor = pos2(152., 77.);
+    let mut pad = Pad {
+        station: Some(anchor),
+        canvas: input().screen_rect,
+        ..Pad::default()
+    };
+    for free in [true, false] {
+        device.digital_mut().press(LeftThumb);
+        frame(&ctx, &mut pad, &mut device);
+        assert_eq!(pad.actions, [PadAction::Pointer(free)]);
+        assert_eq!(pad.reticle(), free.then_some(anchor));
+        device.digital_mut().release(LeftThumb);
+        frame(&ctx, &mut pad, &mut device);
+        device.analog_mut().set(LeftStickX, 1.);
+        frame(&ctx, &mut pad, &mut device);
+        assert_eq!(pad.actions.is_empty(), free);
+        assert_eq!(pad.reticle().is_some_and(|q| q.x > anchor.x), free);
+        device.analog_mut().set(LeftStickX, 0.);
+    }
+}

@@ -58,6 +58,39 @@ fn cycle(
 }
 
 impl Desk {
+    pub(super) fn station_focus(&self) -> Pos2 {
+        self.book
+            .single()
+            .and_then(|id| self.object_at(id))
+            .map(|q| self.view.at(q))
+            .filter(|p| self.view.area.contains(*p))
+            .unwrap_or(self.view.area.center())
+    }
+
+    pub(super) fn pad_back(&mut self, ctx: &Context) {
+        if let Some(id) = ctx.memory(|m| m.focused()) {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+        if self.panels.quiet {
+            self.panels.quiet = false;
+        } else if !self.panels.close() {
+            if let Some(id) = self.bridge_source() {
+                self.helm.bridge = None;
+                self.acquire(id);
+                return;
+            } else if !self.book.selection.is_empty() {
+                self.book.selection.clear();
+            } else if self.previous_page().is_some() {
+                self.act(Act::Previous);
+                return;
+            } else {
+                self.toggle_menu(Menu::Command, self.view.area.min);
+                return;
+            }
+        }
+        self.audio.cue(Cue::Cancel);
+    }
+
     fn object_at(&self, id: KeyId) -> Option<Pos2> {
         let page = self.book.page();
         page.node(id).map(charts::contact).or_else(|| {

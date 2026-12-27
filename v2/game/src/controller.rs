@@ -1,5 +1,5 @@
-//! PlayStation input shares egui's pointer path with the mouse, including
-//! hit-testing, drag thresholds, selection, menus and double clicks.
+//! Drive the station by target ID. The optional precision cursor uses egui's
+//! pointer path for free placement, drag thresholds and double clicks.
 use bevy::{
     input::gamepad::GamepadButton as Button,
     prelude::*,
@@ -12,6 +12,7 @@ use bevy_egui::{
 mod chords;
 mod dial;
 mod keyboard;
+mod navigation;
 
 pub struct ControllerPlugin;
 
@@ -32,6 +33,11 @@ impl Plugin for ControllerPlugin {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PadAction {
     Quick,
+    Step(egui::Vec2),
+    Activate,
+    Back,
+    Orders(bool),
+    Pointer(bool),
     Previous,
     Next,
     Fit,
@@ -66,6 +72,9 @@ pub struct Pad {
     /// Menus and the station list use row focus, independent of the pointer.
     pub deck: bool,
     pub manual: bool,
+    /// Where to resume precise control. None while a form owns the pad.
+    pub station: Option<Pos2>,
+    free: bool,
     /// Keep D-pad pixel steps while placing ships or connecting ports.
     pub precise: bool,
     /// Outside the canvas the right stick scrolls the panel under the cursor.
@@ -235,6 +244,7 @@ impl Pad {
         self.capture = None;
         self.keyboard = None;
         self.active = false;
+        self.free = false;
         self.warp = None;
         self.selector = None;
         self.wait_for_neutral = false;
@@ -305,12 +315,36 @@ impl Pad {
             .reticle()
             .or_else(|| ctx.pointer_hover_pos())
             .unwrap_or_else(|| bounds.center());
+        if self.held.is_none()
+            && !self.wheel
+            && p.just_pressed(LeftThumb)
+            && let Some(anchor) = self.station
+        {
+            self.free = !self.free;
+            if self.free {
+                self.warp(bounds.clamp(anchor));
+            } else {
+                self.hide_pointer(input);
+            }
+            self.wait_for_neutral = true;
+            self.nudge = Repeat::default();
+            self.actions.push(PadAction::Pointer(self.free));
+            self.voice(p);
+            return;
+        }
         if self.held.is_none() && self.wheel_input(id, p, bounds.clamp(start)) {
             self.voice(p);
             return;
         }
+        if self.steering() && self.held.is_none() {
+            self.hide_pointer(input);
+            self.navigate(p, dt);
+            self.voice(p);
+            return;
+        }
         self.warp = None;
-        let hop = !self.precise
+        let hop = !self.free
+            && !self.precise
             && self.held.is_none()
             && !p.just_pressed(South)
             && self.canvas.is_some_and(|area| area.contains(start));
@@ -525,7 +559,7 @@ fn overlay(pad: Res<Pad>, mut contexts: Query<&mut EguiContext, With<PrimaryEgui
         keyboard.draw(ctx);
         return;
     }
-    if pad.deck || pad.manual {
+    if pad.deck || pad.manual || pad.steering() {
         return;
     }
     let Some(pos) = pad.reticle() else { return };
