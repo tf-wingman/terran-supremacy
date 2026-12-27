@@ -2,9 +2,7 @@
 mod layout;
 pub use layout::layout;
 mod routing;
-pub use routing::path;
-mod orbital;
-pub use orbital::{orbital_path, orbital_span};
+pub use routing::{orbital_path, orbital_span, path};
 
 use crate::{Diagram, Id, Node};
 use std::collections::HashSet;

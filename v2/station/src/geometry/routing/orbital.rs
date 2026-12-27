@@ -1,9 +1,7 @@
 //! In orbit, straight links use the eight compass headings. The conventional
 //! path and saved coordinates remain independent of this projection.
-use super::path;
+use super::{Point, path};
 use crate::{Diagram, Link, Route};
-
-type Point = [f32; 2];
 
 /// An open bridge preview or one span between two fixed waypoints.
 pub fn orbital_span(start: Point, end: Point) -> Vec<Point> {

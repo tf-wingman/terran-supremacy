@@ -1,4 +1,6 @@
 use crate::{Diagram, Kind, Link, Node, Route};
+mod orbital;
+pub use orbital::{orbital_path, orbital_span};
 mod ports;
 mod trace;
 
@@ -131,10 +133,9 @@ impl Bounds {
     }
 }
 
-fn elbow(d: &Diagram, a: &Node, b: &Node, bend: Option<Point>, lane: f32) -> Vec<Point> {
-    let gap_x = (a.x - b.x).abs() - (a.w + b.w) * 0.5;
-    let gap_y = (a.y - b.y).abs() - (a.h + b.h) * 0.5;
-    let horizontal = gap_x >= gap_y;
+// Shared by orthogonal and compass routes. Keep parallel centerlines inside
+// both endpoint hulls until the final clipping pass.
+fn centerline(a: &Node, b: &Node, horizontal: bool, lane: f32) -> (Point, Point, f32) {
     let mut s = [a.x, a.y];
     let mut t = [b.x, b.y];
     let limit = if horizontal {
@@ -146,6 +147,14 @@ fn elbow(d: &Diagram, a: &Node, b: &Node, bend: Option<Point>, lane: f32) -> Vec
     let offset = limit * lane / (limit + lane.abs());
     s[axis] += offset;
     t[axis] += offset;
+    (s, t, offset)
+}
+
+fn elbow(d: &Diagram, a: &Node, b: &Node, bend: Option<Point>, lane: f32) -> Vec<Point> {
+    let gap_x = (a.x - b.x).abs() - (a.w + b.w) * 0.5;
+    let gap_y = (a.y - b.y).abs() - (a.h + b.h) * 0.5;
+    let horizontal = gap_x >= gap_y;
+    let (s, t, offset) = centerline(a, b, horizontal, lane);
     if let Some([x, y]) = bend {
         // Connect the two L-shaped legs across the waypoint on whichever
         // axis contains it. An anchor above a horizontal link needs a U,
@@ -315,12 +324,16 @@ pub fn path(diagram: &Diagram, edge: &Link) -> Vec<[f32; 2]> {
         let scale = offset / distance.max(0.001);
         [mid[0] - dy * scale, mid[1] + dx * scale]
     });
-    let mut points = match edge.route {
+    let points = match edge.route {
         Route::Curve => curve(s, bend, t),
         Route::Direct if edge.bend.is_some() || lane != 0. => vec![s, bend, t],
         Route::Direct => vec![s, t],
         Route::Orthogonal => elbow(diagram, a, b, edge.bend, lane),
     };
+    clip(a, b, lane, reverse, points)
+}
+
+fn clip(a: &Node, b: &Node, lane: f32, reverse: bool, mut points: Vec<Point>) -> Vec<Point> {
     let from_visible = trim(a, &mut points);
     points.reverse();
     if !from_visible || !trim(b, &mut points) {
