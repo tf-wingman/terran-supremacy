@@ -9,7 +9,7 @@ use bevy_egui::egui::{
     CursorIcon, Event as Input, Key, Painter, PointerButton, Pos2, Rect, Sense, TouchPhase, Ui,
     Vec2, pos2,
 };
-use station::{Id, Kind, geometry};
+use station::{Id, Kind};
 
 mod camera;
 mod connection;
@@ -455,23 +455,8 @@ impl Gesture {
                 if edge.trace.via.len() >= 256 {
                     return Err("This connector already has 256 waypoints.".into());
                 }
-                let route = geometry::path(book.page(), edge);
-                let index = route
-                    .windows(2)
-                    .enumerate()
-                    .min_by(|(_, a), (_, b)| {
-                        let distance = |s: &[[f32; 2]]| {
-                            let q = Pos2::from(s[0]);
-                            let dir = Pos2::from(s[1]) - q;
-                            anchor.distance_sq(
-                                q + dir
-                                    * ((anchor - q).dot(dir) / dir.length_sq().max(0.001))
-                                        .clamp(0., 1.),
-                            )
-                        };
-                        distance(a).total_cmp(&distance(b))
-                    })
-                    .map_or(0, |(i, _)| i);
+                let route = view.path(book.page(), edge);
+                let index = waypoint_slot(&route, &edge.trace.via, anchor);
                 let e = book
                     .page_mut()
                     .links
@@ -489,6 +474,26 @@ impl Gesture {
         };
         Ok(Some(Action::Edit { before, transform }))
     }
+}
+
+/// One authored span can produce several visible legs in orbit. Insert
+/// after the last authored anchor, skipping all generated routing corners.
+fn waypoint_slot(route: &[[f32; 2]], via: &[[f32; 2]], anchor: Pos2) -> usize {
+    let mut slot = 0;
+    let mut nearest = (f32::INFINITY, 0);
+    for pair in route.windows(2) {
+        while via.get(slot) == Some(&pair[0]) {
+            slot += 1;
+        }
+        let q = Pos2::from(pair[0]);
+        let dir = Pos2::from(pair[1]) - q;
+        let t = ((anchor - q).dot(dir) / dir.length_sq().max(0.001)).clamp(0., 1.);
+        let distance = anchor.distance_sq(q + dir * t);
+        if distance < nearest.0 {
+            nearest = (distance, slot);
+        }
+    }
+    nearest.1
 }
 
 impl Drag {
@@ -563,7 +568,7 @@ impl Drag {
                     .links
                     .iter()
                     .filter(|e| {
-                        let path = geometry::path(d, e);
+                        let path = view.path(d, e);
                         !path.is_empty() && path.iter().all(|&q| r.contains(view.at(q.into())))
                     })
                     .map(|e| e.id);

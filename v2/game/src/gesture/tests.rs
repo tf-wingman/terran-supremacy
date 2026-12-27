@@ -81,10 +81,8 @@ impl Canvas {
     }
 
     fn route(&self, index: usize) -> Vec<Pos2> {
-        geometry::path(self.book.page(), &self.book.page().links[index])
-            .into_iter()
-            .map(|p| self.view.at(p.into()))
-            .collect()
+        self.view
+            .route(self.book.page(), &self.book.page().links[index])
     }
 
     fn button(&mut self, pos: Pos2, button: PointerButton, pressed: bool) -> Vec<Event> {
@@ -509,6 +507,45 @@ fn hovering_a_port_previews_the_exact_parallel_route_without_editing() {
     assert_eq!(c.book.page(), &original);
     c.click(end);
     assert_eq!(preview, c.route(1));
+}
+
+#[test]
+fn open_and_snapped_orbital_previews_use_compass_headings() {
+    let mut c = Canvas::new();
+    c.book.page_mut().nodes[2].y = 180.;
+    c.tool = Tool::Connect;
+    let start = c.rect(1).right_center();
+    c.click(start);
+    let end = c.rect(2).left_center();
+    for target in [end - vec2(36., 16.), end] {
+        c.frame(vec![Input::PointerMoved(target)]);
+        let preview = c.preview.as_ref().unwrap();
+        assert_eq!(preview.first(), Some(&start));
+        assert_eq!(preview.last(), Some(&target));
+        assert!(preview.windows(2).all(|w| {
+            let d = (w[1] - w[0]).abs();
+            d.x == 0. || d.y == 0. || (d.x - d.y).abs() < 0.001
+        }));
+    }
+    let preview = c.preview.clone().unwrap();
+    assert_eq!(c.click(end), [Event::Connected]);
+    assert_eq!(preview, c.route(0));
+}
+
+#[test]
+fn generated_turns_do_not_count_as_imported_waypoints() {
+    let route = [
+        [0., 0.],
+        [80., 0.],
+        [100., 20.],
+        [180., 20.],
+        [200., 40.],
+        [270., 40.],
+    ];
+    let via = [route[3], route[3], route[4]];
+    assert_eq!(waypoint_slot(&route, &via, pos2(140., 20.)), 0);
+    assert_eq!(waypoint_slot(&route, &via, pos2(190., 30.)), 2);
+    assert_eq!(waypoint_slot(&route, &via, pos2(246., 39.)), 3);
 }
 
 #[test]

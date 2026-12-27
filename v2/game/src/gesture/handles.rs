@@ -1,7 +1,7 @@
 use super::{Book, Event, View, snap_drag};
 use crate::art::{BLUE, DEEP, MINT};
 use bevy_egui::egui::{CursorIcon, Painter, Pos2, Stroke, Vec2, pos2, vec2};
-use station::{Id, Link, Node, Port, geometry};
+use station::{Id, Link, Node, Port};
 
 /// Keep the selected side in graph coordinates, including between two clicks
 /// separated by a pan or zoom. Clicking the body leaves routing automatic.
@@ -124,7 +124,7 @@ impl EdgeHandles {
         if edge.locked || page.locked {
             return None;
         }
-        let path = geometry::path(page, edge);
+        let path = view.path(page, edge);
         Some(Self {
             id: edge.id,
             start: view.at((*path.first()?).into()),

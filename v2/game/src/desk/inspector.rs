@@ -497,7 +497,10 @@ impl Desk {
                 caption(ui, "Route");
                 ui.horizontal_wrapped(|ui| {
                     for (route, s) in [
-                        (Route::Direct, "Straight"),
+                        (
+                            Route::Direct,
+                            if self.view.flat { "Straight" } else { "Auto" },
+                        ),
                         (Route::Orthogonal, "Elbow"),
                         (Route::Curve, "Curve"),
                     ] {

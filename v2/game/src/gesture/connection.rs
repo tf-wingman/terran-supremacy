@@ -120,10 +120,7 @@ impl Connection {
                 return;
             }
             self.attach(target);
-            let points: Vec<_> = geometry::path(page, &self.draft)
-                .into_iter()
-                .map(|q| view.at(q.into()))
-                .collect();
+            let points = view.route(page, &self.draft);
             if view.flat {
                 outline(p, view.rect(node).expand(4.), MINT, 4.);
                 paint(p, points, MINT, self.draft.arrows);
@@ -144,14 +141,18 @@ impl Connection {
                     .min_by(|a, b| a.distance_sq(end).total_cmp(&b.distance_sq(end)))
                     .unwrap()
             });
-        let points = if moving_source {
-            vec![end, port]
+        let (a, b) = if moving_source {
+            (end, port)
         } else {
-            vec![port, end]
+            (port, end)
         };
         if view.flat {
-            paint(p, points, BLUE, self.draft.arrows);
+            paint(p, vec![a, b], BLUE, self.draft.arrows);
         } else {
+            let points: Vec<_> = geometry::orbital_span(a.into(), b.into())
+                .into_iter()
+                .map(Pos2::from)
+                .collect();
             view.draft_link(p, &points, &self.draft, None, moving_source);
         }
     }

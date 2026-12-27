@@ -499,7 +499,7 @@ impl View {
             bounds = bounds.union(r);
         }
         for e in &d.links {
-            for point in geometry::path(d, e) {
+            for point in self.path(d, e) {
                 bounds.extend_with(point.into());
             }
         }
@@ -544,8 +544,18 @@ impl View {
             r.center_bottom(),
         ]
     }
-    fn route(&self, d: &Diagram, edge: &Link) -> Vec<Pos2> {
-        geometry::path(d, edge)
+    /// World coordinates of the current view's rails. The fleet projection
+    /// never writes its generated turns back to the source diagram.
+    pub fn path(&self, d: &Diagram, edge: &Link) -> Vec<[f32; 2]> {
+        if self.flat {
+            geometry::path(d, edge)
+        } else {
+            geometry::orbital_path(d, edge)
+        }
+    }
+    /// Screen coordinates for one bridge, including an uncommitted preview.
+    pub fn route(&self, d: &Diagram, edge: &Link) -> Vec<Pos2> {
+        self.path(d, edge)
             .into_iter()
             .map(|q| self.at(q.into()))
             .collect()
@@ -555,8 +565,8 @@ impl View {
         // visible inputs belong in this fingerprint, never the note bodies.
         let mut graph = DefaultHasher::new();
         let mut screen = DefaultHasher::new();
-        d.id.hash(&mut graph);
-        (d.locked, self.flat, self.labels).hash(&mut screen);
+        (d.id, self.flat).hash(&mut graph);
+        (d.locked, self.labels).hash(&mut screen);
         let origin = self.at(Pos2::ZERO);
         [
             origin.x,
@@ -593,7 +603,7 @@ impl View {
         let stamp = (graph.finish(), screen.finish());
         // Pan, zoom, label changes and locks never rerun obstacle routing.
         if view.stamp.is_none_or(|last| last.0 != stamp.0) {
-            view.world = d.links.iter().map(|e| geometry::path(d, e)).collect();
+            view.world = d.links.iter().map(|e| self.path(d, e)).collect();
         }
         if view.stamp != Some(stamp) {
             view.paths = view
@@ -1405,6 +1415,42 @@ mod tests {
         d.links[0].to_port = None;
         d.links[0].bend = Some([44., 102.]);
         assert_ne!(view.projection(&d).stamp.unwrap().0, graph);
+    }
+
+    #[test]
+    fn changing_view_reroutes_the_drawing_and_its_hit_targets_without_editing() {
+        let mut view = View {
+            area: Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.)),
+            ..Default::default()
+        };
+        let mut d = Diagram::new("Offset");
+        d.nodes = vec![
+            Node::new(Kind::Server, -300., -100.),
+            Node::new(Kind::Worker, 300., 100.),
+        ];
+        let mut e = Link::new(d.nodes[0].id, d.nodes[1].id);
+        e.trace.start = Some([1., 0.5]);
+        e.trace.end = Some([0., 0.5]);
+        d.links.push(e.clone());
+        let direct = geometry::path(&d, &e);
+        let orbital = geometry::orbital_path(&d, &e);
+        assert_ne!(direct, orbital);
+        for zoom in [0.6, 1., 1.8] {
+            view.scale = zoom;
+            let sample = |path: &[[f32; 2]]| {
+                let screen = path.iter().map(|&q| view.at(q.into())).collect::<Vec<_>>();
+                along(&screen, 0.23).unwrap().0
+            };
+            let a = sample(&orbital);
+            let b = sample(&direct);
+            for flat in [false, true, false] {
+                view.flat = flat;
+                assert_eq!(view.hit(&d, a), (!flat).then_some(e.id));
+                assert_eq!(view.hit(&d, b), flat.then_some(e.id));
+                view.drawn_geometry(|paths, _, _| assert_eq!(paths[0], view.route(&d, &e)));
+            }
+        }
+        assert_eq!(d.links, [e]);
     }
 
     #[test]

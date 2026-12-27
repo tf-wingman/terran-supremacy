@@ -149,7 +149,7 @@ fn frame_detailed(view: &mut View, page: &station::Diagram, panels: &Panels) {
         bounds = bounds.union(r);
     }
     for e in &page.links {
-        for q in station::geometry::path(page, e) {
+        for q in view.path(page, e) {
             bounds.extend_with(q.into());
         }
     }
@@ -208,7 +208,7 @@ impl Desk {
         for e in &page.links {
             if ids.contains(&e.id) {
                 ids.extend([e.from, e.to]);
-                for q in station::geometry::path(page, e) {
+                for q in self.view.path(page, e) {
                     bounds.extend_with(q.into());
                 }
             }
