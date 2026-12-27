@@ -81,8 +81,15 @@ impl Desk {
         job.wrap.max_rows = 3;
         job.wrap.break_anywhere = false;
         let g = p.layout_job(job);
+        let bottom = if self.panels.quiet {
+            39.
+        } else if self.flight_mode() {
+            64. * self.panels.scale()
+        } else {
+            55. * self.panels.scale()
+        };
         let r = Rect::from_center_size(
-            area.center_bottom() - vec2(0., g.size().y / 2. + 39.),
+            area.center_bottom() - vec2(0., g.size().y / 2. + bottom),
             vec2(g.size().x + 44., g.size().y + 20.),
         );
         let mut p = p.clone();

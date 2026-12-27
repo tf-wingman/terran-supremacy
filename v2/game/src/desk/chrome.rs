@@ -527,8 +527,36 @@ impl Desk {
         }
         if full.width() > 500. {
             let r = rect(8. * n, h - 38. * s, n - 2., 37. * s);
-            if self.flight_key(ui, r, Icon::More, "Orders", false) {
+            if self.flight_key(ui, r, Icon::More, "More editing tools", false) {
                 self.toggle_menu(Menu::Edit, r.left_top())
+            }
+        }
+        // Make both ways into flight mode discoverable on a laptop before
+        // the first key or gamepad press. Keep short screens clear for radar.
+        let x = 9. * n;
+        let right = self.panels.radar.map_or(full.right(), |r| r.left());
+        if x + 127. * s < right {
+            let r = rect(x - 2., h - 38. * s, 126. * s, 37. * s);
+            if self.flight_text(
+                ui,
+                r,
+                Icon::Orbit,
+                "Q   ORDERS",
+                "Quick orders  ·  Aim with the mouse or arrow keys and press Enter",
+                false,
+            ) {
+                self.launch_wheel(true, self.station_focus());
+            }
+        }
+        if x + 257. * s < right && !self.book.page().nodes.is_empty() {
+            let r = rect(x + 116. * s, h - 38. * s, 140. * s, 37. * s);
+            if self.flight_text(ui, r, Icon::Controller, "TAB   TARGET",
+                "Cycle targets  ·  Arrows select ships, R opens actions, L3 toggles the controller cursor", false)
+            {
+                self.act(Act::Tool(Tool::Select));
+                self.panels.close();
+                self.helm.keyboard = true;
+                self.cycle_target(1);
             }
         }
     }
