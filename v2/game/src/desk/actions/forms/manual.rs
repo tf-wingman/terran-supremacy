@@ -15,18 +15,26 @@ const GUIDE: [Chapter; 4] = [
         title: "Flight",
         icon: Icon::Orbit,
         steps: &[
-            (
-                "Ctrl Shift N",
-                "Start a project. Its first diagram is the master map.",
-            ),
-            ("Ctrl N", "Add another diagram to this project."),
+            ("Ctrl Shift N", "Create a project. Ctrl+N adds a diagram."),
             (
                 "Ctrl K",
-                "Search projects and diagrams. Enter opens the first match.",
+                "Search the inventory. Enter opens the first match.",
             ),
             (
-                "Q  /  Right-click",
-                "Open quick orders or actions for the ship under the cursor.",
+                "Arrows  /  Tab",
+                "Pick a ship by direction. Tab cycles every object.",
+            ),
+            (
+                "[   ]",
+                "Browse bridges, or stations when nothing is selected.",
+            ),
+            (
+                "Enter  /  Esc",
+                "Inspect, follow or open a detail. Esc steps back.",
+            ),
+            (
+                "Q  /  R",
+                "Open orders or target actions. Aim and press Enter.",
             ),
             (
                 "W A S D",
@@ -43,10 +51,6 @@ const GUIDE: [Chapter; 4] = [
             ("M", "Switch between orbital and flat diagram views."),
             ("F10  /  F11", "Hide instruments or toggle fullscreen."),
             (
-                "Esc",
-                "Cancel, clear selection, then open the command deck.",
-            ),
-            (
                 "F1",
                 "Open this manual. Use Page Up and Page Down to turn pages.",
             ),
@@ -57,37 +61,37 @@ const GUIDE: [Chapter; 4] = [
         icon: Icon::Connect,
         steps: &[
             (
-                "B",
-                "Search the hangar, then drag a ship or shape onto the map.",
+                "Q  /  Build",
+                "Choose a bay with Page Up or Page Down. Aim and confirm.",
+            ),
+            ("G  /  C", "Move the target or start a bridge from it."),
+            (
+                "Arrows  /  [   ]",
+                "Place on the grid. Brackets set fine or wide steps.",
             ),
             (
-                "V  H  C  T  N",
-                "Select, pan, connect, place text or drop a freestanding note.",
+                "Space",
+                "Add or remove a bridge from the selected ship to a new one.",
+            ),
+            (
+                "Enter  /  Esc",
+                "Confirm the preview or cancel without changes.",
+            ),
+            (
+                "B  /  Right-click",
+                "Search the hangar or open actions at the pointer.",
             ),
             (
                 "Drag a port",
-                "Drop on a ship for auto routing or on a port to pin the side.",
+                "Route on 45° or 90° turns. Drop on a port to pin it.",
             ),
             (
-                "Drag a handle",
-                "Resize a ship, bend a bridge or reconnect an endpoint.",
+                "F2  /  E",
+                "Rename or inspect. Attach requirements in Notes.",
             ),
             (
-                "Double-click",
-                "Follow a linked ship to its diagram. Alt+Left returns.",
-            ),
-            ("F2  /  Enter", "Edit the selected label. Enter saves it."),
-            (
-                "E",
-                "Inspect a ship or bridge and attach requirements in Notes.",
-            ),
-            (
-                "Shift + click",
-                "Add to the selection. Drag empty space to select a group.",
-            ),
-            (
-                "Arrow keys",
-                "Nudge a selection. Hold Shift to move in larger steps.",
+                "Ctrl / Shift",
+                "With arrows, nudge by 1 or 10. Shift-click adds targets.",
             ),
             (
                 "Ctrl C / X / V / D",
@@ -108,9 +112,12 @@ const GUIDE: [Chapter; 4] = [
                 "Captain Emma",
                 "Click her portrait to chat. Drag to pin her or right-click to follow.",
             ),
-            ("F3", "Dictate into a field or note. Press again to stop."),
             (
-                "F4",
+                "F3  /  Dictate",
+                "Speak into a field or note. Press again to stop.",
+            ),
+            (
+                "F4  /  Talk",
                 "Talk to Emma about the project or direct her to fly the map.",
             ),
             (
@@ -149,41 +156,36 @@ const GUIDE: [Chapter; 4] = [
         icon: Icon::Controller,
         steps: &[
             (
-                "Left stick",
-                "Move the pointer. Aim within a command wheel.",
-            ),
-            (
-                "Right stick",
-                "Pan the map or scroll the panel under the pointer.",
-            ),
-            (
-                "D-pad",
-                "Jump between ships. Make fine adjustments while placing.",
+                "Stick  /  D-pad",
+                "Pick a ship in that direction, or position a preview.",
             ),
             (
                 "Cross  /  Circle",
-                "Select or hold to drag. Circle cancels or goes back.",
-            ),
-            (
-                "Square",
-                "Open the action wheel. Aim and confirm with Cross.",
-            ),
-            (
-                "Triangle",
-                "Open quick orders or bring up the keyboard in a text field.",
+                "Inspect, follow or confirm. Circle cancels or goes back.",
             ),
             (
                 "L1  /  R1",
-                "Switch diagrams. On the keyboard, toggle case or symbols.",
+                "Cycle bridges. Clear your selection to switch stations.",
             ),
             (
-                "L2  /  R2",
-                "Zoom out or in. On the keyboard, move the text cursor.",
+                "Square",
+                "Open ship actions. Choose Move or Connect to preview.",
             ),
-            ("L3  /  R3", "Fit the diagram or toggle dictation."),
             (
-                "Share / Create",
-                "Start or stop the live voice channel with Emma.",
+                "Triangle",
+                "Open orders. In a text field, open the keyboard.",
+            ),
+            ("Wheel", "Aim or rotate with L1 and R1. Cross confirms."),
+            (
+                "Build",
+                "L1 and R1 change bays, then set fine or wide steps.",
+            ),
+            ("Deploy", "Square toggles a bridge from the selected ship."),
+            ("Right stick", "Pan the map. L2 and R2 zoom at the target."),
+            ("L3", "Toggle the cursor. Hold Cross to drag or resize."),
+            (
+                "Create  /  R3",
+                "Talk to Emma or dictate text. Press again to stop.",
             ),
             (
                 "Options",
