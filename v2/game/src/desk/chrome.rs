@@ -394,7 +394,10 @@ impl Desk {
                 ui,
                 r,
                 &mut self.view,
-                &self.book,
+                self.helm
+                    .moving_preview()
+                    .unwrap_or_else(|| self.book.page()),
+                &self.book.selection,
                 &self.net.runs,
                 self.time as f32,
             ) {

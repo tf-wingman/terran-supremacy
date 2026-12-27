@@ -267,11 +267,18 @@ fn contact(p: &Painter, q: Pos2, kind: Kind, s: f32, selected: bool) {
     }
 }
 
-pub fn radar(ui: &mut Ui, r: Rect, view: &mut View, book: &Book, runs: &[Run], t: f32) -> bool {
+pub fn radar(
+    ui: &mut Ui,
+    r: Rect,
+    view: &mut View,
+    d: &station::Diagram,
+    selection: &[KeyId],
+    runs: &[Run],
+    t: f32,
+) -> bool {
     if !r.is_positive() || !view.area.is_positive() {
         return false;
     }
-    let d = book.page();
     let paths = Chart::rails(view, d);
     let chart = Chart::new(r, d, &paths);
     // egui arbitrates pointer capture with the underlying canvas. Cover the
@@ -321,7 +328,7 @@ pub fn radar(ui: &mut Ui, r: Rect, view: &mut View, book: &Book, runs: &[Run], t
     let p = ui.painter();
     scope(p, &chart, hover || drag, view.motion.then_some(t));
     chart.viewport(p, view, hover || drag);
-    let selected: HashSet<_> = book.selection.iter().copied().collect();
+    let selected: HashSet<_> = selection.iter().copied().collect();
     let active: HashMap<_, _> = runs
         .iter()
         .filter(|r| r.phase.active() && r.brief.diagram.id == d.id)
@@ -431,7 +438,10 @@ mod tests {
                     CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
                         let canvas =
                             ui.interact(view.area, Id::new("canvas"), Sense::click_and_drag());
-                        result = (radar(ui, r, &mut view, &book, &[], 0.), canvas.clicked());
+                        result = (
+                            radar(ui, r, &mut view, book.page(), &book.selection, &[], 0.),
+                            canvas.clicked(),
+                        );
                     });
                 },
             );

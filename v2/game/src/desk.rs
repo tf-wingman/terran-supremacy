@@ -393,7 +393,6 @@ impl Desk {
         } else {
             None
         };
-        let preview = self.moving_preview();
         let flight = self.flight_mode();
         self.view.target = if flight && !self.ordering() {
             self.bridge_destination().or_else(|| self.book.single())
@@ -404,7 +403,9 @@ impl Desk {
         self.view.draw(
             &p,
             self.art.as_ref().unwrap(),
-            preview.as_ref().unwrap_or_else(|| self.book.page()),
+            self.helm
+                .moving_preview()
+                .unwrap_or_else(|| self.book.page()),
             if self.ordering() {
                 &[]
             } else {

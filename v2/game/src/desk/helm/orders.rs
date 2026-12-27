@@ -13,6 +13,7 @@ pub(super) struct Order {
     revision: u64,
     by_pad: bool,
     warning: Option<String>,
+    scene: Option<Diagram>,
     pub(super) task: Task,
 }
 
@@ -40,6 +41,48 @@ pub(super) fn occupied(page: &Diagram, ship: &Node) -> bool {
                 && overlaps(n, ship)
                 && !old.is_some_and(|before| overlaps(n, before))
         })
+}
+
+impl Order {
+    /// Keep one working copy per grid order. Reproject only on input, and
+    /// always translate loops from their authored points to avoid drift.
+    fn sync_grid(&mut self, page: &Diagram) {
+        let Task::Grid { ship, origin, .. } = &self.task else {
+            return;
+        };
+        let scene = self.scene.get_or_insert_with(|| {
+            let mut scene = page.clone();
+            if origin.is_none() {
+                scene.nodes.push(ship.clone());
+            }
+            scene
+        });
+        if let Some(node) = scene.nodes.iter_mut().find(|n| n.id == ship.id) {
+            (node.x, node.y) = (ship.x, ship.y);
+        }
+        let Some(origin) = origin else {
+            return;
+        };
+        let delta = pos2(ship.x, ship.y) - *origin;
+        for (edge, authored) in scene.links.iter_mut().zip(&page.links) {
+            if !edge.locked && edge.from == ship.id && edge.to == ship.id {
+                edge.clone_from(authored);
+                edge.translate(delta.x, delta.y);
+            }
+        }
+    }
+}
+
+impl Helm {
+    pub(in crate::desk) fn moving_preview(&self) -> Option<&Diagram> {
+        let order = self.order.as_ref()?;
+        match order.task {
+            Task::Grid {
+                origin: Some(_), ..
+            } => order.scene.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 impl Task {
@@ -156,13 +199,16 @@ impl Desk {
         if let Some(point) = task.point(self.book.page()) {
             self.keep_in_view(point);
         }
-        self.helm.order = Some(Order {
+        let mut order = Order {
             page: self.book.page().id,
             revision: self.book.serial,
             by_pad: self.pad_snap,
             warning: None,
+            scene: None,
             task,
-        });
+        };
+        order.sync_grid(self.book.page());
+        self.helm.order = Some(order);
     }
 
     pub(in crate::desk) fn start_move(&mut self) {
@@ -294,6 +340,7 @@ impl Desk {
             }
             _ => return false,
         }
+        order.sync_grid(self.book.page());
         if let Some(at) = order.task.point(self.book.page()) {
             self.keep_in_view(at);
         }
@@ -378,30 +425,10 @@ impl Desk {
                 edge.to = id;
             }
         }
+        order.sync_grid(self.book.page());
         if clicked {
             self.order_command(PadAction::Activate);
         }
-    }
-
-    pub(in crate::desk) fn moving_preview(&self) -> Option<Diagram> {
-        let Task::Grid {
-            ship,
-            origin: Some(origin),
-            ..
-        } = &self.helm.order.as_ref()?.task
-        else {
-            return None;
-        };
-        let mut preview = self.book.page().clone();
-        let delta = pos2(ship.x, ship.y) - *origin;
-        let node = preview.nodes.iter_mut().find(|n| n.id == ship.id)?;
-        (node.x, node.y) = (ship.x, ship.y);
-        for edge in &mut preview.links {
-            if !edge.locked && edge.from == ship.id && edge.to == ship.id {
-                edge.translate(delta.x, delta.y);
-            }
-        }
-        Some(preview)
     }
 
     pub(in crate::desk) fn draw_order(&self, p: &Painter) {
@@ -523,7 +550,7 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(raw, |ctx| d.order_mouse(ctx, false));
-        let preview = d.moving_preview().unwrap();
+        let preview = d.helm.moving_preview().unwrap().clone();
         assert_eq!(preview.nodes[0].y, 96.);
         let raw = RawInput {
             events: vec![Event::PointerButton {
@@ -535,7 +562,26 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(raw, |ctx| d.order_mouse(ctx, true));
-        assert_eq!(d.moving_preview(), Some(preview));
+        assert_eq!(d.helm.moving_preview(), Some(&preview));
+        assert!(!d.book.can_undo());
+    }
+
+    #[test]
+    fn movement_reuses_scene_and_recomputes_loops_from_the_original_bend() {
+        let mut d = setup();
+        let id = d.book.single().unwrap();
+        let mut edge = Link::new(id, id);
+        edge.bend = Some([2.43, -36.1]);
+        d.book.page_mut().links.push(edge);
+        d.start_move();
+        let nodes = d.helm.moving_preview().unwrap().nodes.as_ptr();
+        for _ in 0..10 {
+            d.order_command(Step(Vec2::UP));
+            d.order_command(Step(Vec2::DOWN));
+        }
+        let scene = d.helm.moving_preview().unwrap();
+        assert_eq!(scene.nodes.as_ptr(), nodes);
+        assert_eq!(scene, d.book.page());
         assert!(!d.book.can_undo());
     }
 
@@ -545,7 +591,7 @@ mod tests {
         let original = d.book.page().clone();
         d.start_move();
         d.order_command(Step(Vec2::RIGHT));
-        let preview = d.moving_preview().unwrap();
+        let preview = d.helm.moving_preview().unwrap();
         assert_eq!((preview.nodes[0].x, preview.nodes[0].y), (32., 7.));
         assert_eq!(d.book.page(), &original);
         d.order_command(Back);
