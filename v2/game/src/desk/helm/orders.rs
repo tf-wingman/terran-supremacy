@@ -306,6 +306,33 @@ impl Desk {
         }
     }
 
+    /// Property dictation is an independent text edit. Rebase just that
+    /// known edit so the current preview survives and undo keeps both steps.
+    /// An intervening lock or layout change still invalidates the order.
+    pub(in crate::desk) fn property_dictated(&mut self, before: u64) {
+        let Some(order) = &mut self.helm.order else {
+            return;
+        };
+        let page = self.book.page();
+        if order.page != page.id || order.revision != before {
+            return;
+        }
+        if let Task::Grid {
+            ship,
+            origin: Some(_),
+            ..
+        } = &mut order.task
+            && let Some(n) = page.node(ship.id)
+        {
+            ship.label.clone_from(&n.label);
+            ship.note.clone_from(&n.note);
+            ship.stack.clone_from(&n.stack);
+        }
+        order.revision = self.book.serial;
+        order.scene = None;
+        order.sync_grid(page);
+    }
+
     pub(in crate::desk) fn check_order(&mut self, ctx: &Context, pad: &Pad) {
         if self.helm.order.as_ref().is_some_and(|o| {
             self.book.page().id != o.page

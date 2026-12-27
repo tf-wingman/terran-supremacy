@@ -189,7 +189,11 @@ impl Desk {
         }
         let form = self.comms.targets.dialog;
         match target {
-            Target::Property(id, p) => note(&mut self.book, ctx, id, p, words)?,
+            Target::Property(id, p) => {
+                let before = self.book.serial;
+                note(&mut self.book, ctx, id, p, words)?;
+                self.property_dictated(before);
+            }
             Target::Note(page) if self.book.page().id == page && self.book.single().is_none() => {
                 let mut n = Node::new(Kind::Note, self.view.center.x, self.view.center.y);
                 n.note = words.trim().into();
@@ -356,6 +360,48 @@ mod tests {
             desk.set_voice_target(&ctx);
             assert_eq!(ctx.memory(|m| m.has_focus(field)), !reopen);
         }
+    }
+
+    #[test]
+    fn dictating_during_a_move_keeps_the_cell_and_undoes_the_move_separately() {
+        let ctx = Context::default();
+        let mut d = Desk::default();
+        d.frame_page(rect(0., 0., 1280., 720.));
+        let original = d.book.page().clone();
+        let id = d.book.single().unwrap();
+        d.start_move();
+        d.order_command(PadAction::Step(Vec2::UP));
+        let point = d.station_focus();
+        d.set_voice_target(&ctx);
+        d.dictate(&ctx, d.comms.targets.serial, "Keep this note")
+            .unwrap();
+        let _ = ctx.run(
+            RawInput {
+                focused: true,
+                ..Default::default()
+            },
+            |ctx| {
+                d.check_order(ctx, &Pad::default());
+            },
+        );
+        assert!(d.ordering());
+        assert_eq!(d.station_focus(), point);
+        assert!(
+            d.helm
+                .moving_preview()
+                .unwrap()
+                .node(id)
+                .unwrap()
+                .note
+                .ends_with("Keep this note")
+        );
+        let with_note = d.book.page().clone();
+        d.order_command(PadAction::Activate);
+        assert!(!d.ordering());
+        d.book.undo(false).unwrap();
+        assert_eq!(d.book.page(), &with_note);
+        d.book.undo(false).unwrap();
+        assert_eq!(d.book.page(), &original);
     }
 
     #[test]
