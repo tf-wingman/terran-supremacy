@@ -288,9 +288,10 @@ impl Desk {
             "Open communications with Emma",
         );
         let new_reply = self.comms.unread && matches!(current, Some(Mode::Text) | None);
+        let dictating = current == Some(Mode::Dictate) && self.comms.voice.status() == "Listening";
         let status = if new_reply {
             "New reply".to_string()
-        } else if current == Some(Mode::Dictate) && self.comms.voice.status() == "Listening" {
+        } else if dictating {
             self.dictation_label()
         } else if current.is_some() || self.comms.voice.status() != "Off" {
             self.comms.voice.status().to_string()
@@ -309,15 +310,22 @@ impl Desk {
             15. * s,
             signal,
         );
+        // While transcribing, give the address enough room to show the
+        // destination field as well as the name of the selected object.
+        let (heading, offset) = if dictating {
+            ("MIC", 59.)
+        } else {
+            ("CAPT. EMMA", 119.)
+        };
         title(
             &p,
             bar.left_center() + vec2(26., 0.) * s,
             A::LEFT_CENTER,
-            "CAPT. EMMA",
+            heading,
             14. * s,
             if name.hovered() { GOLD } else { WHITE },
         );
-        let led = bar.left_center() + vec2(119., 0.) * s;
+        let led = bar.left_center() + vec2(offset, 0.) * s;
         p.circle_filled(led, 2.5 * s, signal);
         let status_area = Rect::from_min_max(
             pos2(led.x + 7. * s, bar.top()),
