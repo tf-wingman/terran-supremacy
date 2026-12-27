@@ -115,6 +115,57 @@ fn clear_radar(view: &mut View, diagram: &station::Diagram, s: f32) {
     view.center.x += need.min(room.max(0.)) / view.scale;
 }
 
+/// A wide chart can fly over the construction bays. A tall chart gets
+/// the full height beside them. Keep the log, radar and captain in reach
+/// without reserving the entire perimeter or moving nodes in the model.
+fn frame_detailed(view: &mut View, page: &station::Diagram, panels: &Panels) {
+    let area = view.area;
+    let s = panels.scale();
+    let right = area.right() - 270. * s;
+    let x = area.left() + 16. * s;
+    let top = area.top() + 80. * s;
+    let (log_w, log_h) = if panels.log_open(area, page) {
+        (250., 258.)
+    } else {
+        (195., 131.)
+    };
+    let above = area.bottom() - (if panels.bays_open(area) { 192. } else { 81. }) * s;
+    let candidates = [
+        Rect::from_min_max(pos2(x, area.top() + log_h * s), pos2(right, above)),
+        Rect::from_min_max(pos2(area.left() + log_w * s, top), pos2(right, above)),
+        Rect::from_min_max(
+            pos2(area.left() + 365. * s, top),
+            pos2(right, area.bottom() - 56. * s),
+        ),
+    ];
+    let mut bounds = Rect::NOTHING;
+    for n in &page.nodes {
+        let mut r = Rect::from_center_size(pos2(n.x, n.y), vec2(n.w, n.h));
+        if n.kind.ship() && !matches!(n.kind, Kind::Table | Kind::Lifeline) {
+            r.max.y += 40.;
+        }
+        bounds = bounds.union(r);
+    }
+    for e in &page.links {
+        for q in station::geometry::path(page, e) {
+            bounds.extend_with(q.into());
+        }
+    }
+    if !bounds.is_positive() {
+        return;
+    }
+    let Some((factor, center)) = candidates
+        .into_iter()
+        .filter(|r| r.is_positive())
+        .map(|r| ((r.size() / bounds.size()).min_elem(), r.center()))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+    else {
+        return;
+    };
+    view.scale = view.scale.min(factor).max(0.08);
+    view.center = bounds.center() + (area.center() - center) / view.scale;
+}
+
 impl Desk {
     pub(super) fn flying(&self) -> bool {
         self.cameras.flight.is_some() || self.cameras.absorb_press
@@ -323,7 +374,11 @@ impl Desk {
                 self.view.scale = self.view.scale.min(1.25);
             }
             if !self.panels.quiet {
-                clear_radar(&mut self.view, page, s);
+                if Panels::detailed(page) && area.width() >= 800. && area.height() >= 490. {
+                    frame_detailed(&mut self.view, page, &self.panels);
+                } else {
+                    clear_radar(&mut self.view, page, s);
+                }
             }
             let target = Pose::read(&self.view);
             camera.focus = None;
@@ -472,6 +527,28 @@ mod tests {
             false,
         );
         assert!(!d.flying());
+    }
+
+    #[test]
+    fn tables_and_timelines_clear_both_left_bays_and_the_starboard_hud() {
+        let mut desk = Desk::default();
+        let page = desk.book.page_mut();
+        page.nodes.clear();
+        page.links.clear();
+        for (x, y) in [(-500., -300.), (500., 300.), (-500., 300.), (500., -300.)] {
+            page.nodes.push(Node::new(Kind::Table, x, y));
+        }
+        for (w, h) in [(1600., 960.), (1280., 720.), (1152., 900.)] {
+            desk.panels.width = w;
+            desk.frame_page(rect(0., 0., w, h));
+            let s = desk.panels.scale();
+            for node in &desk.book.page().nodes {
+                let r = desk.view.rect(node);
+                assert!(r.right() <= w - 267. * s);
+                assert!(!r.intersects(rect(0., 0., 189. * s, 125. * s)));
+                assert!(!r.intersects(rect(0., h - 185. * s, 356. * s, 185. * s)));
+            }
+        }
     }
 
     #[test]

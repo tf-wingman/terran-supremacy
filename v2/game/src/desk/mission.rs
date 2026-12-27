@@ -72,11 +72,10 @@ impl Log {
 
 impl Desk {
     pub(super) fn mission(&mut self, ui: &mut Ui, full: Rect, s: f32) {
-        let short = full.height() < 670. || full.width() < 1020.;
         if full.width() < 570. || self.panels.visible(Side::Shapes) {
             return;
         }
-        let open = self.panels.mission.unwrap_or(!short);
+        let open = self.panels.log_open(full, self.book.page());
         let log = Log::read(self.book.page(), &self.net.runs);
         let (order, action, tint) = log.primary();
         let origin = full.left_top() + vec2(17., 90.) * s;

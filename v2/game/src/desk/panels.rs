@@ -39,6 +39,22 @@ impl Panels {
     pub fn scale(&self) -> f32 {
         (self.width / 1440.).clamp(0.82, 1.12)
     }
+    pub(super) fn detailed(page: &station::Diagram) -> bool {
+        page.nodes
+            .iter()
+            .any(|n| matches!(n.kind, Kind::Table | Kind::Lifeline) || n.kind.backdrop())
+            || page.links.iter().any(|e| !e.trace.is_empty())
+    }
+    pub(super) fn log_open(&self, view: Rect, page: &station::Diagram) -> bool {
+        self.mission.unwrap_or_else(|| {
+            view.height() >= 670. && view.width() >= 1020. && !Self::detailed(page)
+        })
+    }
+    pub(super) fn bays_open(&self, view: Rect) -> bool {
+        self.build
+            .unwrap_or(view.width() >= 720. && view.height() >= 490.)
+    }
+
     pub fn visible(&self, side: Side) -> bool {
         self.active == Some(side)
     }

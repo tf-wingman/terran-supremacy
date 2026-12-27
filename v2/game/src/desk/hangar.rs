@@ -37,8 +37,7 @@ impl Desk {
             .max(0.58);
         let bottom = full.bottom() - 41. * scale;
         let p = ui.painter().clone();
-        let compact = full.height() < 490. || full.width() < 720.;
-        let expanded = self.panels.build.unwrap_or(!compact);
+        let expanded = self.panels.bays_open(full);
         let y = bottom - if expanded { 142. * s } else { 30. * s };
         let tab = rect(0., y, 67. * s, 28. * s);
         if self.flight_key(ui, tab, Icon::Library, "Toggle construction bays", false) {
