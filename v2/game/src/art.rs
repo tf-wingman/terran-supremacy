@@ -111,6 +111,41 @@ impl Outline {
     }
 }
 
+fn specialist(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Process
+            | Kind::Gateway
+            | Kind::Model
+            | Kind::Bucket
+            | Kind::Wallet
+            | Kind::Success
+            | Kind::Failure
+            | Kind::Table
+            | Kind::Lifeline
+    )
+}
+
+fn specialist_atlas() -> image::RgbaImage {
+    let mut sheet = image::load_from_memory(include_bytes!("../assets/specialists.png"))
+        .expect("bundled specialist fleet failed to decode")
+        .into_rgba8();
+    // The rescue tug's exhaust sits directly above the archive's left wing.
+    // Pack those two silhouettes into separate UVs before downsampling.
+    for (y, row) in sheet
+        .as_mut()
+        .chunks_exact_mut(1254 * 4)
+        .enumerate()
+        .skip(803)
+    {
+        let split = if y < 939 { 450 } else { 386 };
+        row.copy_within(split * 4..822 * 4, (split + 20) * 4);
+        row.copy_within(26 * 4..split * 4, 0);
+        row[(split - 26) * 4..(split + 20) * 4].fill(0);
+    }
+    sheet
+}
+
 pub struct Art {
     pub crest: TextureHandle,
     sky: TextureHandle,
@@ -118,6 +153,8 @@ pub struct Art {
     white_hole: OnceCell<TextureHandle>,
     fleet: TextureHandle,
     thumbs: TextureHandle,
+    specialists: TextureHandle,
+    specialist_thumbs: TextureHandle,
     outlines: [Option<Box<Outline>>; Kind::ALL.len()],
 }
 impl Art {
@@ -158,10 +195,15 @@ impl Art {
             .expect("bundled fleet failed to decode");
         let thumbs = fleet.thumbnail(342, 342).into_rgba8();
         let fleet = fleet.into_rgba8();
+        let specialists = specialist_atlas();
+        let specialist_thumbs = image::imageops::thumbnail(&specialists, 342, 342);
         let mut outlines = std::array::from_fn(|_| None);
         for k in Kind::ALL {
             if let Some(uv) = Self::ship_uv(k) {
-                outlines[k as usize] = Some(Box::new(Outline::trace(&fleet, uv)));
+                outlines[k as usize] = Some(Box::new(Outline::trace(
+                    if specialist(k) { &specialists } else { &fleet },
+                    uv,
+                )));
             }
         }
         Self {
@@ -176,6 +218,8 @@ impl Art {
             white_hole: OnceCell::new(),
             fleet: upload(ctx, "hulls", &fleet),
             thumbs: upload(ctx, "ships", &thumbs),
+            specialists: upload(ctx, "specialist hulls", &specialists),
+            specialist_thumbs: upload(ctx, "specialist ships", &specialist_thumbs),
             outlines,
         }
     }
@@ -225,6 +269,15 @@ impl Art {
             Kind::Queue => [10., 885., 423., 1222.],
             Kind::Cache => [452., 835., 789., 1228.],
             Kind::Worker => [836., 853., 1254., 1209.],
+            Kind::Process => [21., 13., 430., 397.],
+            Kind::Gateway => [431., 10., 821., 408.],
+            Kind::Model => [824., 7., 1242., 406.],
+            Kind::Bucket => [38., 410., 385., 800.],
+            Kind::Wallet => [420., 414., 825., 801.],
+            Kind::Success => [827., 411., 1253., 786.],
+            Kind::Failure => [0., 807., 409., 1210.],
+            Kind::Table => [413., 808., 841., 1212.],
+            Kind::Lifeline => [845., 808., 1249., 1212.],
             _ => return None,
         };
         let [x, y, u, v] = bounds;
@@ -238,10 +291,12 @@ impl Art {
         let uv = Self::ship_uv(k)?;
         let size = uv.size() * (r.size() / uv.size()).min_elem();
         let rect = Rect::from_center_size(r.center(), size);
-        let tex = if rect.width() * p.pixels_per_point() < 84. {
-            &self.thumbs
-        } else {
-            &self.fleet
+        let small = rect.width() * p.pixels_per_point() < 84.;
+        let tex = match (specialist(k), small) {
+            (false, false) => &self.fleet,
+            (false, true) => &self.thumbs,
+            (true, false) => &self.specialists,
+            (true, true) => &self.specialist_thumbs,
         };
         Some((tex.id(), rect, uv))
     }
@@ -257,6 +312,28 @@ impl Art {
         let scale = (frame.size() / uv.size()).min_elem();
         let radius = self.outlines[k as usize].as_ref()?.radius(outward) * scale;
         Some(frame.center() + outward * radius)
+    }
+}
+
+#[test]
+fn every_ship_has_a_distinct_atlas_slot_and_specialists_have_solid_hulls() {
+    let sheet = specialist_atlas();
+    assert_eq!(sheet.dimensions(), (1254, 1254));
+    let mut slots = vec![];
+    for k in Kind::ALL {
+        let uv = Art::ship_uv(k);
+        assert_eq!(k.ship(), uv.is_some(), "{k:?}");
+        if let Some(uv) = uv {
+            assert!(!slots.contains(&(specialist(k), uv)));
+            slots.push((specialist(k), uv));
+            if specialist(k) {
+                let outline = Outline::trace(&sheet, uv);
+                assert!(
+                    outline.0.iter().filter(|r| **r > 0.04).count() > RAYS / 2,
+                    "{k:?}"
+                );
+            }
+        }
     }
 }
 
@@ -320,7 +397,60 @@ pub fn conventional(p: &Painter, k: Kind, r: Rect, fg: Color32, bg: Color32) {
             r.center_bottom(),
             r.left_center(),
         ]),
-        Kind::Database => {
+        Kind::Gateway | Kind::Model => poly(vec![
+            f(0., 0.5),
+            f(0.18, 0.),
+            f(0.82, 0.),
+            f(1., 0.5),
+            f(0.82, 1.),
+            f(0.18, 1.),
+        ]),
+        Kind::Success | Kind::Failure => {
+            p.rect(r, (r.height() * 0.46) as u8, bg, s, StrokeKind::Inside);
+            if r.height() < 36. {
+                if k == Kind::Success {
+                    p.add(Shape::line(
+                        vec![f(0.30, 0.5), f(0.46, 0.72), f(0.69, 0.26)],
+                        s,
+                    ));
+                } else {
+                    p.line_segment([f(0.35, 0.27), f(0.65, 0.73)], s);
+                    p.line_segment([f(0.35, 0.73), f(0.65, 0.27)], s);
+                }
+            }
+        }
+        Kind::Process => {
+            p.rect(r, 2., bg, s, StrokeKind::Inside);
+            for x in [0.11, 0.89] {
+                p.line_segment([f(x, 0.), f(x, 1.)], s);
+            }
+        }
+        Kind::Table => {
+            p.rect(r, 2., bg, s, StrokeKind::Inside);
+            for y in [0.25, 0.5, 0.75] {
+                p.line_segment([f(0., y), f(1., y)], s);
+            }
+            p.line_segment([f(0.3, 0.25), f(0.3, 1.)], s);
+        }
+        Kind::Lifeline => {
+            p.rect(
+                Rect::from_min_max(f(0.12, 0.), f(0.88, 0.34)),
+                2.,
+                bg,
+                s,
+                StrokeKind::Inside,
+            );
+            p.extend(Shape::dashed_line(&[f(0.5, 0.34), f(0.5, 1.)], s, 4., 2.));
+        }
+        Kind::Frame | Kind::Phase => {
+            p.rect(r, 2., bg, s, StrokeKind::Inside);
+            if k == Kind::Frame {
+                p.line_segment([f(0., 0.24), f(0.45, 0.24)], s);
+            } else {
+                p.line_segment([f(0., 0.5), f(1., 0.5)], s);
+            }
+        }
+        Kind::Database | Kind::Bucket | Kind::Wallet => {
             ellipse(p, Rect::from_min_max(f(0., 0.68), r.max), bg, s);
             p.rect_filled(Rect::from_min_max(f(0., 0.16), f(1., 0.84)), 0., bg);
             for x in [0., 1.] {

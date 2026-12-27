@@ -392,13 +392,6 @@ fn arrow_site(
     }
 }
 
-fn hull(kind: Kind) -> bool {
-    !matches!(
-        kind,
-        Kind::Rectangle | Kind::Ellipse | Kind::Decision | Kind::Note | Kind::Text
-    )
-}
-
 fn note(p: &Painter, n: &Node, rect: Rect, scale: f32) {
     conventional(p, n.kind, rect, AMBER, Color32::from_rgb(58, 45, 30));
     let body = rect.shrink2(vec2(8., 5.));
@@ -835,7 +828,7 @@ impl View {
         let mut captions = HashMap::new();
         for n in &d.nodes {
             let r = self.rect(n);
-            if !self.flat && hull(n.kind) {
+            if !self.flat && n.kind.ship() {
                 hulls
                     .entry(n.id)
                     .or_insert_with(|| (n.kind, self.ship_frame(r)));
