@@ -4,6 +4,15 @@ use super::*;
 use editor::icons::{Icon, glyph, icon_button};
 use station::{Arrows, Cardinality, Link, LinkKind, Port, Route};
 
+pub(super) fn route_name(route: Route, flat: bool) -> &'static str {
+    match route {
+        Route::Direct if flat => "Straight",
+        Route::Direct => "Auto",
+        Route::Orthogonal => "Elbow",
+        Route::Curve => "Curve",
+    }
+}
+
 fn port_name(port: Option<Port>) -> &'static str {
     match port {
         None => "Auto",
@@ -496,14 +505,8 @@ impl Desk {
                 });
                 caption(ui, "Route");
                 ui.horizontal_wrapped(|ui| {
-                    for (route, s) in [
-                        (
-                            Route::Direct,
-                            if self.view.flat { "Straight" } else { "Auto" },
-                        ),
-                        (Route::Orthogonal, "Elbow"),
-                        (Route::Curve, "Curve"),
-                    ] {
+                    for route in [Route::Direct, Route::Orthogonal, Route::Curve] {
+                        let s = route_name(route, self.view.flat);
                         if ui
                             .selectable_label(edge.trace.via.is_empty() && edge.route == route, s)
                             .clicked()
