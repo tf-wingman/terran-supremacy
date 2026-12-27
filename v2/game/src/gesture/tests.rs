@@ -4,7 +4,7 @@ use bevy_egui::egui::{
     PointerButton::{Middle, Primary, Secondary},
     RawInput, Shape, vec2,
 };
-use station::{Library, Link, Port, Project};
+use station::{Library, Link, Node, Port, Project};
 
 struct Canvas {
     ctx: Context,
@@ -686,6 +686,50 @@ fn edge_label_double_click_and_locked_bend() {
     ));
     assert_eq!(c.book.page().links[0].bend, None);
     assert_eq!(c.book.serial, 0);
+}
+
+#[test]
+fn first_placement_matches_the_preview_and_existing_rows_and_columns() {
+    let mut c = Canvas::new();
+    c.view.snap = true;
+    c.book.page_mut().nodes[0].x = -245.;
+    c.book.page_mut().nodes[2].y = 137.;
+    c.book.page_mut().nodes[2].locked = true;
+    c.book.selection = vec![c.id(0)];
+    let at = pos2(-243., 139.);
+    let ghost = placement(
+        &c.view,
+        &c.book,
+        Kind::Queue,
+        at,
+        Some(&c.ctx.debug_painter()),
+    );
+    assert_eq!((ghost.x, ghost.y), (-245., 137.));
+    c.tool = Tool::Place(Kind::Queue);
+    assert_eq!(c.click(c.view.at(at)), [Event::Placed]);
+    assert_eq!(c.rect(3), c.view.rect(&ghost));
+    assert_eq!(c.rect(3).center().x, c.rect(0).center().x);
+    assert_eq!(c.rect(3).center().y, c.rect(2).center().y);
+    c.book.undo(false).unwrap();
+    assert_eq!(c.book.page().nodes.len(), 3);
+}
+
+#[test]
+fn placement_respects_zoom_visibility_and_the_snap_switch() {
+    let mut c = Canvas::new();
+    let at = pos2(6., 93.);
+    c.book.page_mut().nodes[1].x = 3.;
+    c.book.page_mut().nodes[2].x = 2000.;
+    c.book.page_mut().nodes[2].y = 91.;
+    let drop = |c: &Canvas| {
+        let n = placement(&c.view, &c.book, Kind::Queue, at, None);
+        pos2(n.x, n.y)
+    };
+    assert_eq!(drop(&c), at);
+    c.view.snap = true;
+    assert_eq!(drop(&c), pos2(3., 96.));
+    c.view.scale = 2.;
+    assert_eq!(drop(&c), pos2(0., 96.));
 }
 
 #[test]

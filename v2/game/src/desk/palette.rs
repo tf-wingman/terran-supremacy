@@ -59,9 +59,14 @@ pub(super) fn free_center(book: &Book, view: &View, kind: Kind) -> Pos2 {
 }
 
 impl Desk {
-    pub(super) fn insert(&mut self, kind: Kind, point: Pos2) {
-        let q = editor::gesture::snap(&self.view, point);
-        let mut node = Node::new(kind, q.x, q.y);
+    pub(super) fn insert(&mut self, kind: Kind, point: Option<Pos2>) {
+        let mut node = if let Some(point) = point {
+            editor::gesture::placement(&self.view, &self.book, kind, point, None)
+        } else {
+            // The automatic finder has already checked this exact spot for collisions.
+            let q = free_center(&self.book, &self.view, kind);
+            Node::new(kind, q.x, q.y)
+        };
         if kind == Kind::Note {
             node.color = 3
         }
@@ -80,8 +85,8 @@ impl Desk {
     }
     pub(super) fn ghost(&self, ctx: &Context, k: Kind, pt: Pos2) {
         let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("place ghost")));
-        let q = editor::gesture::snap(&self.view, self.view.world(pt));
-        let node = Node::new(k, q.x, q.y);
+        let node =
+            editor::gesture::placement(&self.view, &self.book, k, self.view.world(pt), Some(&p));
         let locked = self.book.page().locked;
         if !self.view.flat {
             self.view
@@ -138,7 +143,7 @@ impl Desk {
             && ui.input(|i| i.key_pressed(Key::Enter))
             && let Some(&kind) = matches.first()
         {
-            self.insert(kind, free_center(&self.book, &self.view, kind));
+            self.insert(kind, None);
             self.panels.close();
             self.search.clear();
             return;
@@ -221,7 +226,7 @@ impl Desk {
                                     self.ghost(ui.ctx(), kind, pt)
                                 }
                                 if hit.drag_stopped() {
-                                    self.insert(kind, self.view.world(pt));
+                                    self.insert(kind, Some(self.view.world(pt)));
                                     self.panels.close();
                                     self.search.clear();
                                 }

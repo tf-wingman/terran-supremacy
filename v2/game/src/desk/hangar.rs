@@ -159,8 +159,7 @@ impl Desk {
         if let Some((kind, world)) = deploy
             && world.is_none_or(|q| !field.contains(self.view.at(q)))
         {
-            let q = world.unwrap_or_else(|| palette::free_center(&self.book, &self.view, kind));
-            self.insert(kind, q);
+            self.insert(kind, world);
         }
     }
 }

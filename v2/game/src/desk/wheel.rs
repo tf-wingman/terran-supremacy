@@ -417,8 +417,9 @@ impl Desk {
                 return;
             }
             Command::Ship(kind) if dial.mode == (Mode::Build { here: true }) => {
-                let q = editor::gesture::snap(&self.view, dial.world);
-                if let Err(e) = self.book.add(Node::new(kind, q.x, q.y)) {
+                let node =
+                    editor::gesture::placement(&self.view, &self.book, kind, dial.world, None);
+                if let Err(e) = self.book.add(node) {
                     self.show_notice(e);
                     return;
                 }

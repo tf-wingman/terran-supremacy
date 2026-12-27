@@ -9,7 +9,7 @@ use bevy_egui::egui::{
     CursorIcon, Event as Input, Key, Painter, PointerButton, Pos2, Rect, Sense, TouchPhase, Ui,
     Vec2, pos2,
 };
-use station::{Id, Kind, Node, geometry};
+use station::{Id, Kind, geometry};
 
 mod camera;
 mod connection;
@@ -17,6 +17,7 @@ mod guides;
 mod handles;
 use connection::Connection;
 use guides::Translation;
+pub use guides::placement;
 use handles::{Anchor, Corner, EdgeHandles, Handle};
 
 #[cfg(test)]
@@ -318,8 +319,8 @@ impl Gesture {
             self.last_click = hit;
             match *tool {
                 Tool::Place(kind) => {
-                    let q = snap(view, view.world(point));
-                    events.push(match book.add(Node::new(kind, q.x, q.y)) {
+                    let node = placement(view, book, kind, view.world(point), None);
+                    events.push(match book.add(node) {
                         Ok(()) => {
                             *tool = Tool::Select;
                             Event::Placed
