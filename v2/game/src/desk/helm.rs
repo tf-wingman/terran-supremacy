@@ -1,10 +1,12 @@
 //! Target IDs survive camera motion. A direction acquires one real object,
 //! even when its sprite is only a few pixels wide or hidden behind the HUD.
+mod orders;
 use super::*;
 use station::Diagram;
 
 #[derive(Default)]
 pub(super) struct Helm {
+    order: Option<orders::Order>,
     last: Option<(KeyId, KeyId, Vec2)>,
     bridge: Option<(KeyId, KeyId)>,
 }
@@ -59,9 +61,11 @@ fn cycle(
 
 impl Desk {
     pub(super) fn station_focus(&self) -> Pos2 {
-        self.book
-            .single()
-            .and_then(|id| self.object_at(id))
+        self.helm
+            .order
+            .as_ref()
+            .and_then(|o| o.task.point(self.book.page()))
+            .or_else(|| self.book.single().and_then(|id| self.object_at(id)))
             .map(|q| self.view.at(q))
             .filter(|p| self.view.area.contains(*p))
             .unwrap_or(self.view.area.center())

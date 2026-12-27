@@ -109,6 +109,9 @@ impl Desk {
         {
             return;
         }
+        if self.order_keys(ctx) {
+            return;
+        }
         // Directional focus never edits the library. Tab also reaches
         // co-located shapes, background frames and individual bridges.
         if self.tool == Tool::Select && !self.panels.visible(Side::Shapes) {

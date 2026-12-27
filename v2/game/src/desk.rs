@@ -211,6 +211,7 @@ impl Desk {
         self.pad_snap = pad.steering();
         self.panels.width = ui.max_rect().width();
         let editing = self.gesture.active()
+            || self.ordering()
             || self.wheel.open()
             || self.menu.is_some()
             || matches!(self.dialog, Some(Dialog::Name(_) | Dialog::Delete(_)))
@@ -270,6 +271,7 @@ impl Desk {
         if self.comms.focus_entry && self.panels.visible(Side::Inspector) && self.dialog.is_none() {
             ui.memory_mut(|m| m.request_focus(Id::new("message")));
         }
+        self.check_order(ui.ctx(), pad);
         self.keys(ui.ctx());
         self.flight_controls(ui.ctx());
         let full = ui.max_rect();
@@ -284,6 +286,9 @@ impl Desk {
         pad.canvas = Some(if drawing { full } else { Rect::NOTHING });
         pad.precise = self.tool != Tool::Select || self.gesture.active();
         for action in std::mem::take(&mut pad.actions) {
+            if self.order_command(action) {
+                continue;
+            }
             match action {
                 PadAction::Emma => self.toggle_voice(crate::voice::Mode::Emma, ui.ctx()),
                 PadAction::Dictate => self.toggle_voice(crate::voice::Mode::Dictate, ui.ctx()),
@@ -339,6 +344,7 @@ impl Desk {
             }
         }
         self.frame_page(full);
+        self.order_mouse(ui.ctx(), blocked);
         self.canvas(ui, full, blocked || self.flying());
         if !matches!(self.menu, Some((Menu::Command, _))) {
             self.hud(ui, full);
@@ -379,18 +385,27 @@ impl Desk {
         } else {
             None
         };
+        let preview = self.moving_preview();
         self.view.note_context(inspected, &self.panels.hits);
         self.view.draw(
             &p,
             self.art.as_ref().unwrap(),
-            self.book.page(),
+            preview.as_ref().unwrap_or_else(|| self.book.page()),
             &self.book.selection,
-            hover,
+            if self.ordering() || self.pad_snap {
+                None
+            } else {
+                hover
+            },
             self.time as f32,
         );
         self.view
             .operations(&p, self.book.page(), &self.net.runs, self.time as f32);
         if self.dialog.is_some() || self.menu.is_some() || self.wheel.open() {
+            return;
+        }
+        if self.ordering() {
+            self.draw_order(&p);
             return;
         }
         if !blocked
