@@ -13,6 +13,10 @@ pub(super) struct Selector {
 }
 
 impl Pad {
+    pub fn flick_armed(&self) -> bool {
+        self.selector.as_ref().is_some_and(|s| s.opener.is_some())
+    }
+
     pub(super) fn wheel_input(&mut self, id: Entity, p: &Gamepad, point: Pos2) -> bool {
         let stick = p.left_stick();
         let stick = vec2(stick.x, -stick.y);

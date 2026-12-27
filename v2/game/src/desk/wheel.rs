@@ -249,7 +249,8 @@ impl Ring {
         }
     }
 
-    fn draw(&self, p: &Painter, desk: &Desk, dial: &Dial, slots: &[Slot; 8], pad: bool) {
+    fn draw(&self, p: &Painter, desk: &Desk, dial: &Dial, slots: &[Slot; 8], controller: &Pad) {
+        let pad = controller.using_gamepad() && !dial.keyboard;
         let c = self.center;
         let s = self.scale;
         p.circle_filled(c + vec2(0., 6.), 185. * s, C::from_black_alpha(80));
@@ -321,7 +322,7 @@ impl Ring {
                 self.draw_tabs(p, bay, pad);
                 if bay == Bay::Links {
                     "LINKS"
-                } else if here && !desk.pad_snap && !dial.keyboard {
+                } else if here && !(pad && desk.pad_snap || dial.keyboard) {
                     "DEPLOY"
                 } else {
                     "BUILD"
@@ -331,8 +332,22 @@ impl Ring {
         let prompt = match dial.sector.map(|i| slots[i]) {
             Some(slot) if !slot.enabled => "Unavailable",
             Some(_) if dial.keyboard => "Enter to use",
+            Some(slot) if pad && controller.flick_armed() && slot.command.flick() => {
+                "Release to use"
+            }
+            Some(Slot {
+                command: Command::Voice(mode),
+                ..
+            }) if pad => {
+                if Some(mode) == dial.channel {
+                    "Cross to stop"
+                } else {
+                    "Cross to start"
+                }
+            }
             Some(_) if pad => "Cross to use",
             Some(_) => "Click to use",
+            None if pad && controller.flick_armed() => "Aim to choose",
             None if pad => "Circle to exit",
             None => "Arrows / Esc",
         };
@@ -667,7 +682,7 @@ impl Desk {
         }
         let painter = ctx.layer_painter(LayerId::new(Order::Foreground, layer));
         painter.rect_filled(screen, 0., ink(0, 6, 12, 99));
-        ring.draw(&painter, self, &dial, &choices, pad.using_gamepad());
+        ring.draw(&painter, self, &dial, &choices, pad);
         self.wheel.0 = Some(dial);
         pad.wheel = true;
     }

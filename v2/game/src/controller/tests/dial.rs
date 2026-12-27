@@ -55,6 +55,7 @@ fn triangle_flick_keeps_the_anchor_and_rejects_jitter() {
     frame(&ctx, &mut pad, &mut p);
     let point = pos2(500., 400.);
     assert_eq!(pad.dial, [Wheel { quick: true, point }]);
+    assert!(pad.flick_armed());
     pad.wheel = true;
     p.analog_mut().set(LeftStickX, 0.43);
     frame(&ctx, &mut pad, &mut p);
@@ -76,6 +77,7 @@ fn triangle_flick_keeps_the_anchor_and_rejects_jitter() {
     p.digital_mut().release(North);
     frame(&ctx, &mut pad, &mut p);
     assert_eq!(pad.dial, [CommitWheel { held: true }]);
+    assert!(!pad.flick_armed());
     pad.wheel = false;
     frame(&ctx, &mut pad, &mut p);
     assert!(pad.dial.is_empty() && pad.actions.is_empty());
@@ -100,6 +102,7 @@ fn bumpers_turn_wheel_pages_without_dispatching_a_station_change_or_flick() {
         p.digital_mut().press(button);
         frame(&ctx, &mut pad, &mut p);
         assert_eq!(pad.dial, [Page(delta)]);
+        assert!(!pad.flick_armed());
         assert!(pad.actions.is_empty());
         p.digital_mut().release(button);
         frame(&ctx, &mut pad, &mut p);
