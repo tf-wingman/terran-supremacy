@@ -293,7 +293,7 @@ impl Gesture {
             return events;
         }
         self.wheel = camera::scroll(ui, view, point, wheel);
-        let hit = view.hit(book.page(), point);
+        let hit = view.hit_for(book.page(), point, *tool == Tool::Connect);
         let handle = Handle::at(view, book, point, hit, edge.as_ref());
         let hit = match handle {
             Some(Handle::Endpoint(e)) => Some(e.edge),
@@ -398,7 +398,7 @@ impl Gesture {
         additive: bool,
         edge: Option<&EdgeHandles>,
     ) -> Result<Option<Action>, String> {
-        let hit = view.hit(book.page(), start);
+        let hit = view.hit_for(book.page(), start, tool == Tool::Connect);
         if tool == Tool::Connect {
             book.writable()?;
             let connection = self.pending.take().or_else(|| {

@@ -56,7 +56,7 @@ impl Connection {
         if !inside {
             return None;
         }
-        let id = view.hit(book.page(), end)?;
+        let id = view.hit_for(book.page(), end, true)?;
         Some(Anchor::at(view, book.page().node(id)?, end))
     }
 

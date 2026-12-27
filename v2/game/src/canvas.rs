@@ -673,32 +673,53 @@ impl View {
     }
 
     pub fn hit(&self, d: &Diagram, pt: Pos2) -> Option<Key> {
-        // Resize and connection handles have priority over nearby labels.
+        self.hit_for(d, pt, false)
+    }
+
+    pub(crate) fn hit_for(&self, d: &Diagram, pt: Pos2, connecting: bool) -> Option<Key> {
+        // At overview zoom two six-point hit margins can completely cover
+        // a short rail. Defer only the invisible padding. Keep the full
+        // drop target for an active connection and the handles themselves.
+        let mut margin = None;
         for n in d.nodes.iter().rev() {
-            if structures::hit(n, self.rect(n), pt, true) {
-                return Some(n.id);
+            let r = self.rect(n);
+            if structures::hit(n, r, pt, true) {
+                if connecting
+                    || self.flat
+                    || r.expand(2.).contains(pt)
+                    || self.ports(n).iter().any(|q| q.distance(pt) <= 4.)
+                {
+                    return Some(n.id);
+                }
+                margin.get_or_insert(n.id);
             }
         }
         let projection = self.projection(d);
-        for &(id, tag) in projection.tags.iter().rev() {
-            if tag.expand(2.).contains(pt) {
-                return Some(id);
+        // A visible protocol wins over an adjacent nameplate's hot margin.
+        for pad in [0., 2.] {
+            for &(id, tag) in projection.tags.iter().rev() {
+                if tag.expand(pad).contains(pt) {
+                    return Some(id);
+                }
             }
         }
+        let radius = if margin.is_some() { 3. } else { 8. };
         for (e, path) in d.links.iter().zip(&projection.paths).rev() {
             if path.windows(2).any(|w| {
                 let d = w[1] - w[0];
                 let t = ((pt - w[0]).dot(d) / d.length_sq().max(0.001)).clamp(0., 1.);
-                pt.distance(w[0] + d * t) < 8.
+                pt.distance(w[0] + d * t) < radius
             }) {
                 return Some(e.id);
             }
         }
-        d.nodes
-            .iter()
-            .rev()
-            .find(|n| structures::hit(n, self.rect(n), pt, false))
-            .map(|n| n.id)
+        margin.or_else(|| {
+            d.nodes
+                .iter()
+                .rev()
+                .find(|n| structures::hit(n, self.rect(n), pt, false))
+                .map(|n| n.id)
+        })
     }
     fn node_caption(&self, p: &Painter, n: &Node, locked: bool, size: f32) -> Option<Caption> {
         let show = self.labels && self.scale >= 0.28 && !matches!(n.kind, Kind::Text | Kind::Note);
@@ -1454,6 +1475,30 @@ mod tests {
             }
         }
         assert_eq!(d.links, [e]);
+    }
+
+    #[test]
+    fn a_short_rail_remains_selectable_between_padded_docking_targets() {
+        let view = View {
+            area: Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.)),
+            scale: 0.43,
+            ..Default::default()
+        };
+        let mut d = Diagram::new("Short span");
+        d.nodes = vec![
+            Node::new(Kind::Server, 0., 0.),
+            Node::new(Kind::Worker, 159., 17.),
+        ];
+        let mut e = Link::new(d.nodes[0].id, d.nodes[1].id);
+        e.trace.start = Some([1., 0.5]);
+        e.trace.end = Some([0., 0.5]);
+        d.links.push(e.clone());
+        let point = view.link_handle(&d, &e).unwrap();
+        assert_eq!(view.hit(&d, point), Some(e.id));
+        assert!(d.node(view.hit_for(&d, point, true).unwrap()).is_some());
+        for (n, port) in [(&d.nodes[0], 2), (&d.nodes[1], 0)] {
+            assert_eq!(view.hit(&d, view.ports(n)[port]), Some(n.id));
+        }
     }
 
     #[test]
