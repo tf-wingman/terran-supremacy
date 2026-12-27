@@ -73,8 +73,11 @@ impl Desk {
     }
 
     pub(super) fn focus_hull(&self) -> Option<Rect> {
+        if let Some(preview) = self.preview_hull() {
+            return Some(preview);
+        }
         let d = self.book.page();
-        let id = self.book.single()?;
+        let id = self.bridge_destination().or_else(|| self.book.single())?;
         if let Some(n) = d.node(id) {
             Some(self.view.rect(n))
         } else {
@@ -162,17 +165,29 @@ impl Desk {
 
     fn captain_site(&self, bounds: Rect, size: Vec2, s: f32) -> Pos2 {
         // A manually positioned projection stays pinned across navigation.
-        // Temporarily yield to an open dossier or search until it closes.
+        // Temporarily yield to previews, dossiers or search until they close.
+        let preview = self.preview_hull().map(|r| r.expand(15. * s));
         if let Some(origin) = self.companion.pinned {
             let pinned = clamp_origin(bounds, size, origin);
             let r = Rect::from_min_size(pinned, size);
-            if !self
-                .panels
-                .hits
-                .iter()
-                .any(|hit| hit.height() > 86. * s && hit.intersects(r))
+            if !preview.is_some_and(|q| q.intersects(r))
+                && !self
+                    .panels
+                    .hits
+                    .iter()
+                    .any(|hit| hit.height() > 86. * s && hit.intersects(r))
             {
                 return pinned;
+            }
+        }
+        // Hold still while the player nudges a hologram across the grid.
+        if let Some(hull) = preview
+            && let Some(origin) = self.companion.current
+        {
+            let origin = clamp_origin(bounds, size, origin);
+            let zone = Rect::from_min_size(origin, size);
+            if !zone.intersects(hull) && !self.panels.hits.iter().any(|hit| hit.intersects(zone)) {
+                return origin;
             }
         }
         if let Some(p) = self
@@ -212,14 +227,15 @@ impl Desk {
         // Dense maps can fill a compact display. Keep the buttons above
         // the field instead of projecting the captain over a ship.
         let area = Rect::from_min_size(origin, size);
-        if small
-            && self.companion.pinned.is_none()
-            && self
-                .book
-                .page()
-                .nodes
-                .iter()
-                .any(|n| !n.kind.backdrop() && area.intersects(self.view.rect(n)))
+        if self.preview_hull().is_some_and(|r| area.intersects(r))
+            || small
+                && self.companion.pinned.is_none()
+                && self
+                    .book
+                    .page()
+                    .nodes
+                    .iter()
+                    .any(|n| !n.kind.backdrop() && area.intersects(self.view.rect(n)))
         {
             self.mic_beacon(ui, screen, true);
             return;
@@ -522,6 +538,26 @@ mod tests {
         assert!(!chat.intersects(Rect::from_min_size(temporary, size)));
         d.panels.begin();
         assert_eq!(d.captain_site(full, size, 1.), origin);
+    }
+
+    #[test]
+    fn pinned_or_floating_captain_yields_to_the_placement_hologram() {
+        let mut d = Desk::default();
+        let full = rect(0., 0., 1280., 720.);
+        d.frame_page(full);
+        d.book.selection.clear();
+        d.start_order(Tool::Place(Kind::Server), station::LinkKind::Bridge);
+        let hull = d.preview_hull().unwrap();
+        let size = vec2(215., 215.);
+        let overlap = hull.center() - size * 0.5;
+        d.companion.current = Some(overlap);
+        for pin in [None, Some(overlap)] {
+            d.companion.pinned = pin;
+            let at = d.captain_site(full, size, 1.);
+            assert!(!hull.intersects(Rect::from_min_size(at, size)));
+        }
+        d.order_command(PadAction::Back);
+        assert_eq!(d.captain_site(full, size, 1.), overlap);
     }
 
     #[test]

@@ -70,6 +70,13 @@ impl Desk {
                 && !self.panels.visible(Side::Shapes))
     }
 
+    pub(super) fn preview_hull(&self) -> Option<Rect> {
+        match &self.helm.order.as_ref()?.task {
+            orders::Task::Grid { ship, .. } => Some(self.view.rect(ship)),
+            orders::Task::Link(edge) => self.book.page().node(edge.to).map(|n| self.view.rect(n)),
+        }
+    }
+
     pub(super) fn station_focus(&self) -> Pos2 {
         self.helm
             .order
