@@ -9,6 +9,7 @@ pub(super) struct Order {
     page: KeyId,
     revision: u64,
     by_pad: bool,
+    warning: Option<String>,
     pub(super) task: Task,
 }
 
@@ -20,6 +21,22 @@ pub(super) enum Task {
     },
     // A nil source means the next confirmation pins the first endpoint.
     Link(Link),
+}
+
+/// The snap grid reserves ship footprints. Frames, notes and other free
+/// drawings can be layered. Existing overlaps remain reversible on imports.
+fn occupied(page: &Diagram, ship: &Node) -> bool {
+    let overlaps = |a: &Node, b: &Node| {
+        (a.x - b.x).abs() * 2. < a.w + b.w && (a.y - b.y).abs() * 2. < a.h + b.h
+    };
+    let old = page.node(ship.id);
+    ship.kind.ship()
+        && page.nodes.iter().any(|n| {
+            n.kind.ship()
+                && n.id != ship.id
+                && overlaps(n, ship)
+                && !old.is_some_and(|before| overlaps(n, before))
+        })
 }
 
 impl Task {
@@ -78,6 +95,11 @@ impl Task {
 
     fn commit(&mut self, book: &mut Book) -> Result<Option<Cue>, String> {
         book.writable()?;
+        if let Self::Grid { ship, .. } = self
+            && occupied(book.page(), ship)
+        {
+            return Err("Berth occupied. Choose a clear grid cell.".into());
+        }
         match self {
             Self::Grid {
                 ship,
@@ -135,6 +157,7 @@ impl Desk {
             page: self.book.page().id,
             revision: self.book.serial,
             by_pad: self.pad_snap,
+            warning: None,
             task,
         });
     }
@@ -210,6 +233,14 @@ impl Desk {
         let Some(order) = &mut self.helm.order else {
             return false;
         };
+        // Only retire feedback from this order, leaving host notices intact.
+        if !matches!(
+            action,
+            PadAction::Zoom(_) | PadAction::Pan(..) | PadAction::Dictate | PadAction::Emma
+        ) && order.warning.take().as_ref() == Some(&self.notice)
+        {
+            self.until = 0.;
+        }
         match action {
             PadAction::Step(direction) => order.task.step(self.book.page(), direction),
             PadAction::Previous | PadAction::Next => {
@@ -230,7 +261,11 @@ impl Desk {
                         self.audio.cue(cue);
                     }
                     Ok(None) => self.audio.cue(Cue::Dock),
-                    Err(e) => self.show_notice(e),
+                    Err(e) => {
+                        order.warning = Some(e.clone());
+                        self.audio.cue(Cue::Cancel);
+                        self.show_notice(e);
+                    }
                 }
                 return true;
             }
@@ -353,6 +388,8 @@ impl Desk {
         match &order.task {
             Task::Grid { ship, origin, step } => {
                 let r = self.view.rect(ship);
+                let blocked = occupied(page, ship);
+                let color = if blocked { RED } else { MINT };
                 let spacing = (*step * self.view.scale).max(4.);
                 let center = r.center();
                 for x in -6..=6 {
@@ -361,7 +398,7 @@ impl Desk {
                         let q = center + v * spacing;
                         let power = (1. - v.length() / 7.).max(0.);
                         if !r.contains(q) && power > 0. {
-                            let ink = skin::ICE.gamma_multiply(power);
+                            let ink = if blocked { RED } else { skin::ICE }.gamma_multiply(power);
                             line(p, q - vec2(2., 0.), q + vec2(2., 0.), ink, 1.);
                             line(p, q - vec2(0., 2.), q + vec2(0., 2.), ink, 1.);
                         }
@@ -378,13 +415,18 @@ impl Desk {
                             4.,
                         ));
                     }
-                    outline(p, r.expand(3.), MINT, 3.);
+                    outline(p, r.expand(3.), color, 3.);
                 } else if self.view.flat {
                     let fill = skin::ink(23, 63, 90, 180);
-                    conventional(p, ship.kind, r, skin::ICE, fill);
-                    outline(p, r, skin::ICE, 3.);
+                    conventional(p, ship.kind, r, color, fill);
+                    outline(p, r, color, 3.);
                 } else if let Some(art) = &self.art {
-                    self.view.placement(p, art, ship, false);
+                    self.view.project_berth(
+                        p,
+                        art,
+                        ship,
+                        blocked.then_some((editor::icons::Icon::Close, "Occupied")),
+                    );
                 }
             }
             Task::Link(edge) => {
@@ -491,6 +533,30 @@ mod tests {
         d.book.page_mut().locked = true;
         d.start_order(Tool::Place(Kind::App), LinkKind::Bridge);
         assert!(!d.ordering());
+    }
+
+    #[test]
+    fn grid_refuses_a_new_overlap_without_blocking_free_annotations() {
+        let mut d = setup();
+        let page = d.book.page();
+        for k in [Kind::Frame, Kind::Phase, Kind::Text, Kind::Note] {
+            assert!(!occupied(page, &Node::new(k, 5., 7.)));
+        }
+        assert!(occupied(page, &Node::new(Kind::Server, 5., 7.)));
+        d.start_move();
+        d.order_command(Next);
+        for _ in 0..3 {
+            d.order_command(Step(Vec2::RIGHT));
+        }
+        d.order_command(Activate);
+        assert!(!d.book.can_undo() && d.ordering());
+        assert!(d.until > d.time);
+        for _ in 0..2 {
+            d.order_command(Step(Vec2::DOWN));
+        }
+        d.order_command(Activate);
+        assert!(d.book.can_undo() && !d.ordering());
+        assert!(d.until <= d.time);
     }
 
     #[test]

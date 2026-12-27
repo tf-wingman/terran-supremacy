@@ -86,6 +86,16 @@ fn footprint(p: &Painter, r: Rect, tint: Color32) {
 impl View {
     /// Draw at the already-snapped position supplied by both placement tools.
     pub fn placement(&self, p: &Painter, art: &Art, node: &Node, locked: bool) {
+        self.project_berth(
+            p,
+            art,
+            node,
+            locked.then_some((Icon::Lock, "Diagram locked")),
+        );
+    }
+
+    pub fn project_berth(&self, p: &Painter, art: &Art, node: &Node, error: Option<(Icon, &str)>) {
+        let locked = error.is_some();
         self.hide_note(p.ctx());
         let p = &p.with_clip_rect(self.area);
         let r = self.rect(node);
@@ -129,8 +139,8 @@ impl View {
                 p.circle_filled(q, radius * 0.35, FG);
             }
         }
-        if locked {
-            self.build_tag(p, r, Icon::Lock, "Diagram locked", tint);
+        if let Some((icon, label)) = error {
+            self.build_tag(p, r, icon, label, tint);
         } else if !matches!(node.kind, Kind::Note | Kind::Text) {
             self.build_tag(p, r, Icon::Plus, node.kind.name(), tint);
         }
