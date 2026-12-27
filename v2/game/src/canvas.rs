@@ -598,7 +598,11 @@ impl View {
         if path.len() < 2 {
             return None;
         }
-        edge.bend
+        edge.trace
+            .via
+            .first()
+            .copied()
+            .or(edge.bend)
             .map(|b| self.at(b.into()))
             .or_else(|| along(path, 0.5).map(|(q, _)| q))
     }
@@ -932,6 +936,7 @@ impl View {
             }
             if let Some(q) = handle {
                 handles.push(q);
+                handles.extend(e.trace.via.iter().skip(1).map(|&pt| self.at(pt.into())));
             }
         }
         *draft = (!self.flat).then(|| draft::Underlay::reserve(p));

@@ -381,12 +381,9 @@ impl Book {
             }
         }
         for e in &mut page.links {
-            if !e.locked
-                && (ids.contains(&e.id) || (ids.contains(&e.from) && ids.contains(&e.to)))
-                && let Some(b) = &mut e.bend
+            if !e.locked && (ids.contains(&e.id) || (ids.contains(&e.from) && ids.contains(&e.to)))
             {
-                b[0] += dx;
-                b[1] += dy;
+                e.translate(dx, dy);
             }
         }
     }
@@ -431,10 +428,7 @@ impl Book {
         for e in &mut clip.links {
             e.id = Id::now_v7();
             e.locked = false;
-            if let Some(b) = &mut e.bend {
-                b[0] += 32.;
-                b[1] += 32.
-            }
+            e.translate(32., 32.);
             e.from = *map.get(&e.from).unwrap_or(&e.from);
             e.to = *map.get(&e.to).unwrap_or(&e.to);
             selection.push(e.id);
@@ -490,9 +484,14 @@ mod tests {
     fn paste_rekeys_induced_graph_and_undo_preserves_revision() {
         let mut b = book();
         b.selection = b.page().nodes.iter().take(2).map(|n| n.id).collect();
+        b.page_mut().links[0].trace.via = vec![[35., 24.], [35., -70.]];
+        b.page_mut().links[0].trace.label = Some([8., -5.]);
+        b.move_selection(-2., 4.);
         b.copy().unwrap();
         b.paste().unwrap();
         let new = b.page().links.last().unwrap();
+        assert_eq!(new.trace.via, [[65., 60.], [65., -34.]]);
+        assert_eq!(new.trace.label, Some([8., -5.]));
         assert_eq!(new.from, b.selection[0]);
         assert_eq!(new.to, b.selection[1]);
         assert_eq!(b.page().nodes.len(), 9);

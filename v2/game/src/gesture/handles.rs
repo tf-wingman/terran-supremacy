@@ -42,7 +42,11 @@ pub(super) enum Handle {
     Port(Anchor),
     Corner(Corner),
     Endpoint(Endpoint),
-    Bend { edge: Id, anchor: Pos2 },
+    Bend {
+        edge: Id,
+        anchor: Pos2,
+        waypoint: Option<usize>,
+    },
 }
 
 impl Handle {
@@ -95,7 +99,7 @@ pub(super) struct EdgeHandles {
     id: Id,
     start: Pos2,
     end: Pos2,
-    bend: Pos2,
+    bends: Vec<(Pos2, Option<usize>)>,
 }
 
 impl EdgeHandles {
@@ -110,7 +114,16 @@ impl EdgeHandles {
             id: edge.id,
             start: view.at((*path.first()?).into()),
             end: view.at((*path.last()?).into()),
-            bend: view.link_handle(page, edge)?,
+            bends: if edge.trace.via.is_empty() {
+                vec![(view.link_handle(page, edge)?, None)]
+            } else {
+                edge.trace
+                    .via
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &p)| (view.at(p.into()), Some(i)))
+                    .collect()
+            },
         })
     }
 
@@ -123,11 +136,16 @@ impl EdgeHandles {
     fn hit(&self, view: &View, point: Pos2) -> Option<Handle> {
         let start = point.distance(self.start);
         let end = point.distance(self.end);
-        let bend = point.distance(self.bend);
-        if bend <= 9. && bend <= start.min(end) {
+        if let Some(&(q, waypoint)) = self
+            .bends
+            .iter()
+            .min_by(|a, b| point.distance_sq(a.0).total_cmp(&point.distance_sq(b.0)))
+            && point.distance(q) <= 9_f32.min(start).min(end)
+        {
             return Some(Handle::Bend {
                 edge: self.id,
-                anchor: view.world(self.bend),
+                anchor: view.world(q),
+                waypoint,
             });
         }
         if start.min(end) > 8. {

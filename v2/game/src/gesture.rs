@@ -75,7 +75,11 @@ enum Action {
 enum Transform {
     Move(Translation),
     Resize(Corner),
-    Bend { edge: Id, anchor: Pos2 },
+    Bend {
+        edge: Id,
+        anchor: Pos2,
+        waypoint: Option<usize>,
+    },
 }
 
 impl Gesture {
@@ -405,9 +409,17 @@ impl Gesture {
                     transform: Transform::Resize(corner),
                 },
                 Handle::Endpoint(e) => Action::Connect(Connection::rewire(book, e)?),
-                Handle::Bend { edge, anchor } => Action::Edit {
+                Handle::Bend {
+                    edge,
+                    anchor,
+                    waypoint,
+                } => Action::Edit {
                     before: book.before(),
-                    transform: Transform::Bend { edge, anchor },
+                    transform: Transform::Bend {
+                        edge,
+                        anchor,
+                        waypoint,
+                    },
                 },
             }));
         }
@@ -424,9 +436,46 @@ impl Gesture {
         let transform = if let Some(node) = book.page().node(id) {
             Transform::Move(Translation::new(view, book, node))
         } else {
+            // A drag on an existing run adds a corner on that segment.
+            // Dragging one of its visible handles moves only that corner.
+            let edge = book.page().link(id).unwrap();
+            let anchor = view.world(start);
+            let waypoint = if edge.trace.via.is_empty() {
+                None
+            } else {
+                if edge.trace.via.len() >= 256 {
+                    return Err("This connector already has 256 waypoints.".into());
+                }
+                let route = geometry::path(book.page(), edge);
+                let index = route
+                    .windows(2)
+                    .enumerate()
+                    .min_by(|(_, a), (_, b)| {
+                        let distance = |s: &[[f32; 2]]| {
+                            let q = Pos2::from(s[0]);
+                            let dir = Pos2::from(s[1]) - q;
+                            anchor.distance_sq(
+                                q + dir
+                                    * ((anchor - q).dot(dir) / dir.length_sq().max(0.001))
+                                        .clamp(0., 1.),
+                            )
+                        };
+                        distance(a).total_cmp(&distance(b))
+                    })
+                    .map_or(0, |(i, _)| i);
+                let e = book
+                    .page_mut()
+                    .links
+                    .iter_mut()
+                    .find(|e| e.id == id)
+                    .unwrap();
+                e.trace.via.insert(index, anchor.into());
+                Some(index)
+            };
             Transform::Bend {
                 edge: id,
-                anchor: view.world(start),
+                anchor,
+                waypoint,
             }
         };
         Ok(Some(Action::Edit { before, transform }))
@@ -464,10 +513,18 @@ impl Drag {
                     CursorIcon::Grabbing
                 }
                 Transform::Resize(corner) => corner.resize(view, book, delta),
-                Transform::Bend { edge, anchor } => {
+                Transform::Bend {
+                    edge,
+                    anchor,
+                    waypoint,
+                } => {
                     let q = snap_drag(view, *anchor, delta);
                     if let Some(e) = book.page_mut().links.iter_mut().find(|e| e.id == *edge) {
-                        e.bend = Some([q.x, q.y]);
+                        if let Some(index) = *waypoint {
+                            e.trace.via[index] = q.into();
+                        } else {
+                            e.bend = Some([q.x, q.y]);
+                        }
                     }
                     CursorIcon::Grabbing
                 }

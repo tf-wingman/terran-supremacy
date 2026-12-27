@@ -822,3 +822,24 @@ fn space_and_hand_pan_over_objects_without_moving_them() {
         assert_eq!(c.view.center, pos2(30., 20.));
     }
 }
+
+#[test]
+fn edit_an_imported_corner_or_insert_one_without_losing_the_other_legs() {
+    let mut c = Canvas::new();
+    let mut edge = Link::new(c.id(0), c.id(1));
+    edge.trace.via = vec![[-140., 0.], [-140., -96.], [0., -96.]];
+    edge.trace.label = Some([-25., 0.]);
+    c.book.connect(edge.clone()).unwrap();
+    let start = c.view.at(pos2(-140., -96.));
+    let end = c.view.at(pos2(-132., -112.));
+    c.drag(start, end);
+    let moved = &c.book.page().links[0];
+    assert_eq!(moved.trace.via, [[-140., 0.], [-132., -112.], [0., -96.]]);
+    assert_eq!(moved.trace.label, edge.trace.label);
+    assert_eq!(moved.bend, None);
+    c.drag(c.view.at(pos2(-66., -104.)), c.view.at(pos2(-64., -146.)));
+    assert_eq!(c.book.page().links[0].trace.via[2], [-64., -146.]);
+    c.book.undo(false).unwrap();
+    c.book.undo(false).unwrap();
+    assert_eq!(c.book.page().links[0], edge);
+}
