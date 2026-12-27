@@ -21,6 +21,7 @@ pub(super) struct Destinations {
     serial: u64,
     bindings: VecDeque<(u64, Target)>,
     dialog: u64,
+    after_header: Option<(Target, Id)>,
     pub(super) draft: u64,
 }
 
@@ -51,6 +52,46 @@ impl Destinations {
 impl Desk {
     pub(in crate::desk) fn new_voice_form(&mut self) {
         self.comms.targets.dialog += 1;
+        self.comms.targets.after_header = None;
+    }
+
+    // Clicking a microphone counts as clicking outside the text field.
+    // Restore the caret before selecting where the first phrase belongs.
+    pub(in crate::desk) fn restore_dictation_field(&self, ctx: &Context) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let fields = [Property::Label, Property::Stack, Property::Notes];
+        let item = self.book.single();
+        ctx.memory_mut(|m| {
+            if m.focused().is_some() {
+                return;
+            }
+            let properties = item
+                .into_iter()
+                .flat_map(|id| fields.map(|p| Id::new((id, p))));
+            let mut targets = [Id::new("message"), Id::new("shape search")]
+                .into_iter()
+                .chain(properties);
+            if let Some(id) = targets.find(|id| m.had_focus_last_frame(*id)) {
+                m.request_focus(id);
+            }
+        });
+    }
+
+    // Modal fields render *after* the switches. Wait until the next pass
+    // and restore only if the same form is still receiving speech.
+    pub(in crate::desk) fn keep_dialog_caret(&mut self, ctx: &Context) {
+        let target = self.target(ctx);
+        let field = match target {
+            Target::Name(_) => Id::new("name field"),
+            Target::Direction(_) => Id::new("direction"),
+            Target::Inventory(_) => Id::new("inventory search"),
+            _ => return,
+        };
+        self.comms.targets.after_header = ctx
+            .memory(|m| m.has_focus(field))
+            .then_some((target, field));
     }
 
     fn target(&self, ctx: &Context) -> Target {
@@ -94,6 +135,12 @@ impl Desk {
 
     pub(super) fn set_voice_target(&mut self, ctx: &Context) {
         let target = self.target(ctx);
+        if let Some((form, field)) = self.comms.targets.after_header.take()
+            && form == target
+            && ctx.memory(|m| m.focused().is_none())
+        {
+            ctx.memory_mut(|m| m.request_focus(field));
+        }
         let token = self.comms.targets.bind(target);
         self.comms.voice.set_target(token);
     }
@@ -269,6 +316,47 @@ fn note(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_on_dictate_keeps_the_label_instead_of_rerouting_to_notes() {
+        let ctx = Context::default();
+        let mut desk = Desk::default();
+        let id = desk.book.single().unwrap();
+        let field = Id::new((id, Property::Label));
+        let notes = desk.book.page().node(id).unwrap().note.clone();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            ctx.memory_mut(|m| m.request_focus(field));
+        });
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            ctx.memory_mut(|m| m.surrender_focus(field));
+            desk.restore_dictation_field(ctx);
+            desk.set_voice_target(ctx);
+            assert_eq!(desk.target(ctx), Target::Property(id, Property::Label));
+            desk.dictate(ctx, desk.comms.targets.serial, "Spoken")
+                .unwrap();
+        });
+        let node = desk.book.page().node(id).unwrap();
+        assert!(node.label.ends_with("Spoken"));
+        assert_eq!(node.note, notes);
+    }
+
+    #[test]
+    fn a_modal_voice_click_restores_its_field_only_in_the_same_form() {
+        let ctx = Context::default();
+        let mut desk = Desk::default();
+        let field = Id::new("name field");
+        for reopen in [false, true] {
+            desk.dialog(Dialog::Name(Name::NewPage));
+            ctx.memory_mut(|m| m.request_focus(field));
+            desk.keep_dialog_caret(&ctx);
+            ctx.memory_mut(|m| m.surrender_focus(field));
+            if reopen {
+                desk.dialog(Dialog::Name(Name::NewPage));
+            }
+            desk.set_voice_target(&ctx);
+            assert_eq!(ctx.memory(|m| m.has_focus(field)), !reopen);
+        }
+    }
 
     #[test]
     fn a_late_transcript_never_follows_selection_to_another_item() {

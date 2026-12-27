@@ -117,7 +117,13 @@ impl Desk {
             self.pad_active,
             can_dictate,
         ) {
+            if mode == Mode::Dictate {
+                self.restore_dictation_field(ui.ctx());
+            }
             self.toggle_voice(mode, ui.ctx());
+            if self.dialog.is_some() && self.comms.voice.mode() == Some(Mode::Dictate) {
+                self.keep_dialog_caret(ui.ctx());
+            }
         }
     }
 }
