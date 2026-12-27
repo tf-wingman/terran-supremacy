@@ -352,7 +352,8 @@ impl Desk {
                 };
                 (n.label.clone(), role.to_string())
             } else if let Some(e) = self.book.page().link(id) {
-                (e.label.clone(), format!("{:?} link", e.route))
+                let route = inspector::route_name(e.route, self.view.flat);
+                (e.label.clone(), format!("{route} link"))
             } else {
                 return;
             }
