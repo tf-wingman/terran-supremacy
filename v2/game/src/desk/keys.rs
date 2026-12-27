@@ -112,12 +112,19 @@ impl Desk {
         // Directional focus never edits the library. Tab also reaches
         // co-located shapes, background frames and individual bridges.
         if self.tool == Tool::Select && !self.panels.visible(Side::Shapes) {
-            if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab)) {
-                self.cycle_target(-1);
-                return;
-            }
-            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
-                self.cycle_target(1);
+            let direction = ctx.input_mut(|i| {
+                if i.consume_key(Modifiers::SHIFT, Key::Tab) {
+                    -1
+                } else if i.consume_key(Modifiers::NONE, Key::Tab) {
+                    1
+                } else {
+                    0
+                }
+            });
+            if direction != 0 {
+                // egui schedules traversal before Desk sees the key event.
+                ctx.memory_mut(|m| m.move_focus(FocusDirection::None));
+                self.cycle_target(direction);
                 return;
             }
             if tapped(ctx, Key::Enter) {
@@ -280,6 +287,36 @@ mod tests {
         assert!(desk.tool == Tool::Select);
         assert!(binding(Key::Z, Modifiers::NONE, true).is_none());
     }
+    #[test]
+    fn cycling_on_the_map_never_leaves_keyboard_focus_on_a_hud_button() {
+        let ctx = Context::default();
+        let mut d = Desk::default();
+        d.book.selection.clear();
+        for index in [0, 1] {
+            let events = [true, false].map(|pressed| Event::Key {
+                key: Key::Tab,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            });
+            let _ = ctx.run(
+                RawInput {
+                    events: events.to_vec(),
+                    ..Default::default()
+                },
+                |ctx| {
+                    d.keys(ctx);
+                    CentralPanel::default().show(ctx, |ui| {
+                        let _ = ui.button("HUD");
+                    });
+                },
+            );
+            assert!(!ctx.wants_keyboard_input());
+            assert_eq!(d.book.single(), Some(d.book.page().nodes[index].id));
+        }
+    }
+
     #[test]
     fn command_chords_are_distinct_from_tools() {
         assert_eq!(key(Key::C, Modifiers::NONE), Some(Act::Tool(Tool::Connect)));
