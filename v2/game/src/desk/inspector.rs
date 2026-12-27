@@ -2,7 +2,7 @@
 //! typing into one undo step without postponing autosave until focus moves.
 use super::*;
 use editor::icons::{Icon, glyph, icon_button};
-use station::{Arrows, Link, Port, Route};
+use station::{Arrows, Cardinality, Link, LinkKind, Port, Route};
 
 fn port_name(port: Option<Port>) -> &'static str {
     match port {
@@ -14,11 +14,6 @@ fn port_name(port: Option<Port>) -> &'static str {
     }
 }
 
-fn reverse(edge: &mut Link) {
-    std::mem::swap(&mut edge.from, &mut edge.to);
-    std::mem::swap(&mut edge.from_port, &mut edge.to_port);
-}
-
 pub(super) fn connection_label(edge: &Link, from: &str, to: &str, ports: bool) -> String {
     let end = |name: &str, port: Option<Port>| match port {
         Some(_) if ports => format!("{name} ({})", port_name(port)),
@@ -26,6 +21,9 @@ pub(super) fn connection_label(edge: &Link, from: &str, to: &str, ports: bool) -
     };
     let a = end(from, edge.from_port);
     let b = end(to, edge.to_port);
+    if let Some([x, y]) = edge.cardinality {
+        return format!("{a}  {}  —  {}  {b}", x.symbol(), y.symbol());
+    }
     match edge.arrows {
         Arrows::Forward => format!("{a} to {b}"),
         Arrows::Both => format!("{a} and {b}  ·  Both ways"),
@@ -43,6 +41,7 @@ pub(super) enum Property {
 #[derive(Default)]
 struct Changes {
     changed: bool,
+    table: bool,
     focus: Option<Id>,
     field: Option<Id>,
 }
@@ -61,11 +60,16 @@ impl Changes {
     fn text(&mut self, ui: &mut Ui, target: KeyId, kind: Property, text: &mut String) {
         let (label, hint) = match kind {
             Property::Label => ("Label", "Display name"),
+            Property::Stack if self.table => {
+                ("Columns · one per line", "PK  id\nFK  project_id\nname")
+            }
             Property::Stack => ("Technology", "Language, framework, runtime"),
             Property::Notes => ("Notes", "Requirements, behavior, edge cases…"),
         };
         caption(ui, label);
-        let multi = kind == Property::Notes;
+        let multi = kind == Property::Notes
+            || (kind == Property::Stack && self.table)
+            || text.contains('\n');
         let short = ui.ctx().content_rect().height() < 790.;
         let editor = if multi {
             TextEdit::multiline(text)
@@ -80,23 +84,93 @@ impl Changes {
             .margin(vec2(9., 7.));
         if multi {
             ScrollArea::vertical()
-                .id_salt(("notes", target))
+                .id_salt(("scroll", target, kind))
                 .max_height(if short { 97. } else { 166. })
                 .show(ui, |ui| self.mark(&ui.add(widget)));
         } else {
             self.mark(&ui.add(widget))
         }
     }
-    fn endpoint(&mut self, ui: &mut Ui, label: &str, side: &mut Option<Port>) {
+    fn endpoint(
+        &mut self,
+        ui: &mut Ui,
+        label: &str,
+        side: &mut Option<Port>,
+        anchor: &mut Option<[f32; 2]>,
+    ) {
+        caption(ui, label);
+        let selected = if let Some([x, y]) = anchor {
+            format!("{:.0}% · {:.0}%", *x * 100., *y * 100.)
+        } else {
+            port_name(*side).to_owned()
+        };
+        ComboBox::from_id_salt(label)
+            .width(ui.available_width())
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                for port in std::iter::once(None).chain(Port::ALL.map(Some)) {
+                    if ui
+                        .selectable_label(anchor.is_none() && *side == port, port_name(port))
+                        .clicked()
+                    {
+                        *side = port;
+                        *anchor = None;
+                        self.changed = true;
+                    }
+                }
+            });
+    }
+
+    fn cardinality(&mut self, ui: &mut Ui, label: &str, arity: &mut Cardinality) {
         caption(ui, label);
         ComboBox::from_id_salt(label)
             .width(ui.available_width())
-            .selected_text(port_name(*side))
+            .selected_text(arity.symbol())
             .show_ui(ui, |ui| {
-                for port in std::iter::once(None).chain(Port::ALL.map(Some)) {
-                    self.mark(&ui.selectable_value(side, port, port_name(port)));
+                for (value, text) in [
+                    (Cardinality::One, "1  ·  Exactly one"),
+                    (Cardinality::Optional, "0..1  ·  Optional"),
+                    (Cardinality::Many, "0..*  ·  Zero or more"),
+                    (Cardinality::OneOrMore, "1..*  ·  One or more"),
+                ] {
+                    self.mark(&ui.selectable_value(arity, value, text));
                 }
             });
+    }
+
+    fn notation(&mut self, ui: &mut Ui, edge: &mut Link) {
+        caption(ui, "Connector");
+        ComboBox::from_id_salt("connector type")
+            .width(ui.available_width())
+            .selected_text(edge.kind.name())
+            .show_ui(ui, |ui| {
+                for kind in LinkKind::ALL {
+                    if ui
+                        .selectable_label(edge.kind == kind, kind.name())
+                        .clicked()
+                    {
+                        edge.set_kind(kind);
+                        self.changed = true;
+                    }
+                }
+            });
+        if let Some(values) = &mut edge.cardinality {
+            ui.columns(2, |cols| {
+                self.cardinality(&mut cols[0], "At source", &mut values[0]);
+                self.cardinality(&mut cols[1], "At target", &mut values[1]);
+            });
+        } else {
+            caption(ui, "Arrows");
+            ui.horizontal_wrapped(|ui| {
+                for (tip, s) in [
+                    (Arrows::Forward, "Forward"),
+                    (Arrows::Both, "Both"),
+                    (Arrows::None, "None"),
+                ] {
+                    self.mark(&ui.selectable_value(&mut edge.arrows, tip, s));
+                }
+            });
+        }
     }
 
     fn swatches(&mut self, ui: &mut Ui, tint: &mut u8) {
@@ -313,6 +387,7 @@ impl Desk {
             });
             ui.add_enabled_ui(editable, |ui| {
                 change.text(ui, id, Property::Label, &mut node.label);
+                change.table = node.kind == Kind::Table;
                 change.text(ui, id, Property::Stack, &mut node.stack);
                 change.text(ui, id, Property::Notes, &mut node.note);
                 change.swatches(ui, &mut node.color);
@@ -403,10 +478,21 @@ impl Desk {
             );
             ui.add_enabled_ui(editable, |ui| {
                 change.text(ui, id, Property::Label, &mut edge.label);
+                change.notation(ui, &mut edge);
                 change.text(ui, id, Property::Notes, &mut edge.note);
                 ui.columns(2, |cols| {
-                    change.endpoint(&mut cols[0], "Source side", &mut edge.from_port);
-                    change.endpoint(&mut cols[1], "Target side", &mut edge.to_port);
+                    change.endpoint(
+                        &mut cols[0],
+                        "Source side",
+                        &mut edge.from_port,
+                        &mut edge.trace.start,
+                    );
+                    change.endpoint(
+                        &mut cols[1],
+                        "Target side",
+                        &mut edge.to_port,
+                        &mut edge.trace.end,
+                    );
                 });
                 caption(ui, "Route");
                 ui.horizontal_wrapped(|ui| {
@@ -415,26 +501,34 @@ impl Desk {
                         (Route::Orthogonal, "Elbow"),
                         (Route::Curve, "Curve"),
                     ] {
-                        change.mark(&ui.selectable_value(&mut edge.route, route, s))
+                        if ui
+                            .selectable_label(edge.trace.via.is_empty() && edge.route == route, s)
+                            .clicked()
+                        {
+                            edge.route = route;
+                            edge.trace.via.clear();
+                            edge.trace.label = None;
+                            change.changed = true;
+                        }
                     }
                 });
-                caption(ui, "Arrows");
-                ui.horizontal_wrapped(|ui| {
-                    for (tip, s) in [
-                        (Arrows::Forward, "Forward"),
-                        (Arrows::Both, "Both"),
-                        (Arrows::None, "None"),
-                    ] {
-                        change.mark(&ui.selectable_value(&mut edge.arrows, tip, s))
-                    }
-                });
+                if !edge.trace.via.is_empty() {
+                    ui.label(format!(
+                        "{}  ·  Drag a corner to adjust",
+                        quantity(edge.trace.via.len(), "waypoint")
+                    ));
+                }
                 change.swatches(ui, &mut edge.color);
                 if wide(ui, "Reverse connection", Icon::Refresh, false).clicked() {
-                    reverse(&mut edge);
+                    edge.reverse();
                     change.changed = true;
                 }
-                if edge.bend.is_some() && wide(ui, "Reset bend", Icon::Route, false).clicked() {
+                if (edge.bend.is_some() || !edge.trace.via.is_empty() || edge.trace.label.is_some())
+                    && wide(ui, "Reset route", Icon::Route, false).clicked()
+                {
                     edge.bend = None;
+                    edge.trace.via.clear();
+                    edge.trace.label = None;
                     change.changed = true
                 }
             });
@@ -475,20 +569,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn relationships_describe_both_ends_and_swap_their_cardinalities() {
+        let mut link = Link::new(KeyId::now_v7(), KeyId::now_v7());
+        link.set_kind(LinkKind::Relationship);
+        assert_eq!(
+            connection_label(&link, "Job", "File", false),
+            "Job  1  —  0..*  File"
+        );
+        link.reverse();
+        assert_eq!(
+            connection_label(&link, "File", "Job", false),
+            "File  0..*  —  1  Job"
+        );
+    }
+    #[test]
     fn reversing_keeps_fixed_sides_with_their_nodes() {
         let mut link = Link::new(KeyId::now_v7(), KeyId::now_v7());
         link.from_port = Some(Port::Right);
         link.to_port = Some(Port::Top);
         link.arrows = Arrows::Both;
         let original = link.clone();
-        reverse(&mut link);
+        link.reverse();
         assert_eq!(link.from, original.to);
         assert_eq!(link.to, original.from);
         assert_eq!(
             connection_label(&link, "B", "A", true),
             "B (Top) and A (Right)  ·  Both ways"
         );
-        reverse(&mut link);
+        link.reverse();
         assert_eq!(link, original);
     }
 }
