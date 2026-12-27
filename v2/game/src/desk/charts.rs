@@ -15,43 +15,43 @@ pub(super) fn contact(n: &Node) -> Pos2 {
     }
 }
 
-pub(super) fn waypoints(d: &Diagram) -> impl Iterator<Item = Pos2> + '_ {
-    d.links
-        .iter()
-        .flat_map(|e| e.bend.into_iter().chain(e.trace.via.iter().copied()))
-        .map(Into::into)
-}
-
-pub(super) fn route(d: &Diagram, e: &station::Link, pt: impl Fn(Pos2) -> Pos2) -> Vec<Pos2> {
+/// Keep each actual rail in the chart. Extend it to the miniature contacts
+/// because their icons can be much smaller than the full-sized hulls.
+pub(super) fn route(d: &Diagram, e: &station::Link, run: &[[f32; 2]], flat: bool) -> Vec<Pos2> {
     let (Some(a), Some(b)) = (d.node(e.from), d.node(e.to)) else {
         return vec![];
     };
-    let mut path = Vec::new();
+    let [first, .., last] = run else {
+        return vec![];
+    };
+    let mut path = Vec::with_capacity(run.len() + 6);
     if a.kind != Kind::Lifeline {
-        path.push(pt(contact(a)));
+        if flat {
+            path.push(contact(a));
+        } else {
+            let lead = station::geometry::orbital_span(contact(a).into(), *first);
+            path.extend(lead.into_iter().map(Pos2::from));
+        }
     }
-    if a.kind == Kind::Lifeline || b.kind == Kind::Lifeline || e.from == e.to || !e.trace.is_empty()
-    {
-        path.extend(
-            station::geometry::path(d, e)
-                .into_iter()
-                .map(|q| pt(q.into())),
-        );
-    } else if let Some(q) = e.bend {
-        path.push(pt(q.into()));
-    }
+    path.extend(run.iter().copied().map(Pos2::from));
     if b.kind != Kind::Lifeline {
-        path.push(pt(contact(b)));
+        if flat {
+            path.push(contact(b));
+        } else {
+            let lead = station::geometry::orbital_span(*last, contact(b).into());
+            path.extend(lead.into_iter().map(Pos2::from));
+        }
     }
+    path.dedup();
     path
 }
 
-fn routes(d: &Diagram, r: Rect) -> impl Fn(Pos2) -> Pos2 + use<> {
+fn routes(d: &Diagram, paths: &[Vec<Pos2>], r: Rect) -> impl Fn(Pos2) -> Pos2 + use<> {
     let mut bounds = Rect::NOTHING;
     for n in &d.nodes {
         bounds = bounds.union(Rect::from_center_size(pos2(n.x, n.y), vec2(n.w, n.h)));
     }
-    for q in waypoints(d) {
+    for &q in paths.iter().flatten() {
         bounds.extend_with(q);
     }
     let scale = (r.size() / bounds.size().max(Vec2::splat(1.))).min_elem();
@@ -91,16 +91,28 @@ impl Desk {
             glyph(&p, Icon::Plus, r.center(), 18., STEEL);
             return;
         }
-        let pt = routes(d, r.shrink(7.));
+        // Browsing a different station must not replace the live projection.
+        let paths: Vec<_> = d
+            .links
+            .iter()
+            .map(|e| route(d, e, &self.view.path(d, e), self.view.flat))
+            .collect();
+        let pt = routes(d, &paths, r.shrink(7.));
         let selected = scope.map(|ids| ids.iter().copied().collect::<HashSet<_>>());
         let highlighted = |id| selected.as_ref().is_none_or(|ids| ids.contains(&id));
-        for e in &d.links {
+        for (e, mut path) in d.links.iter().zip(paths) {
+            if path.len() < 2 {
+                continue;
+            }
             let c = if highlighted(e.id) {
                 ICE.gamma_multiply(0.82)
             } else {
                 STEEL.gamma_multiply(0.24)
             };
-            p.add(Shape::line(route(d, e, &pt), Stroke::new(1.0_f32, c)));
+            for q in &mut path {
+                *q = pt(*q);
+            }
+            p.add(Shape::line(path, Stroke::new(1.0_f32, c)));
         }
         let diameter =
             (0.53 * (r.area() / d.nodes.len() as f32).sqrt()).clamp(3., r.height().clamp(3., 31.));
@@ -400,12 +412,44 @@ mod tests {
         e.trace.via = vec![[100., 570.]];
         d.links.push(e);
         let area = rect(0., 0., 120., 70.);
-        let pt = routes(&d, area);
-        let path = route(&d, &d.links[0], &pt);
-        assert_eq!(path.len(), 3);
-        assert_eq!(path[0].y, path[2].y);
-        assert!(path[0].y > pt(contact(&d.nodes[0])).y);
-        assert!(path.iter().all(|&p| area.expand(0.01).contains(p)));
+        for flat in [false, true] {
+            let view = View {
+                flat,
+                ..Default::default()
+            };
+            let run = view.path(&d, &d.links[0]);
+            let path = route(&d, &d.links[0], &run, flat);
+            let pt = routes(&d, std::slice::from_ref(&path), area);
+            assert_eq!(path.len(), run.len());
+            assert_eq!(path[0].y, path.last().unwrap().y);
+            assert!(path[0].y > contact(&d.nodes[0]).y);
+            assert!(path.contains(&pos2(100., 570.)));
+            assert!(path.iter().all(|&p| area.expand(0.01).contains(pt(p))));
+        }
+    }
+
+    #[test]
+    fn thumbnail_and_radar_preserve_orbital_turns_and_reach_the_contacts() {
+        let mut d = Diagram::new("Bridge");
+        d.nodes.push(Node::new(Kind::Server, 0., 0.));
+        d.nodes.push(Node::new(Kind::Worker, 520., 170.));
+        let mut e = station::Link::new(d.nodes[0].id, d.nodes[1].id);
+        e.trace.start = Some([1., 0.25]);
+        e.trace.end = Some([0., 0.33]);
+        d.links.push(e.clone());
+        let view = View::default();
+        let run = view.path(&d, &e);
+        let path = view.with_world_paths(&d, |paths| route(&d, &e, &paths[0], false));
+        assert_eq!(path.first(), Some(&contact(&d.nodes[0])));
+        assert_eq!(path.last(), Some(&contact(&d.nodes[1])));
+        assert!(
+            path.windows(run.len())
+                .any(|leg| leg.iter().zip(&run).all(|(&a, &b)| a == Pos2::from(b)))
+        );
+        assert!(path.windows(2).all(|w| {
+            let d = (w[1] - w[0]).abs();
+            d.min_elem() < 0.001 || (d.x - d.y).abs() < 0.001
+        }));
     }
 
     #[test]
@@ -413,13 +457,18 @@ mod tests {
         let mut d = Desk::default().book.page().clone();
         let r = rect(10., 20., 130., 50.);
         d.links[0].bend = Some([1040., -734.]);
-        let pt = routes(&d, r);
+        let view = View::default();
+        let path = route(&d, &d.links[0], &view.path(&d, &d.links[0]), false);
+        let pt = routes(&d, &[path], r);
         assert!(r.contains(pt(d.links[0].bend.unwrap().into())));
         for n in &d.nodes {
             assert!(r.contains(pt(pos2(n.x, n.y))));
         }
         d.links.clear();
         d.nodes.truncate(1);
-        assert_eq!(routes(&d, r)(pos2(d.nodes[0].x, d.nodes[0].y)), r.center());
+        assert_eq!(
+            routes(&d, &[], r)(pos2(d.nodes[0].x, d.nodes[0].y)),
+            r.center()
+        );
     }
 }

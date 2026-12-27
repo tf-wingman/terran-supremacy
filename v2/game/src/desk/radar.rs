@@ -19,7 +19,17 @@ fn span(v: Vec2) -> f32 {
 }
 
 impl Chart {
-    fn new(r: Rect, diagram: &station::Diagram) -> Self {
+    fn rails(view: &View, d: &station::Diagram) -> Vec<Vec<Pos2>> {
+        view.with_world_paths(d, |paths| {
+            d.links
+                .iter()
+                .zip(paths)
+                .map(|(e, run)| charts::route(d, e, run, view.flat))
+                .collect()
+        })
+    }
+
+    fn new(r: Rect, diagram: &station::Diagram, paths: &[Vec<Pos2>]) -> Self {
         let radius = r.size().min_elem() * 0.5;
         // Bounds in the diamond's two diagonal axes give long chains and
         // asymmetric graphs all the available room without rotating them.
@@ -35,7 +45,7 @@ impl Chart {
                     .filter(|n| n.kind == Kind::Lifeline)
                     .map(|n| pos2(n.x, n.y + n.h * 0.5)),
             )
-            .chain(charts::waypoints(diagram))
+            .chain(paths.iter().flatten().copied())
         {
             bounds.extend_with(pos2(q.x + q.y, q.x - q.y));
         }
@@ -262,7 +272,8 @@ pub fn radar(ui: &mut Ui, r: Rect, view: &mut View, book: &Book, runs: &[Run], t
         return false;
     }
     let d = book.page();
-    let chart = Chart::new(r, d);
+    let paths = Chart::rails(view, d);
+    let chart = Chart::new(r, d, &paths);
     // egui arbitrates pointer capture with the underlying canvas. Cover the
     // diamond with slim strips so the four open corners belong to that canvas.
     let id = ui.make_persistent_id("radar");
@@ -326,10 +337,12 @@ pub fn radar(ui: &mut Ui, r: Rect, view: &mut View, book: &Book, runs: &[Run], t
         p.circle_filled(q, 4., tint.gamma_multiply(0.2));
         p.circle(q, 2.6, tint, Stroke::new(1.0_f32, DEEP));
     };
-    for e in &d.links {
-        let path = charts::route(d, e, |q| chart.project(q));
+    for (e, mut path) in d.links.iter().zip(paths) {
         if path.len() < 2 {
             continue;
+        }
+        for q in &mut path {
+            *q = chart.project(*q);
         }
         let color = if selected.contains(&e.id) {
             AMBER
@@ -372,10 +385,10 @@ mod tests {
     fn small_and_asymmetric_maps_fit_inside_the_trim_and_round_trip() {
         let r = Rect::from_center_size(pos2(1550., 790.), Vec2::splat(200.));
         let mut d = station::Diagram::new("Map");
-        assert_eq!(Chart::new(r, &d).target(r.center()), Some(Pos2::ZERO));
+        assert_eq!(Chart::new(r, &d, &[]).target(r.center()), Some(Pos2::ZERO));
         for point in [pos2(400., -600.), pos2(-5000., 3500.), pos2(500., 100.)] {
             d.nodes.push(Node::new(Kind::User, point.x, point.y));
-            let chart = Chart::new(r, &d);
+            let chart = Chart::new(r, &d, &[]);
             for n in &d.nodes {
                 let p = pos2(n.x, n.y);
                 let q = chart.project(p);
@@ -396,7 +409,7 @@ mod tests {
         };
         let book = Book::new(station::examples::library());
         let r = Rect::from_center_size(pos2(675., 375.), Vec2::splat(200.));
-        let chart = Chart::new(r, book.page());
+        let chart = Chart::new(r, book.page(), &Chart::rails(&view, book.page()));
         let mut frame = |q, button: Option<bool>| {
             let mut events = vec![Event::PointerMoved(q)];
             if let Some(pressed) = button {

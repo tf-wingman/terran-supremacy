@@ -653,6 +653,11 @@ impl View {
         let cache = self.cache.0.borrow();
         f(&cache.paths, &cache.tags, cache.preview)
     }
+    /// Reproject the active diagram onto a second surface without rerunning
+    /// the obstacle router or rounding through the main camera's pixels.
+    pub fn with_world_paths<R>(&self, d: &Diagram, draw: impl FnOnce(&[Vec<[f32; 2]>]) -> R) -> R {
+        draw(&self.projection(d).world)
+    }
     /// Visible area of node and link captions covered by a proposed overlay,
     /// in square screen points. Exclude transient notes so a hovering
     /// pointer can't push the HUD away and then back again.
