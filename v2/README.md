@@ -36,6 +36,21 @@ http://127.0.0.1:7420/?webgl
 
 Click in the game for keyboard focus and audio. Browser and operating system shortcuts can take priority. The crest in the top left opens the same command deck as Esc.
 
+## Explore a diagram project
+
+**Ctrl+K** searches the project and station inventory. The first diagram is the master. Double-click a ship marked with the small arrow to visit its detail diagram. Use **Alt+Left** or the back chevron beside the diagram title to return. **E** edits the link under **Detail diagram**, and **F2** renames the selected item.
+
+The construction bays share 25 objects and six link types. **M** switches between the fleet and conventional symbols without changing the graph.
+
+| Drawing | Construction bays | Editing |
+| --- | --- | --- |
+| Architecture | **Ships** for users, apps, services and storage. **Links** for bridges, dashed signals and references. | Drag between two ports on the same ship for a loop. Drag a route handle to move a bend. |
+| Workflow | **Logic** for processes, gateways, models, buckets, wallets, decisions and outcomes. **Shapes** for frames and notes. | Press **E** to edit the name, technology and notes. |
+| Data model | **Logic → Table** and **Links → Relationship** | Enter one field per line. Select the relationship and press **E** to set the multiplicity at each end. |
+| Sequence | **Logic → Lifeline**, **Shapes → Phase** and **Links → Message** or **Reply** | Select a row on each stem. Pick two rows on the same stem for a local call. |
+
+Opening, editing and exporting stations do not start agent work.
+
 ## Build a small app
 
 1. Press **Ctrl+K**, find **Launch checklist** and open its master diagram. New libraries include this example and **Atlas Commerce**. The checklist has an operator, a browser app, a note with acceptance steps and two connections.
