@@ -87,6 +87,16 @@ impl Helm {
 }
 
 impl Task {
+    fn has_draft_notes(&self) -> bool {
+        match self {
+            Self::Grid {
+                ship, origin: None, ..
+            } => !ship.note.is_empty(),
+            Self::Link(edge) => !edge.note.is_empty(),
+            _ => false,
+        }
+    }
+
     pub(super) fn point(&self, page: &Diagram) -> Option<Pos2> {
         match self {
             Self::Grid { ship, .. } => Some(pos2(ship.x, ship.y)),
@@ -306,6 +316,32 @@ impl Desk {
         }
     }
 
+    /// A new item already owns its final ID. Late speech can still reach
+    /// that item after deployment and can never spill into the next order.
+    pub(in crate::desk) fn draft_subject(&self) -> Option<(KeyId, &'static str)> {
+        match &self.helm.order.as_ref()?.task {
+            Task::Grid {
+                ship, origin: None, ..
+            } => Some((ship.id, ship.kind.name())),
+            Task::Link(edge) => Some((edge.id, edge.kind.name())),
+            _ => None,
+        }
+    }
+
+    pub(in crate::desk) fn draft_notes(&mut self, id: KeyId) -> Option<&mut String> {
+        let order = self.helm.order.as_mut()?;
+        if order.page != self.book.page().id || order.revision != self.book.serial {
+            return None;
+        }
+        match &mut order.task {
+            Task::Grid {
+                ship, origin: None, ..
+            } if ship.id == id => Some(&mut ship.note),
+            Task::Link(edge) if edge.id == id => Some(&mut edge.note),
+            _ => None,
+        }
+    }
+
     /// Property dictation is an independent text edit. Rebase just that
     /// known edit so the current preview survives and undo keeps both steps.
     /// An intervening lock or layout change still invalidates the order.
@@ -381,7 +417,11 @@ impl Desk {
                 );
             }
             PadAction::Back | PadAction::Pointer(_) | PadAction::Help | PadAction::Orders(_) => {
+                let has_notes = order.task.has_draft_notes();
                 self.helm.order = None;
+                if has_notes {
+                    self.show_notice("Preview canceled. Transcript saved in Emma.");
+                }
                 self.audio.cue(Cue::Cancel);
                 return action == PadAction::Back;
             }
@@ -407,7 +447,11 @@ impl Desk {
                                 _ => Pulse::Move,
                             });
                         }
+                        let with_notes = order.task.has_draft_notes();
                         self.helm.order = None;
+                        if with_notes {
+                            self.show_notice("Deployed with notes.");
+                        }
                         self.audio.cue(cue);
                     }
                     Ok(None) => self.audio.cue(Cue::Dock),

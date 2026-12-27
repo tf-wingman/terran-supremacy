@@ -110,6 +110,9 @@ impl Desk {
         if focused == Some(Id::new("message")) {
             return Target::Entry(self.comms.targets.draft);
         }
+        if let Some((id, _)) = self.draft_subject() {
+            return Target::Property(id, Property::Notes);
+        }
         if let Some(id) = self.book.single() {
             if self.book.page().locked(id) {
                 return Target::History;
@@ -154,6 +157,9 @@ impl Desk {
             .map(|(_, target)| *target)
         {
             Some(Target::Property(id, property)) => {
+                if let Some((_, kind)) = self.draft_subject().filter(|(draft, _)| *draft == id) {
+                    return format!("New {kind} · Notes");
+                }
                 let d = self.book.page();
                 let label = d
                     .node(id)
@@ -190,6 +196,13 @@ impl Desk {
         let form = self.comms.targets.dialog;
         match target {
             Target::Property(id, p) => {
+                if p == Property::Notes
+                    && let Some(buffer) = self.draft_notes(id)
+                {
+                    insert(ctx, Id::new((id, p)), buffer, words);
+                    self.show_notice("Note on preview. Confirm to save.");
+                    return Ok(());
+                }
                 let before = self.book.serial;
                 note(&mut self.book, ctx, id, p, words)?;
                 self.property_dictated(before);
@@ -402,6 +415,52 @@ mod tests {
         assert_eq!(d.book.page(), &with_note);
         d.book.undo(false).unwrap();
         assert_eq!(d.book.page(), &original);
+    }
+
+    #[test]
+    fn construction_dictation_stays_with_its_preview_until_confirmation_or_cancel() {
+        let ctx = Context::default();
+        for tool in [Tool::Connect, Tool::Place(Kind::Server)] {
+            let mut d = Desk::default();
+            d.frame_page(rect(0., 0., 1280., 720.));
+            let before = d.book.page().clone();
+            d.start_order(tool, station::LinkKind::Bridge);
+            d.set_voice_target(&ctx);
+            let discarded = d.comms.targets.serial;
+            d.dictate(&ctx, discarded, "Canceled").unwrap();
+            d.order_command(PadAction::Back);
+            assert_eq!(&before, d.book.page());
+            assert!(!d.book.can_undo());
+            d.start_order(tool, station::LinkKind::Bridge);
+            if tool == Tool::Connect {
+                d.order_command(PadAction::Next);
+            }
+            let (id, _) = d.draft_subject().unwrap();
+            d.set_voice_target(&ctx);
+            assert!(d.dictation_label().starts_with("New "));
+            let current = d.comms.targets.serial;
+            assert!(d.dictate(&ctx, discarded, "Expired").is_err());
+            d.dictate(&ctx, current, "Use a").unwrap();
+            d.dictate(&ctx, current, "queue").unwrap();
+            assert_eq!(&before, d.book.page());
+            assert!(!d.book.can_undo());
+            d.order_command(PadAction::Activate);
+            assert_eq!(d.book.single(), Some(id));
+            assert!(d.notice.contains("with notes"));
+            let note_of = |d: &Desk| {
+                let p = d.book.page();
+                p.node(id)
+                    .map(|n| n.note.clone())
+                    .unwrap_or_else(|| p.link(id).unwrap().note.clone())
+            };
+            assert_eq!(note_of(&d), "Use a queue");
+            d.dictate(&ctx, current, "for jobs").unwrap();
+            assert_eq!(note_of(&d), "Use a queue for jobs");
+            for _ in 0..2 {
+                d.book.undo(false).unwrap();
+            }
+            assert_eq!(d.book.page(), &before);
+        }
     }
 
     #[test]
