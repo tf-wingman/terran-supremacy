@@ -161,7 +161,11 @@ impl Desk {
                         &p,
                         r.right_center() - vec2(16. * s, 0.),
                         A::RIGHT_CENTER,
-                        key,
+                        if self.pad_active {
+                            if hot { "Cross" } else { "" }
+                        } else {
+                            key
+                        },
                         14. * s,
                         if hot { WHITE } else { MUTED },
                     );
@@ -218,7 +222,11 @@ impl Desk {
                 8 => {
                     self.panels.close();
                     self.panels.quiet = true;
-                    self.show_notice("Instruments hidden. Press F10 or Esc to restore.");
+                    self.show_notice(if self.pad_active {
+                        "Instruments hidden. Press Circle to restore."
+                    } else {
+                        "Instruments hidden. Press F10 or Esc to restore."
+                    });
                 }
                 _ => {}
             }

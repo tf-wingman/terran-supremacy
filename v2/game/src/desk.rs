@@ -45,6 +45,7 @@ enum Panel {
 }
 
 pub struct Desk {
+    pad_active: bool,
     wheel: wheel::Wheel,
     panel: Panel,
     comms: comms::Comms,
@@ -85,6 +86,7 @@ impl Default for Desk {
         book.selection = vec![book.page().nodes[2].id];
         Self {
             book,
+            pad_active: false,
             wheel: Default::default(),
             panel: Panel::Properties,
             comms: Default::default(),
@@ -200,6 +202,7 @@ impl Desk {
         self.audio.cue(Cue::Servo);
     }
     fn show(&mut self, ui: &mut Ui, pad: &mut Pad) {
+        self.pad_active = pad.using_gamepad();
         self.panels.width = ui.max_rect().width();
         let editing = self.gesture.active()
             || self.wheel.open()
