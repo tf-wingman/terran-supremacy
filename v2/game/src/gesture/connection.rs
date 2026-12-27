@@ -14,9 +14,11 @@ pub(super) struct Connection {
 }
 
 impl Connection {
-    pub(super) fn new(source: Anchor) -> Self {
+    pub(super) fn new(source: Anchor, kind: station::LinkKind) -> Self {
         let mut draft = Link::new(source.node, Id::nil());
+        draft.set_kind(kind);
         draft.from_port = source.port;
+        draft.trace.start = source.fraction;
         Self {
             draft,
             moving: None,
@@ -39,11 +41,13 @@ impl Connection {
             Anchor {
                 node: self.draft.to,
                 port: self.draft.to_port,
+                fraction: self.draft.trace.end,
             }
         } else {
             Anchor {
                 node: self.draft.from,
                 port: self.draft.from_port,
+                fraction: self.draft.trace.start,
             }
         }
     }
@@ -62,12 +66,20 @@ impl Connection {
         } else {
             self.draft.to = target.node;
             self.draft.to_port = target.port;
+            self.draft.trace.end = target.fraction;
         }
     }
 
+    fn accepts(&self, target: Anchor) -> bool {
+        let source = self.fixed();
+        source.node != target.node
+            || matches!((source.port,target.port),(Some(a),Some(b)) if a!=b)
+            || matches!((source.fraction,target.fraction),(Some(a),Some(b)) if a!=b)
+    }
+
     pub(super) fn commit(mut self, book: &mut Book, tool: &mut Tool, target: Anchor) -> Event {
-        if self.fixed().node == target.node {
-            return Event::Error("Choose a different destination node.".into());
+        if !self.accepts(target) {
+            return Event::Error("Choose another node or a different port on this one.".into());
         }
         if let Some(endpoint) = self.moving {
             return endpoint.reconnect(book, target);
@@ -96,7 +108,7 @@ impl Connection {
         if let Some(target) = Self::target(view, book, end, inside)
             && let Some(node) = page.node(target.node)
         {
-            if target.node == fixed.node || (!view.flat && page.locked) {
+            if !self.accepts(target) || (!view.flat && page.locked) {
                 if !view.flat {
                     view.draft_source(p, node, page.locked);
                 }

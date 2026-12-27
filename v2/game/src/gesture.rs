@@ -45,6 +45,7 @@ pub enum Event {
 
 #[derive(Default)]
 pub struct Gesture {
+    pub connector: station::LinkKind,
     drag: Option<Drag>,
     pending: Option<Connection>,
     last_click: Option<Id>,
@@ -96,6 +97,7 @@ impl Gesture {
             book.restore(before);
         }
         self.pending = None;
+        self.connector = station::LinkKind::Bridge;
         self.last_click = None;
         self.wheel = None;
         self.pinching = false;
@@ -143,6 +145,9 @@ impl Gesture {
                 i.focused,
             )
         });
+        if *tool != Tool::Connect {
+            self.connector = station::LinkKind::Bridge;
+        }
         if *tool != Tool::Connect
             || self
                 .pending
@@ -340,7 +345,7 @@ impl Gesture {
                         if let Some(connection) = self.pending.take() {
                             events.push(connection.commit(book, tool, target));
                         } else {
-                            self.pending = Some(Connection::new(target));
+                            self.pending = Some(Connection::new(target, self.connector));
                             book.select(target.node, false);
                             events.push(Event::Selected);
                         }
@@ -394,7 +399,7 @@ impl Gesture {
             book.writable()?;
             let connection = self.pending.take().or_else(|| {
                 hit.and_then(|id| book.page().node(id))
-                    .map(|n| Connection::new(Anchor::at(view, n, start)))
+                    .map(|n| Connection::new(Anchor::at(view, n, start), self.connector))
             });
             return Ok(connection.map(Action::Connect));
         }
@@ -403,7 +408,7 @@ impl Gesture {
         }
         if let Some(handle) = Handle::at(view, book, start, hit, edge) {
             return Ok(Some(match handle {
-                Handle::Port(source) => Action::Connect(Connection::new(source)),
+                Handle::Port(source) => Action::Connect(Connection::new(source, self.connector)),
                 Handle::Corner(corner) => Action::Edit {
                     before: book.before(),
                     transform: Transform::Resize(corner),

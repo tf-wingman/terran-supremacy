@@ -9,6 +9,7 @@ use station::{Id, Link, Node, Port, geometry};
 pub(super) struct Anchor {
     pub node: Id,
     pub port: Option<Port>,
+    pub fraction: Option<[f32; 2]>,
 }
 
 impl Anchor {
@@ -20,15 +21,29 @@ impl Anchor {
             .zip(view.ports(node))
             .find(|(_, p)| point.distance(*p) <= radius)
             .map(|(port, _)| port);
+        let r = view.rect(node);
+        let fraction = if node.kind == station::Kind::Lifeline
+            && (point.x - r.center().x).abs() <= 8.
+            && point.y >= r.top() + 68. * view.scale
+        {
+            Some([0.5, ((point.y - r.top()) / r.height()).clamp(0., 1.)])
+        } else {
+            None
+        };
         Self {
             node: node.id,
-            port,
+            port: if fraction.is_some() { None } else { port },
+            fraction,
         }
     }
 
     pub(super) fn position(self, view: &View, book: &Book) -> Option<Pos2> {
-        let port = self.port?;
         let node = book.page().node(self.node)?;
+        if let Some(f) = self.fraction {
+            let r = view.rect(node);
+            return Some(r.min + r.size() * Vec2::from(f));
+        }
+        let port = self.port?;
         Port::ALL
             .into_iter()
             .zip(view.ports(node))
@@ -172,9 +187,11 @@ impl Endpoint {
         if self.source {
             edge.from = target.node;
             edge.from_port = target.port;
+            edge.trace.start = target.fraction;
         } else {
             edge.to = target.node;
             edge.to_port = target.port;
+            edge.trace.end = target.fraction;
         }
     }
 

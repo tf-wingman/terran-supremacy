@@ -843,3 +843,45 @@ fn edit_an_imported_corner_or_insert_one_without_losing_the_other_legs() {
     c.book.undo(false).unwrap();
     assert_eq!(c.book.page().links[0], edge);
 }
+
+#[test]
+fn connect_tool_deploys_each_wire_and_allows_explicit_self_loops() {
+    for kind in station::LinkKind::ALL {
+        let mut c = Canvas::new();
+        c.tool = Tool::Connect;
+        c.input.connector = kind;
+        assert_eq!(
+            c.drag(c.rect(0).right_center(), c.rect(1).left_center()),
+            [Event::Connected]
+        );
+        assert_eq!(c.book.page().links[0].kind, kind);
+        c.book.data.validate().unwrap();
+    }
+    let mut c = Canvas::new();
+    assert_eq!(
+        c.drag(c.rect(0).right_center(), c.rect(0).center_top()),
+        [Event::Connected]
+    );
+    assert_eq!(c.book.page().links[0].to, c.id(0));
+    c.book.undo(false).unwrap();
+    assert!(c.book.page().links.is_empty());
+}
+
+#[test]
+fn sequence_calls_attach_to_the_clicked_row_on_each_lifeline() {
+    let mut c = Canvas::new();
+    for n in &mut c.book.page_mut().nodes {
+        n.kind = Kind::Lifeline;
+        n.h = 400.;
+    }
+    c.tool = Tool::Connect;
+    c.input.connector = station::LinkKind::Reply;
+    let a = c.rect(0).center() + vec2(0., 50.);
+    let b = c.rect(1).center() + vec2(0., 50.);
+    assert_eq!(c.drag(a, b), [Event::Connected]);
+    let e = &c.book.page().links[0];
+    assert_eq!(e.trace.start, Some([0.5, 0.625]));
+    assert_eq!(e.trace.start, e.trace.end);
+    assert_eq!(e.kind, station::LinkKind::Reply);
+    assert_eq!(c.tool, Tool::Select);
+}

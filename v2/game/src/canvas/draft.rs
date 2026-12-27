@@ -130,7 +130,21 @@ impl View {
                 dock(link.from, *first, moving_source),
                 dock(link.to, *last, !moving_source),
             ];
-            conduits::orbit_link(&ghost, path, docks, color, tube, true, None);
+            if link.kind == station::LinkKind::Bridge {
+                conduits::orbit_link(&ghost, path, docks, color, tube, true, None);
+            } else {
+                self.wire(
+                    &ghost,
+                    path,
+                    docks,
+                    super::signals::Wire {
+                        edge: link,
+                        tint: color,
+                        hot: true,
+                        time: p.ctx().input(|i| i.time as f32),
+                    },
+                );
+            }
             let len = path_length(path);
             if len < 26. * tube.max(0.86) {
                 return;
