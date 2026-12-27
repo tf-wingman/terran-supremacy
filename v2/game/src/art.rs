@@ -198,7 +198,7 @@ impl Art {
                         false,
                     )
                 }),
-                vec2(0.151, 0.206),
+                vec2(0.849, 0.206),
             )),
             Sky::WhiteHole => Some((
                 self.white_hole.get_or_init(|| {

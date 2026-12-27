@@ -54,7 +54,7 @@ impl Desk {
                     self.art.as_ref().and_then(|a| a.backdrop(ui.ctx(), sky))
                 {
                     let uv = frame(subject, texture.size_vec2(), image.size());
-                    p.image(texture.id(), image, uv, C::WHITE);
+                    p.image(texture.id(), image, sky.texture_uv(uv), C::WHITE);
                 } else {
                     p.rect_filled(image, 0., DEEP);
                     stars(
@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn thumbnails_preserve_circular_lenses_and_the_actual_focal_points() {
         let texture = vec2(1672., 941.);
-        for subject in [vec2(0.851, 0.151), vec2(0.151, 0.206), vec2(0.837, 0.190)] {
+        for subject in [vec2(0.851, 0.151), vec2(0.849, 0.206), vec2(0.837, 0.190)] {
             for w in [86., 108., 174.] {
                 let size = vec2(w, 58.);
                 let region = frame(subject, texture, size);

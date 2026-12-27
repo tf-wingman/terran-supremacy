@@ -446,6 +446,18 @@ pub enum Sky {
     Gravastar,
     DeepSpace,
 }
+impl Sky {
+    /// Project the gravastar on the starboard side, clear of the mission log.
+    /// Mirror after computing the crop so the sky pans with the other layers.
+    pub fn texture_uv(self, mut crop: Rect) -> Rect {
+        if self == Self::Gravastar {
+            crop.min.x = 1. - crop.min.x;
+            crop.max.x = 1. - crop.max.x;
+        }
+        crop
+    }
+}
+
 pub struct View {
     pub scale: f32,
     pub center: Pos2,
@@ -734,7 +746,7 @@ impl View {
             };
             if let Some((texture, focus)) = art.backdrop(p.ctx(), self.sky) {
                 let uv = sky.uv(texture.size_vec2(), r.size(), focus, t);
-                p.image(texture.id(), r, uv, Color32::WHITE);
+                p.image(texture.id(), r, self.sky.texture_uv(uv), Color32::WHITE);
                 if self.sky == Sky::Orbit {
                     let limb = sky.horizon(r, texture.size_vec2(), texture.id());
                     p.with_clip_rect(r).add(Shape::mesh(limb));
@@ -1445,6 +1457,23 @@ mod tests {
         view.note_context(None, &[]);
         assert!(view.cache.0.borrow().overlays.is_empty());
     }
+}
+
+#[test]
+fn gravastar_clears_the_log_and_keeps_the_direction_of_camera_travel() {
+    let texture = vec2(1672., 941.);
+    let screen = vec2(1280., 800.);
+    let source = vec2(0.151, 0.206);
+    let position = |cx| {
+        let camera = SkyCamera::new(pos2(cx, 0.), 3.49);
+        let region = camera.uv(texture, screen, vec2(0.849, 0.206), 0.);
+        let sample = Sky::Gravastar.texture_uv(region);
+        assert_eq!(Sky::Orbit.texture_uv(region), region);
+        (source - sample.min.to_vec2()) / sample.size() * screen
+    };
+    let center = position(0.);
+    assert!(center.x > screen.x * 0.8 && center.y > 110.);
+    assert!(position(100.).x < center.x);
 }
 
 #[test]
