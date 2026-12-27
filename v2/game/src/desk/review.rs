@@ -136,6 +136,39 @@ fn resume_request(
     })
 }
 
+fn choice<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    title: &str,
+    current: &mut T,
+    options: [(T, &str); 2],
+    second_enabled: bool,
+) {
+    let stacked = ui.available_width() < 335.;
+    if stacked {
+        caption(ui, title);
+    }
+    ui.horizontal(|ui| {
+        if !stacked {
+            ui.add_sized(
+                [61., 32.],
+                Label::new(RichText::new(title).font(font(14.)).color(skin::STEEL))
+                    .halign(Align::Min),
+            );
+        }
+        let width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5).floor();
+        for (index, (pick, label)) in options.into_iter().enumerate() {
+            skin::option(
+                ui,
+                width,
+                current,
+                pick,
+                label,
+                index == 0 || second_enabled,
+            );
+        }
+    });
+}
+
 impl Desk {
     pub(super) fn revising(&self) -> bool {
         self.review
@@ -239,12 +272,13 @@ impl Desk {
             ))
             .color(BLUE),
         );
-        ui.horizontal_wrapped(|ui| {
-            caption(ui, "Agent");
-            for provider in [Provider::Codex, Provider::OpenCode] {
-                ui.selectable_value(&mut self.review.provider, provider, format!("{provider:?}"));
-            }
-        });
+        choice(
+            ui,
+            "Agent",
+            &mut self.review.provider,
+            [(Provider::Codex, "Codex"), (Provider::OpenCode, "OpenCode")],
+            true,
+        );
         let scope = if let Some(previous) = self.review.previous {
             let Some(run) = self.net.runs.iter().find(|r| {
                 r.id == previous.id && r.phase == previous.phase && r.brief.diagram.id == d.id
@@ -259,17 +293,14 @@ impl Desk {
             run.brief.selection.clone()
         } else {
             let scope = d.scope(&self.book.selection);
-            ui.horizontal_wrapped(|ui| {
-                caption(ui, "Scope");
-                ui.selectable_value(&mut self.review.all, true, "Whole diagram");
-                ui.add_enabled_ui(!scope.is_empty(), |ui| {
-                    ui.selectable_value(
-                        &mut self.review.all,
-                        false,
-                        format!("Selection ({})", scope.len()),
-                    );
-                });
-            });
+            let selected = format!("Selection ({})", scope.len());
+            choice(
+                ui,
+                "Scope",
+                &mut self.review.all,
+                [(true, "Whole diagram"), (false, &selected)],
+                !scope.is_empty(),
+            );
             scope
         };
         let names = d

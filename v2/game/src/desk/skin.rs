@@ -197,6 +197,59 @@ pub(super) fn order(
     hit
 }
 
+/// A compact row of mutually exclusive options. Preserve keyboard focus
+/// and disabled states in the same way as other egui selectors.
+pub(super) fn option<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    width: f32,
+    value: &mut T,
+    pick: T,
+    label: &str,
+    enabled: bool,
+) -> Response {
+    let (r, mut hit) = ui.allocate_exact_size(
+        vec2(width, 32.),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    if enabled {
+        hit = hit.on_hover_cursor(CursorIcon::PointingHand);
+        if hit.clicked() && *value != pick {
+            *value = pick;
+            hit.mark_changed();
+        }
+    }
+    let selected = *value == pick;
+    hit.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::RadioButton,
+            ui.is_enabled() && enabled,
+            selected,
+            label,
+        )
+    });
+    let p = ui.painter();
+    let hot = enabled && (hit.hovered() || hit.has_focus());
+    blade(p, r.shrink(1.), 7., selected, hot);
+    let c = if !enabled {
+        STEEL
+    } else if selected || hot {
+        WHITE
+    } else {
+        ICE
+    };
+    let mut g = p.layout_no_wrap(label.to_owned(), font(14.), c);
+    if g.size().x > width - 17. {
+        let fit = (14. * (width - 17.) / g.size().x).clamp(11., 14.);
+        g = p.layout_no_wrap(label.to_owned(), font(fit), c);
+    }
+    p.galley(r.center() - g.size() * 0.5, g, c);
+    hit
+}
+
 pub fn target(
     ui: &mut Ui,
     r: Rect,
