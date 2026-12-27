@@ -4,6 +4,22 @@ use crate::{Arrows, Diagram, Kind, Library, Link, Node, Port, Project, Route};
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 #[test]
+fn table_rows_in_drawio_are_editable_and_independent_of_the_title() {
+    let mut p = Project::new("Ledger");
+    let mut table = Node::new(Kind::Table, 0., 0.);
+    table.label = "account\nledger".into();
+    table.stack = "PK  id\namount".into();
+    p.diagrams[0].nodes.push(table);
+    let xml = drawio(&p);
+    let label = r#"label="account&#10;ledger&#10;PK  id&#10;amount""#;
+    assert!(xml.contains(label));
+    let changed = from_drawio(&xml.replace(label, &label.replace("amount", "balance"))).unwrap();
+    let table = &changed.diagrams[0].nodes[0];
+    assert_eq!(table.label, "account\nledger");
+    assert_eq!(table.stack, "PK  id\nbalance");
+}
+
+#[test]
 fn all_kinds_notes_and_cross_page_links_survive_editable_round_trip() {
     let mut project = Project::new("Labs <A> & \"B\"");
     let other = Diagram::new("Storage");

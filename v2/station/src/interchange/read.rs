@@ -559,6 +559,21 @@ fn read_page(
             .or_else(|| c.data.attribute("stack"))
             .unwrap_or("")
             .into();
+        if let Ok(lines) = c.attr("tsTitleLines").parse::<usize>()
+            && lines > 0
+            && !c.attr("tsKind").is_empty()
+        {
+            let mut body = String::new();
+            if let Some((at, _)) = n.label.match_indices('\n').nth(lines - 1) {
+                body = n.label.split_off(at + 1);
+                n.label.pop();
+            }
+            if n.kind == Kind::Note {
+                n.note = body;
+            } else {
+                n.stack = body;
+            }
+        }
         n.color = c.color();
         if sheet {
             sheets::component(*c, &mut n);

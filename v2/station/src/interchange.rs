@@ -178,6 +178,22 @@ pub fn drawio(project: &Project) -> String {
                 .detail
                 .map(|id| format!(r#" link="data:page/id,{id}""#))
                 .unwrap_or_default();
+            // Keep rows and captions visible in ordinary draw.io. The split
+            // marker lets an edited label return to separate Terran fields.
+            let body = if n.kind == Kind::Note {
+                &n.note
+            } else {
+                &n.stack
+            };
+            let mut label = xml(&n.label);
+            let mut split = String::new();
+            if !body.is_empty() && (n.kind == Kind::Table || n.kind == Kind::Note || n.kind.ship())
+            {
+                let lines = n.label.matches('\n').count() + 1;
+                split = format!(r#" tsTitleLines="{lines}""#);
+                label.push_str("&#10;");
+                label.push_str(&xml(body));
+            }
             let tint = if n.kind == Kind::Text {
                 String::new()
             } else {
@@ -185,12 +201,12 @@ pub fn drawio(project: &Project) -> String {
             };
             writeln!(
                 out,
-                r#"        <UserObject id="{}" label="{}" tsKind="{}" tsStack="{}" tsColor="{}" note="{}"{detail}>
+                r#"        <UserObject id="{}" label="{label}"{split} tsKind="{}" tsStack="{}" tsColor="{}" note="{}"{detail}>
           <mxCell vertex="1" parent="1" style="{}{}html=0;whiteSpace=wrap;{tint}fontColor=#172F48;">
             <mxGeometry x="{x}" y="{y}" width="{}" height="{}" as="geometry"/>
           </mxCell>
         </UserObject>"#,
-                n.id, xml(&n.label), n.kind.name(), xml(&n.stack), n.color,
+                n.id, n.kind.name(), xml(&n.stack), n.color,
                 xml(&n.note), shape(n.kind), lock(n.locked), n.w, n.h
             ).unwrap();
         }
