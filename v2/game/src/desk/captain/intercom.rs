@@ -78,14 +78,26 @@ fn switches(
                 WHITE,
             );
             if w >= 108. * s {
-                text(
-                    p,
-                    r.right_center() - vec2(9., 0.) * s,
-                    A::RIGHT_CENTER,
-                    key,
-                    11.5 * s,
-                    tint,
+                // Keep the controller's Create button visually distinct
+                // from the action label.
+                let size = vec2(
+                    if gamepad && mode == Mode::Emma {
+                        43.
+                    } else {
+                        21.
+                    },
+                    17.,
+                ) * s;
+                let center = r.right_center() - vec2(6.5 * s + size.x * 0.5, 0.);
+                let keycap = Rect::from_center_size(center, size);
+                p.rect(
+                    keycap,
+                    if gamepad { 8. } else { 3. },
+                    C::from_black_alpha(63),
+                    Stroke::new(0.8_f32, tint.gamma_multiply(0.55)),
+                    StrokeKind::Inside,
                 );
+                text(p, center, A::CENTER_CENTER, key, 11. * s, tint);
             }
         }
         if hit.clicked() {
