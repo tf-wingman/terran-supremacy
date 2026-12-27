@@ -486,3 +486,20 @@ fn voice_buttons_are_independent_of_mouse_capture_but_require_focus() {
     );
     assert!(pad.actions.is_empty());
 }
+
+#[test]
+fn physical_keys_return_control_without_eating_the_first_direction() {
+    let ctx = egui::Context::default();
+    let mut pad = Pad {
+        station: Some(pos2(10., 10.)),
+        active: true,
+        ..Default::default()
+    };
+    let device = Gamepad::default();
+    let mut raw = input();
+    tap(&mut raw, Key::ArrowRight);
+    pad.update(&ctx, &mut raw, Some((Entity::PLACEHOLDER, &device)), 0.02);
+    assert!(!pad.active);
+    let _ = ctx.run(raw, |_| {});
+    assert!(ctx.input(|i| i.key_pressed(Key::ArrowRight)));
+}

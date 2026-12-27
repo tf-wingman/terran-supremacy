@@ -290,7 +290,11 @@ impl Pad {
             matches!(
                 event,
                 Event::PointerButton { .. } | Event::MouseWheel { .. } | Event::Touch { .. }
-            ) || (self.held.is_none() && matches!(event, Event::PointerMoved(_)))
+            ) || (self.held.is_none()
+                && matches!(
+                    event,
+                    Event::PointerMoved(_) | Event::Key { pressed: true, .. }
+                ))
         }) {
             if self.keyboard_open() {
                 // Never pass a click through a closing keyboard to the editor.
