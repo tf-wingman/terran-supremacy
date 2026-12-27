@@ -60,6 +60,7 @@ impl Flight {
 pub(super) struct Cameras {
     page: Option<KeyId>,
     trail: Vec<KeyId>,
+    returning_to: Option<KeyId>,
     manual: HashMap<KeyId, Pose>,
     automatic: Option<Pose>,
     refit: bool,
@@ -322,12 +323,20 @@ impl Desk {
         })
     }
 
+    pub(super) fn return_to_previous(&mut self) -> Result<(), String> {
+        let id = self.previous_page().ok_or("No previous diagram.")?.id;
+        self.cameras.returning_to = Some(id);
+        self.open(id);
+        Ok(())
+    }
+
     pub(super) fn frame_page(&mut self, area: Rect) {
         let s = self.panels.scale();
         let page = self.book.page();
         let camera = &mut self.cameras;
         let mut pose = Pose::read(&self.view);
         let switched = camera.page != Some(page.id);
+        let returning = camera.returning_to.take() == Some(page.id);
         let resized = area.size() != self.view.area.size();
         self.view.area = area;
         // Radar, controller and wheel movements take precedence over a glide.
@@ -357,8 +366,12 @@ impl Desk {
                 camera
                     .trail
                     .retain(|&id| self.book.data.diagram(id).is_some());
-                if camera.trail.last() == Some(&page.id) {
-                    camera.trail.pop();
+                // Following a reciprocal link is still forward navigation.
+                // Only the explicit Back action consumes a history entry.
+                if returning {
+                    if let Some(i) = camera.trail.iter().rposition(|&id| id == page.id) {
+                        camera.trail.truncate(i);
+                    }
                 } else if self.book.data.diagram(previous).is_some() {
                     if camera.trail.len() == 64 {
                         camera.trail.remove(0);
@@ -618,6 +631,32 @@ mod tests {
         d.book.adjacent(1);
         d.frame_page(area);
         assert_eq!(d.view.scale, 0.4);
+    }
+
+    #[test]
+    fn following_a_link_to_the_previous_station_does_not_consume_history() {
+        let mut d = Desk::default();
+        let screen = rect(0., 0., 1280., 720.);
+        d.frame_page(screen);
+        let here = d.book.page().id;
+        let mut detail = station::Diagram::new("Second");
+        let there = detail.id;
+        let mut reciprocal = Node::new(Kind::Server, 0., 0.);
+        reciprocal.detail = Some(here);
+        let node = reciprocal.id;
+        detail.nodes.push(reciprocal);
+        d.book.add_page(detail, None).unwrap();
+        d.frame_page(screen);
+        d.book.selection = vec![node];
+        d.execute(Act::Detail).unwrap();
+        d.frame_page(screen);
+        assert_eq!(d.book.page().id, here);
+        for id in [there, here] {
+            d.execute(Act::Previous).unwrap();
+            d.frame_page(screen);
+            assert_eq!(d.book.page().id, id);
+        }
+        assert!(d.previous_page().is_none());
     }
 
     #[test]

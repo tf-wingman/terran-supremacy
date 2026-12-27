@@ -187,10 +187,7 @@ impl Desk {
                 })?;
             }
             Open(id) => self.open(id),
-            Previous => {
-                let id = self.previous_page().ok_or("No previous diagram.")?.id;
-                self.open(id)
-            }
+            Previous => self.return_to_previous()?,
             Inventory => self.dialog(Dialog::Inventory),
             Import => self.transfer.import(),
             Export(format) => self.transfer.export(book.project(), book.page(), format),
