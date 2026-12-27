@@ -1,6 +1,58 @@
 use super::*;
 
 #[test]
+fn voice_edits_preserve_typed_links_custom_anchors_and_loop_direction() {
+    let mut b = pair();
+    let edge = call(
+        &mut b,
+        "connect",
+        json!({
+            "from":"API", "to":"DB", "link_kind":"Relationship", "cardinality":["Optional","OneOrMore"],
+            "from_port":[1,0.25],"to_port":"Left"
+        }),
+    );
+    call(&mut b, "edit", json!({"action":"reverse"}));
+    let graph = call(&mut b, "inspect", json!({"view":"diagram"}));
+    let link = &graph["links"][0];
+    assert_eq!(link["link_kind"], "Relationship");
+    assert_eq!(link["from_port"], "Left");
+    assert_eq!(link["to_port"], json!([1.0, 0.25]));
+    assert_eq!(link["cardinality"], json!(["OneOrMore", "Optional"]));
+    call(
+        &mut b,
+        "update",
+        json!({"target":edge["id"], "link_kind":"Signal", "to_port":"Auto"}),
+    );
+    assert!(b.page().links[1].cardinality.is_none());
+    assert!(b.page().links[1].trace.end.is_none());
+    reject(
+        &mut b,
+        "update",
+        json!({"target":edge["id"], "cardinality":["One","Many"]}),
+    );
+    reject(
+        &mut b,
+        "update",
+        json!({"target":"API", "link_kind":"Reply"}),
+    );
+    reject(
+        &mut b,
+        "connect",
+        json!({"from":"API","to":"DB","from_port":[2,1]}),
+    );
+    call(
+        &mut b,
+        "connect",
+        json!({
+            "from":"API", "to":"API", "link_kind":"Message","from_port":[0.5,0.2],"to_port":[0.5,0.3]
+        }),
+    );
+    let looping = &b.page().links[2];
+    assert_eq!(looping.from, looping.to);
+    assert!(geometry::path(b.page(), looping).len() >= 4);
+}
+
+#[test]
 fn sizes_affect_auto_placement_and_survive_partial_updates() {
     let mut b = pair();
     let added = call(

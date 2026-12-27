@@ -4,7 +4,7 @@ use crate::book::Book;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use station::{
-    Arrows, Diagram, Id, Kind, Link, Node, Port, Project, Provider, Route,
+    Arrows, Cardinality, Diagram, Id, Kind, Link, LinkKind, Node, Port, Project, Provider, Route,
     fleet::{Phase, Run},
     geometry,
 };
@@ -20,6 +20,8 @@ enum Side {
     Auto,
     #[serde(untagged)]
     Pinned(Port),
+    #[serde(untagged)]
+    At([f32; 2]),
 }
 
 fn routing(
@@ -28,19 +30,39 @@ fn routing(
     arrows: Option<Arrows>,
     from_port: Option<Side>,
     to_port: Option<Side>,
+    kind: Option<LinkKind>,
+    cardinality: Option<[Cardinality; 2]>,
 ) {
-    link.route = route.unwrap_or(link.route);
+    if let Some(kind) = kind {
+        link.set_kind(kind);
+    }
+    if let Some(ends) = cardinality {
+        // Library validation rejects multiplicities on non-relationships.
+        link.cardinality = Some(ends);
+    }
+    if let Some(route) = route {
+        link.route = route;
+        link.trace.via.clear();
+        link.trace.label = None;
+        link.bend = None;
+    }
     link.arrows = arrows.unwrap_or(link.arrows);
-    for (port, setting) in [
-        (&mut link.from_port, from_port),
-        (&mut link.to_port, to_port),
+    for (port, fraction, setting) in [
+        (&mut link.from_port, &mut link.trace.start, from_port),
+        (&mut link.to_port, &mut link.trace.end, to_port),
     ] {
-        match setting {
-            Some(Side::Auto) => *port = None,
-            Some(Side::Pinned(side)) => *port = Some(side),
-            None => {}
+        if let Some(side) = setting {
+            (*port, *fraction) = match side {
+                Side::Auto => (None, None),
+                Side::Pinned(side) => (Some(side), None),
+                Side::At(f) => (None, Some(f)),
+            };
         }
     }
+}
+
+fn attachment(side: Option<Port>, fraction: Option<[f32; 2]>) -> Side {
+    fraction.map_or_else(|| side.map_or(Side::Auto, Side::Pinned), Side::At)
 }
 
 #[derive(Debug)]
@@ -101,6 +123,8 @@ enum Command {
         arrows: Option<Arrows>,
         from_port: Option<Side>,
         to_port: Option<Side>,
+        link_kind: Option<LinkKind>,
+        cardinality: Option<[Cardinality; 2]>,
     },
     Update {
         target: String,
@@ -118,6 +142,8 @@ enum Command {
         arrows: Option<Arrows>,
         from_port: Option<Side>,
         to_port: Option<Side>,
+        link_kind: Option<LinkKind>,
+        cardinality: Option<[Cardinality; 2]>,
     },
     Select {
         items: Vec<String>,
@@ -244,17 +270,24 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             arrows,
             from_port,
             to_port,
+            link_kind,
+            cardinality,
         } => {
             let a = item(book.page(), &from, true)?;
             let b = item(book.page(), &to, true)?;
-            if a == b {
-                return Err("Choose two different nodes.".into());
-            }
             let mut link = Link::new(a, b);
             link.label = label.unwrap_or_default();
             link.note = note.unwrap_or_default();
             link.color = color.unwrap_or(link.color);
-            routing(&mut link, route, arrows, from_port, to_port);
+            routing(
+                &mut link,
+                route,
+                arrows,
+                from_port,
+                to_port,
+                link_kind,
+                cardinality,
+            );
             let id = link.id;
             book.connect(link)?;
             json!({"id":id,"from":a,"to":b})
@@ -275,6 +308,8 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             arrows,
             from_port,
             to_port,
+            link_kind,
+            cardinality,
         } => {
             let id = item(book.page(), &target, false)?;
             if book.page().locked(id) {
@@ -290,10 +325,17 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
             if node_only && book.page().node(id).is_none() {
                 return Err("Only nodes have kind, position, size, stack or detail.".into());
             }
-            let link_only =
-                route.is_some() || arrows.is_some() || from_port.is_some() || to_port.is_some();
+            let link_only = route.is_some()
+                || arrows.is_some()
+                || from_port.is_some()
+                || to_port.is_some()
+                || link_kind.is_some()
+                || cardinality.is_some();
             if link_only && book.page().link(id).is_none() {
-                return Err("Only connections have a route, arrows or port sides.".into());
+                return Err(
+                    "Only connections have connector types, cardinality, routes, arrows or ports."
+                        .into(),
+                );
             }
             if !node_only && !link_only && label.is_none() && note.is_none() && color.is_none() {
                 return Err("Provide a field to update.".into());
@@ -325,7 +367,7 @@ pub fn apply(book: &mut Book, runs: &[Run], name: &str, args: Value) -> Result<E
                     }
                 } else if let Some(e) = page.links.iter_mut().find(|e| e.id == id) {
                     e.color = color.unwrap_or(e.color);
-                    routing(e, route, arrows, from_port, to_port);
+                    routing(e, route, arrows, from_port, to_port, link_kind, cardinality);
                     if let Some(v) = label {
                         e.label = v;
                     }
@@ -606,8 +648,7 @@ fn edit(book: &mut Book, action: &str, name: Option<&str>) -> Result<(), String>
                     .iter_mut()
                     .filter(|e| selected.contains(&e.id))
                 {
-                    std::mem::swap(&mut e.from, &mut e.to);
-                    std::mem::swap(&mut e.from_port, &mut e.to_port);
+                    e.reverse();
                 }
             })
         }
@@ -726,13 +767,17 @@ fn inspect(book: &Book, runs: &[Run], view: &str) -> Result<Value, String> {
                             "id":e.id,"label":e.label,"from":e.from,"to":e.to,
                             "note":short(&e.note,if priority { 2048 } else { 512 }),
                             "locked":e.locked,"arrows":e.arrows,"route":e.route,"color":e.color,
-                            "from_port":e.from_port.map_or(Side::Auto, Side::Pinned),
-                            "to_port":e.to_port.map_or(Side::Auto, Side::Pinned),
+                            "link_kind":e.kind, "cardinality":e.cardinality,
+                            "from_port":attachment(e.from_port,e.trace.start),
+                            "to_port":attachment(e.to_port,e.trace.end),
                         })
                     })
             });
             out["link_count"] = json!(page.links.len());
-            out["links"] = rows(links, 6144);
+            // Fractional pins cost more than side names. Give complete links the
+            // remaining reply budget after notes and the selected IDs.
+            let remaining = 23_980usize.saturating_sub(out.to_string().len());
+            out["links"] = rows(links, remaining);
         }
         "projects" => {
             let projects = &book.data.projects;
@@ -1140,5 +1185,18 @@ mod tests {
         assert!(v["nodes"][0]["note"].as_str().unwrap().ends_with('…'));
         assert!(v.to_string().len() < 24000);
         assert_eq!(v["node_count"], 180);
+
+        for _ in 0..90 {
+            let mut link = Link::new(b.page().nodes[0].id, last);
+            link.set_kind(LinkKind::Relationship);
+            link.trace.start = Some([0.95, 0.123]);
+            link.trace.end = Some([0., 0.62]);
+            b.selection.push(link.id);
+            b.page_mut().links.push(link);
+        }
+        let v = call(&mut b, "inspect", json!({"view":"diagram"}));
+        assert!(v.to_string().len() < 24000);
+        assert!(v["links"].as_array().unwrap().len() >= 16);
+        assert_eq!(v["link_count"], 90);
     }
 }

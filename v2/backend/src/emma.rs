@@ -24,7 +24,14 @@ pub fn tools() -> Vec<Value> {
     let kind = json!({"type":"string","enum":station::Kind::ALL});
     let route = json!({"type":"string","enum":["Direct","Orthogonal","Curve"]});
     let arrows = json!({"type":"string","enum":["Forward","Both","None"]});
-    let side = json!({"type":"string","enum":["Auto","Left","Top","Right","Bottom"]});
+    let side = json!({"anyOf":[
+        {"type":"string","enum":["Auto","Left","Top","Right","Bottom"]},
+        {"type":"array","minItems":2,"maxItems":2,"items":{"type":"number","minimum":0,"maximum":1}}
+    ],"description":"Side, Auto, or [x,y] fractions of a node from top left. Lifelines use [0.5,row]."});
+    let link_kind = json!({"type":"string","enum":station::LinkKind::ALL});
+    let cardinality = json!({"type":"array","minItems":2,"maxItems":2,
+        "items":{"type":"string","enum":station::Cardinality::ALL},
+        "description":"Relationship only. Multiplicity at [from,to]. Optional is 0..1 and Many is 0..*."});
     vec![
         tool(
             "inspect",
@@ -56,24 +63,24 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "add_node",
-            "Place a component or a free note. Omit x and y for automatic placement.",
+            "Place a component or free note. Tables use one field per line in stack. Omit x and y for automatic placement.",
             json!({"kind":kind,"label":text,"x":number,"y":number,
                 "width":width,"height":height,"color":color,"stack":text,"note":text,"detail":detail}),
             &["kind", "label"],
         ),
         tool(
             "update",
-            "Patch a node or connection. Positions are absolute. Route, arrows and port sides apply only to connections. Auto unpins a side.",
+            "Patch a node or connection. Use kind for nodes, link_kind for links. Positions are absolute. Route replaces manual bends. Auto unpins a side.",
             json!({"target":id,"label":text,"stack":text,"note":text,"x":number,"y":number,
                 "width":width,"height":height,"color":color,"kind":kind,"detail":detail,
-                "route":route,"arrows":arrows,"from_port":side,"to_port":side}),
+                "route":route,"arrows":arrows,"from_port":side,"to_port":side,"link_kind":link_kind,"cardinality":cardinality}),
             &["target"],
         ),
         tool(
             "connect",
-            "Connect two nodes in the current diagram, from source to destination.",
+            "Connect two nodes or loop to the same node. Use Relationship for tables and Message or Reply for lifelines.",
             json!({"from":id,"to":id,"label":text,"note":text,"color":color,
-                "route":route,"arrows":arrows,"from_port":side,"to_port":side}),
+                "route":route,"arrows":arrows,"from_port":side,"to_port":side,"link_kind":link_kind,"cardinality":cardinality}),
             &["from", "to"],
         ),
         tool(
@@ -276,8 +283,17 @@ mod tests {
             let properties = &parameters(tool)["properties"];
             assert_eq!(properties["route"]["enum"], json!(routes));
             assert_eq!(properties["arrows"]["enum"], json!(arrows));
-            assert_eq!(properties["from_port"]["enum"], json!(ports));
-            assert_eq!(properties["to_port"]["enum"], json!(ports));
+            assert_eq!(properties["from_port"]["anyOf"][0]["enum"], json!(ports));
+            assert_eq!(properties["from_port"], properties["to_port"]);
+            assert_eq!(properties["from_port"]["anyOf"][1]["maxItems"], 2);
+            assert_eq!(
+                properties["link_kind"]["enum"],
+                json!(station::LinkKind::ALL)
+            );
+            assert_eq!(
+                properties["cardinality"]["items"]["enum"],
+                json!(station::Cardinality::ALL)
+            );
         }
     }
 
