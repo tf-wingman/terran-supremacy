@@ -95,7 +95,9 @@ impl View {
         self.build_tag(p, r, icon, label, color);
     }
 
-    pub(crate) fn draft_link(
+    /// Paint a proposed connection under the current frame's hulls. Both
+    /// pointer and controller previews supply the projected route in order.
+    pub fn draft_link(
         &self,
         p: &Painter,
         path: &[Pos2],
