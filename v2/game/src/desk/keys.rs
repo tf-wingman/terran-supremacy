@@ -36,7 +36,7 @@ fn binding(pressed: Key, modifiers: Modifiers, repeat: bool) -> Option<Act> {
         return Some(Focus);
     }
     if modifiers.alt {
-        return None;
+        return (modifiers == Modifiers::ALT && key(Key::ArrowLeft) && !repeat).then_some(Previous);
     }
     if modifiers.command {
         let shift = modifiers.shift;
@@ -154,6 +154,9 @@ impl Desk {
                     self.book.selection.clear();
                 }
             }
+            return;
+        }
+        if ctx.input(|i| i.modifiers.alt) {
             return;
         }
         let (delta, big) = ctx.input(|i| {

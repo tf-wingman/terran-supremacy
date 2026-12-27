@@ -37,6 +37,7 @@ pub enum Event {
     Error(String),
     Context(Pos2),
     Rename(Id),
+    Detail(Id),
     Placed,
     Connected,
     Selected,
@@ -324,7 +325,7 @@ impl Gesture {
             if !additive && *tool == Tool::Select && matches!(handle, Some(Handle::Port(_))) {
                 *tool = Tool::Connect;
             }
-            let rename = response.double_clicked() && self.last_click == hit && !additive;
+            let activate = response.double_clicked() && self.last_click == hit && !additive;
             self.last_click = hit;
             match *tool {
                 Tool::Place(kind) => {
@@ -356,7 +357,10 @@ impl Gesture {
                 Tool::Select => {
                     if let Some(id) = hit {
                         book.select(id, additive);
-                        if rename && !book.page().locked(id) {
+                        if activate && let Some(page) = book.page().node(id).and_then(|n| n.detail)
+                        {
+                            events.push(Event::Detail(page));
+                        } else if activate && !book.page().locked(id) {
                             events.push(Event::Rename(id));
                         } else {
                             events.push(Event::Selected);

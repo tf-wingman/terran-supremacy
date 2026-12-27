@@ -113,6 +113,19 @@ impl Canvas {
 }
 
 #[test]
+fn linked_ships_open_their_detail_even_on_locked_maps() {
+    let mut c = Canvas::new();
+    let page = station::Diagram::new("Detail");
+    let id = page.id;
+    c.book.data.projects[0].diagrams.push(page);
+    c.book.page_mut().nodes[0].detail = Some(id);
+    c.book.page_mut().locked = true;
+    let point = c.rect(0).center();
+    assert_eq!(c.click(point), [Event::Selected]);
+    assert_eq!(c.click(point), [Event::Detail(id)]);
+}
+
+#[test]
 fn drag_uses_total_distance_and_commits_once() {
     let mut c = Canvas::new();
     c.view.scale = 1.5;

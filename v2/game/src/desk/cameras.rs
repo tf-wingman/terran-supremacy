@@ -59,6 +59,7 @@ impl Flight {
 #[derive(Default)]
 pub(super) struct Cameras {
     page: Option<KeyId>,
+    trail: Vec<KeyId>,
     manual: HashMap<KeyId, Pose>,
     automatic: Option<Pose>,
     refit: bool,
@@ -311,6 +312,16 @@ impl Desk {
         }
     }
 
+    pub(super) fn previous_page(&self) -> Option<&station::Diagram> {
+        self.cameras.trail.iter().rev().find_map(|&id| {
+            self.book
+                .data
+                .diagram(id)
+                .map(|(_, d)| d)
+                .filter(|d| d.id != self.book.page().id)
+        })
+    }
+
     pub(super) fn frame_page(&mut self, area: Rect) {
         let s = self.panels.scale();
         let page = self.book.page();
@@ -341,10 +352,22 @@ impl Desk {
         }
         if switched {
             camera.focus = None;
-            if let Some(previous) = camera.page.replace(page.id)
-                && camera.automatic.is_none()
-            {
-                camera.manual.insert(previous, pose);
+            if let Some(previous) = camera.page.replace(page.id) {
+                // Record all navigation, including the controller and voice tools.
+                camera
+                    .trail
+                    .retain(|&id| self.book.data.diagram(id).is_some());
+                if camera.trail.last() == Some(&page.id) {
+                    camera.trail.pop();
+                } else if self.book.data.diagram(previous).is_some() {
+                    if camera.trail.len() == 64 {
+                        camera.trail.remove(0);
+                    }
+                    camera.trail.push(previous);
+                }
+                if camera.automatic.is_none() {
+                    camera.manual.insert(previous, pose);
+                }
             }
             if let Some(Pose(center, scale)) = camera.manual.remove(&page.id) {
                 self.view.scale = scale;
@@ -595,6 +618,30 @@ mod tests {
         d.book.adjacent(1);
         d.frame_page(area);
         assert_eq!(d.view.scale, 0.4);
+    }
+
+    #[test]
+    fn back_retraces_multiple_stations_without_entering_edit_history() {
+        let mut d = Desk::default();
+        let screen = rect(0., 0., 1280., 720.);
+        d.frame_page(screen);
+        let master = d.book.page().id;
+        d.view.center = pos2(72., 328.);
+        for title in ["Flow", "Data"] {
+            d.book.add_page(station::Diagram::new(title), None).unwrap();
+            d.frame_page(screen);
+        }
+        let initial = d.book.data.clone();
+        assert_eq!(d.previous_page().unwrap().name, "Flow");
+        d.act(Act::Previous);
+        d.frame_page(screen);
+        assert_eq!(d.book.page().name, "Flow");
+        d.act(Act::Previous);
+        d.frame_page(screen);
+        assert_eq!(d.book.page().id, master);
+        assert_eq!(d.view.center, pos2(72., 328.));
+        assert!(d.previous_page().is_none());
+        assert_eq!(d.book.data, initial);
     }
 
     #[test]

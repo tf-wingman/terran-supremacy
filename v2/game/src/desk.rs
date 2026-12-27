@@ -361,6 +361,7 @@ impl Desk {
             match event {
                 DragEvent::Error(e) => self.show_notice(e),
                 DragEvent::Context(pt) => self.launch_wheel(false, pt),
+                DragEvent::Detail(page) => self.open(page),
                 DragEvent::Rename(id) => self.dialog(Dialog::Name(Name::Item(id))),
                 DragEvent::Placed => self.audio.cue_at(Cue::Deploy, pan),
                 DragEvent::Connected => self.audio.cue_at(Cue::Connect, pan),

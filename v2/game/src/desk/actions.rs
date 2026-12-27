@@ -63,6 +63,7 @@ pub(super) enum Act {
     DuplicatePage,
     MakeMaster,
     Open(KeyId),
+    Previous,
     Rename,
     Inventory,
     Export(Format),
@@ -186,6 +187,10 @@ impl Desk {
                 })?;
             }
             Open(id) => self.open(id),
+            Previous => {
+                let id = self.previous_page().ok_or("No previous diagram.")?.id;
+                self.open(id)
+            }
             Inventory => self.dialog(Dialog::Inventory),
             Import => self.transfer.import(),
             Export(format) => self.transfer.export(book.project(), book.page(), format),

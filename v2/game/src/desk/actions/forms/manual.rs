@@ -73,9 +73,10 @@ const GUIDE: [Chapter; 4] = [
                 "Resize a ship, bend a bridge or reconnect an endpoint.",
             ),
             (
-                "F2  /  Double-click",
-                "Edit the selected label. Enter saves it.",
+                "Double-click",
+                "Follow a linked ship to its diagram. Alt+Left returns.",
             ),
+            ("F2  /  Enter", "Edit the selected label. Enter saves it."),
             (
                 "E",
                 "Inspect a ship or bridge and attach requirements in Notes.",

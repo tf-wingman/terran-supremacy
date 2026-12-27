@@ -129,8 +129,25 @@ impl Desk {
         if project.secondary_clicked() {
             self.toggle_menu(Menu::Project, name.left_bottom());
         }
-        let page = name.translate(vec2(-4., 27.) * s);
-        let select = target(ui, page, "current page", "Switch diagram");
+        let mut page = name.translate(vec2(-4., 27.) * s);
+        if let Some(previous) = self.previous_page() {
+            let back = Rect::from_min_size(page.min, vec2(27., 30.) * s);
+            let hint = format!("Back to {}  ·  Alt+Left", previous.name);
+            let hit = target(ui, back, "previous diagram", hint);
+            glyph(
+                &p,
+                Icon::Left,
+                back.center(),
+                21. * s,
+                if hit.hovered() { GOLD } else { ICE },
+            );
+            if hit.clicked() {
+                self.act(Act::Previous);
+            }
+            page.min.x = back.right();
+        }
+        let hint = format!("{}\nSwitch diagram", self.book.page().name);
+        let select = target(ui, page, "current page", hint);
         let on = self.book.project().diagrams[0].id == self.book.page().id;
         glyph(
             &p,
