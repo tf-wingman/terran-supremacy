@@ -78,6 +78,50 @@ fn snapshot_preserves_semantics_without_leaking_unlocked_notes_or_artwork() {
 }
 
 #[test]
+fn plans_receive_table_fields_and_multiplicity_at_the_correct_end() {
+    let mut run = sample();
+    let d = &mut run.brief.diagram;
+    d.nodes[0].kind = Kind::Table;
+    d.nodes[0].stack = "PK  id\nFK  owner_id".into();
+    d.links[0].set_kind(station::LinkKind::Relationship);
+    let data = context::payload(&run, &[]).unwrap();
+    assert_eq!(data["nodes"][0]["fields"][1], "FK  owner_id");
+    assert!(data["nodes"][0].get("stack").is_none());
+    let link = &data["connections"][0];
+    assert_eq!(link["kind"], "Relationship");
+    assert_eq!(link["from"]["cardinality"], "1");
+    assert_eq!(link["to"]["cardinality"], "0..*");
+    assert_eq!(link["to"]["outside_scope"], true);
+}
+
+#[test]
+fn planned_messages_follow_row_order_and_their_in_scope_phases() {
+    let mut run = sample();
+    run.brief.selection.clear();
+    let d = &mut run.brief.diagram;
+    d.locked = true;
+    let mut actor = Node::new(Kind::Lifeline, 0., 0.);
+    actor.h = 500.;
+    let mut caption = Node::new(Kind::Phase, 0., 0.);
+    caption.label = "Recovery".into();
+    let mut reply = Link::new(actor.id, actor.id);
+    reply.set_kind(station::LinkKind::Reply);
+    reply.trace.start = Some([0.5, 0.8]);
+    let mut call = Link::new(actor.id, actor.id);
+    call.set_kind(station::LinkKind::Message);
+    call.trace.start = Some([0.5, 0.3]);
+    d.nodes = vec![actor, caption];
+    d.links = vec![reply, call];
+    let data = context::payload(&run, &[]).unwrap();
+    let links = &data["connections"];
+    assert_eq!(links[0]["step"], 2);
+    assert_eq!(links[0]["phase"], "Recovery");
+    assert_eq!(links[1]["step"], 1);
+    assert!(links[1].get("phase").is_none());
+    assert!(links[0].get("trace").is_none());
+}
+
+#[test]
 fn reject_inconsistent_snapshots_before_sending_work() {
     let mut run = sample();
     run.brief.diagram.nodes[0].locked = false;
