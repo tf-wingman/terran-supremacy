@@ -2,7 +2,7 @@
 
 Design software on a space map. A ship represents a component, a bridge represents a connection, and notes describe the behavior you want. Captain Emma can operate the map and coordinate Codex or OpenCode sessions on your machine.
 
-![Atlas Commerce in the orbital view, with Orders API selected between a storefront, a database, a cache and a payments satellite](notes/orbit.png)
+[Watch the 30-second flight through Atlas Commerce and Launch checklist (1080p MP4 with sound)](notes/terran-supremacy.mp4?raw=true)
 
 ## Launch
 
