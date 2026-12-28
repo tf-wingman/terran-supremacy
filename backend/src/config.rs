@@ -18,7 +18,7 @@ pub fn openai_key() -> Option<String> {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
             [".env.toml", ".env.toml.example"]
                 .iter()
                 .filter_map(|name| read_key(&root.join(name)))

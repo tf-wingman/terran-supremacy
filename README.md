@@ -2,14 +2,13 @@
 
 Design software on a space map. A ship represents a component, a bridge represents a connection, and notes describe the behavior you want. Captain Emma can operate the map and coordinate Codex or OpenCode sessions on your machine.
 
-![Atlas Commerce in the orbital view, with Orders API selected between a storefront, a database, a cache and a payments satellite](v2/notes/orbit.png)
+![Atlas Commerce in the orbital view, with Orders API selected between a storefront, a database, a cache and a payments satellite](notes/orbit.png)
 
-## Launch v2
+## Launch
 
 On a Linux machine with Rust, PostgreSQL 18 and the Bevy system dependencies installed, run the following from the repository root.
 
 ```sh
-cd v2
 scripts/play
 ```
 
@@ -26,4 +25,4 @@ The gear opens **View and sound**. Choose a sky, adjust the music and effects, o
 
 ## Local and hosted features
 
-[v2](v2/) contains the diagram editor, local agent host and browser launcher. Diagram editing works without model credentials. Agent sessions and voice can incur provider charges.
+The [flight manual](notes/flight-manual.md) covers the diagram editor, local agent host and browser launcher. Diagram editing works without model credentials. Agent sessions and voice can incur provider charges.

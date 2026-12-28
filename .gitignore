@@ -1,3 +1,7 @@
 # Local provider credentials (the example may contain a real key).
 .env
 .env.*
+
+# Local Rust and browser builds.
+/target/
+/web/pkg/

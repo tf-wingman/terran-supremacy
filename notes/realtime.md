@@ -62,7 +62,7 @@ It waits for OpenAI to acknowledge the session before sending `ready`.
 
 ## Verify
 
-Run these from `v2/` to check protocol behavior without using the OpenAI API.
+Run these from the repository root to check protocol behavior without using the OpenAI API.
 
 ```sh
 cargo test --locked -p terran-server --lib realtime::

@@ -1,4 +1,4 @@
-# Terran Supremacy v2
+# Terran Supremacy flight manual
 
 The orbital and flat views edit the same 2D graph. You can describe services, connections and free notes, then give part of the graph to a coding agent. The local host saves the library, runs the agents and stores approved releases.
 
@@ -6,7 +6,7 @@ The orbital and flat views edit the same 2D graph. You can describe services, co
 
 Use a current stable Rust toolchain, a Vulkan driver, a C toolchain, `pkg-config`, the development libraries for ALSA, udev, Wayland and X11, Bash, `curl` and `flock`. Put PostgreSQL 18 or newer on your path, including `pg_ctl`, `initdb`, `psql` and `createdb`. Install `zenity` or `kdialog` for native file dialogs.
 
-Run commands in this directory. Pick one launcher mode.
+Run commands from the repository root. Pick one launcher mode.
 
 | Command | Result |
 | --- | --- |
@@ -106,7 +106,7 @@ The map works offline with the local host. Voice, web research and generation se
 
 Click Emma’s portrait for text chat. Close the panel to keep drawing. **New reply** appears on her nameplate when she answers. **F4** starts live conversation. Press it again to stop the mic and continue typing. Choose **End session** in the panel to disconnect. **F3** transcribes speech without agent actions. The microphone starts off.
 
-Try “Show me the connections to Orders API,” “Switch to Gravastar and set Orbital Dawn to 70 percent,” or “Ask Codex to plan the selected items.” Emma can operate the map, search public sources, coordinate assignments, read published code and interact with an isolated local preview. She cannot approve a build. See [Voice and Captain Emma](notes/realtime.md) for data flow and transport details.
+Try “Show me the connections to Orders API,” “Switch to Gravastar and set Orbital Dawn to 70 percent,” or “Ask Codex to plan the selected items.” Emma can operate the map, search public sources, coordinate assignments, read published code and interact with an isolated local preview. She cannot approve a build. See [Voice and Captain Emma](realtime.md) for data flow and transport details.
 
 Each planning or implementation turn uses a fresh local CLI session. It receives the locked design, direction and current project source. The host validates the returned data and publishes approved files in a new read-only release. Workers have no shell or direct workspace access. A release is limited to 256 source files, 128 KiB per file and 512 KiB total. **Source ready** means the files were published. Run the acceptance checks to verify behavior.
 
@@ -121,7 +121,7 @@ The built-in preview serves a root `index.html` on a separate loopback port. Use
 
 ### Import a collection of diagrams
 
-Run `cargo run --locked -p station --example assemble -- "My project" DIAGRAMS/*/*.drawio.svg > project.json` from `v2/` and open the result with **Ctrl+O**. Supply editable SVGs with embedded draw.io models, or use `.drawio` files. The first page in filename order becomes the master. The command validates the assembled project and writes the inventory count for each page to stderr. It leaves the live library untouched.
+Run `cargo run --locked -p station --example assemble -- "My project" DIAGRAMS/*/*.drawio.svg > project.json` from the repository root and open the result with **Ctrl+O**. Supply editable SVGs with embedded draw.io models, or use `.drawio` files. The first page in filename order becomes the master. The command validates the assembled project and writes the inventory count for each page to stderr. It leaves the live library untouched.
 
 ## Verification
 
