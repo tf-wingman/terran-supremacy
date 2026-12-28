@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Terran Supremacy — An IDE you can fly</title>
+  <style>
+    :root { color-scheme: dark; background: #010811; color: #edf7ff; font: 1rem/1.5 system-ui, sans-serif }
+    body { margin: 0 }
+    main { display: grid; align-content: center; min-height: 100svh }
+    figure { margin: 0 auto; position: relative; width: min(100%, (100svh - 4rem) * 16 / 9) }
+    video { display: block; width: 100%; aspect-ratio: 16/9 }
+    button { position: absolute; inset: 0; border: 0; padding: 0; background: none; cursor: pointer }
+    button span {
+      display: flex; align-items: center; gap: .8em; position: absolute; left: 5.8%; top: 76%;
+      padding: .85em 1.45em; color: #111722; background: #ffbf5b; font: bold clamp(.68rem, 1.2vw, 1.1rem) monospace;
+      letter-spacing: .06em; clip-path: polygon(0 0, 100% 0, 100% 75%, 93% 100%, 0 100%);
+    }
+    button span::before { content: ""; border: .48em solid transparent; border-left: .76em solid; border-right: none }
+    button:hover span, button:focus-visible span { background: #fff0ca; transform: translateX(.28em) }
+    footer {
+      display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: baseline; box-sizing: border-box;
+      width: min(100%, (100svh - 4rem) * 16 / 9); margin: 0 auto; padding: 1.2rem 1rem;
+      font: .85rem/1.4 monospace; color: #a6c2d6;
+    }
+    a { color: inherit; text-decoration: none }
+    a:first-child { color: #edf7ff; margin-right: auto; letter-spacing: .12em; font-weight: bold }
+    summary { cursor: pointer }
+    a:hover, a:focus-visible, summary:hover, summary:focus-visible { color: #ffbf5b }
+    details[open] { flex-basis: 100% }
+    details p { max-width: 68ch; font: 1rem/1.6 system-ui, sans-serif }
+    @media (max-width: 36rem) {
+      footer { gap: 1rem }
+      a:first-child { flex-basis: 100% }
+      button span { padding: .65em .85em }
+    }
+    @media (orientation: landscape) and (max-height: 34rem) {
+      figure { width: min(100%, 177.777svh) }
+      footer { width: 100% }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      button span { animation: enter .32s ease-out; transition: transform .18s, background .18s }
+      a, summary { transition: color .18s }
+      @keyframes enter { from { opacity: 0; transform: translateX(-1em) } }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <figure>
+      <video aria-label="Terran Supremacy gameplay trailer" controls playsinline preload="auto">
+        <source src="terran-supremacy.mp4" type="video/mp4">
+        <a href="terran-supremacy.mp4">Download the trailer</a>
+      </video>
+      <button hidden type="button" aria-label="Play the 30-second trailer with sound"><span>PLAY 00:30</span></button>
+    </figure>
+    <footer>
+      <a href="https://github.com/tf-wingman/terran-supremacy">TERRAN SUPREMACY ↗</a>
+      <a href="terran-supremacy.mp4" download>Download MP4 · 1080p</a>
+      <details>
+        <summary>Transcript</summary>
+        <p>Over the orchestral score <i>Orbital Dawn</i>, the camera follows a REST connection from Orders API to Storefront. The fleet switches to a flat system diagram and back. A player deploys a queue, connects it to Storefront and selects both for a Codex plan. The brief reads “Retry failed checkouts. Never charge twice.”</p>
+        <p>The player asks, “Emma, open the Launch Checklist project.” Captain Emma replies in a synthetic voice, “Launch checklist is open.”</p>
+        <p>The player reviews an OpenCode release, inspects the JavaScript and checks off three tasks in a browser preview. The counter reaches zero. The film closes on a ring station with the words “Fly the diagram. Ship the code.”</p>
+      </details>
+    </footer>
+  </main>
+  <script>
+    const film = document.querySelector('video');
+    const start = document.querySelector('button');
+    function showControls() {
+      start.hidden = true;
+      film.controls = true;
+    }
+    if (film.canPlayType('video/mp4') && !film.error) {
+      film.controls = false;
+      start.hidden = false;
+      start.onclick = () => {
+        showControls();
+        film.focus();
+        film.play().catch(showControls);
+      };
+      film.addEventListener('play', showControls, {once: true});
+      film.addEventListener('error', showControls, {capture: true});
+    }
+  </script>
+</body>
+</html>
