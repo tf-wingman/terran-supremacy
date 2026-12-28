@@ -24,7 +24,6 @@ The native game starts fullscreen. **F11** toggles the window, **F1** opens the 
 
 The gear opens **View and sound**. Choose a sky, adjust the music and effects, or switch between the original scores *Orbital Dawn* and *Voyage*.
 
-## Versions
+## Local and hosted features
 
-- [v2](v2/) contains the diagram editor, local agent host and browser launcher. Diagram editing works without model credentials. Agent sessions and voice can incur provider charges.
-- [v1](v1/) preserves the earlier station-building prototype.
+[v2](v2/) contains the diagram editor, local agent host and browser launcher. Diagram editing works without model credentials. Agent sessions and voice can incur provider charges.
