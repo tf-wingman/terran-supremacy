@@ -1,7 +1,7 @@
-//! Keep blocking Linux portal dialogs and disk IO off the Bevy update thread.
+//! Keep blocking file dialogs and disk IO off the Bevy update thread.
 use super::{
     Event, Outcome,
-    files::{self, Export, ExportKind, MAX_IMPORT},
+    files::{self, Export, MAX_IMPORT},
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -63,7 +63,32 @@ impl Platform {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn choose(suggestion: Option<&Export>) -> Result<Option<PathBuf>, String> {
+    // Pass the suggested name as data, even when it contains AppleScript syntax.
+    let result = Command::new("/usr/bin/osascript")
+        .args(["-e", r#"
+            on run argv
+                try
+                    if (count of argv) = 0 then
+                        return POSIX path of (choose file with prompt "Import project")
+                    end if
+                    return POSIX path of (choose file name with prompt "Export" default name (item 1 of argv))
+                on error number -128
+                    return ""
+                end try
+            end run
+        "#, "--"])
+        .args(suggestion.map(|file| &file.name))
+        .output()
+        .map_err(|_| "Could not start the macOS file chooser")?;
+    selection(result)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn choose(suggestion: Option<&Export>) -> Result<Option<PathBuf>, String> {
+    use super::files::ExportKind;
+
     let mut zenity = Command::new("zenity");
     zenity.arg("--file-selection");
     let mut kde = Command::new("kdialog");
@@ -98,6 +123,10 @@ fn choose(suggestion: Option<&Export>) -> Result<Option<PathBuf>, String> {
     if result.status.code() == Some(1) {
         return Ok(None);
     }
+    selection(result)
+}
+
+fn selection(result: std::process::Output) -> Result<Option<PathBuf>, String> {
     if !result.status.success() {
         return Err("Could not open the file chooser".into());
     }
