@@ -2,17 +2,15 @@
 //! and mount crossings in the same syscall that opens the file.
 use super::*;
 use rustix::fs::{
-    Dir, Mode, OFlags, RenameFlags, ResolveFlags, fchmod, mkdirat, openat2, renameat_with,
+    AtFlags, Dir, Mode, OFlags, RenameFlags, ResolveFlags, fchmod, mkdirat, openat2, renameat_with,
+    unlinkat,
 };
 use rustix::io::Errno;
 use std::{
     ffi::OsStr,
-    fs::{File, Permissions},
+    fs::File,
     io::{Read, Write},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{MetadataExt, PermissionsExt},
-    },
+    os::{fd::AsRawFd, unix::fs::MetadataExt},
     path::{Component, Path},
 };
 
@@ -234,9 +232,9 @@ fn write_new(stage: &File, path: &str, body: &str) -> Result<()> {
     Ok(())
 }
 
-/// Seal from the bottom up. On a failed commit, restore owner access only
-/// inside this private staging area so that TempDir can clean it up.
-fn directories(stage: &File, tree: &Tree, mode: Mode) -> Result<()> {
+/// Seal from the bottom up so that each directory is durable before its parent.
+fn seal(stage: &File, tree: &Tree) -> Result<()> {
+    let mode = Mode::RUSR | Mode::XUSR;
     let mut parents = BTreeSet::new();
     for path in tree.keys() {
         for (i, _) in path.match_indices('/') {
@@ -250,6 +248,26 @@ fn directories(stage: &File, tree: &Tree, mode: Mode) -> Result<()> {
     }
     fchmod(stage, mode)?;
     stage.sync_all()?;
+    Ok(())
+}
+
+/// On failure, remove only entries in the private stage. Keep all lookups
+/// relative to open directories, even on systems without /proc/self/fd.
+fn discard(stage: &File) -> Result<()> {
+    fchmod(stage, Mode::RWXU)?;
+    for entry in Dir::read_from(stage)? {
+        let entry = entry?;
+        let name = entry.file_name().to_str()?;
+        if matches!(name, "." | "..") {
+            continue;
+        }
+        if entry.file_type().is_dir() {
+            discard(&directory(stage, OsStr::new(name), false, WITHIN)?)?;
+            unlinkat(stage, name, AtFlags::REMOVEDIR)?;
+        } else {
+            unlinkat(stage, name, AtFlags::empty())?;
+        }
+    }
     Ok(())
 }
 
@@ -274,34 +292,30 @@ pub fn publish(
     let changed = merge(&mut tree, output)?;
     add_documents(&mut tree, run, documents)?;
 
-    let temporary = tempfile::Builder::new()
-        .prefix(".stage-")
-        .rand_bytes(16)
-        .permissions(Permissions::from_mode(0o700))
-        .tempdir_in(fd_path(&project))?;
-    let name = temporary
-        .path()
-        .file_name()
-        .context("Missing staging directory")?;
-    let stage = directory(&project, name, false, WITHIN)?;
-    for (path, body) in &tree {
-        write_new(&stage, path, body).with_context(|| format!("Cannot stage {path}"))?;
-    }
-    let commit = directories(&stage, &tree, Mode::RUSR | Mode::XUSR).and_then(|()| {
+    let name = format!(".stage-{}", Id::now_v7());
+    mkdirat(&project, &name, Mode::RWXU)?;
+    let stage = directory(&project, OsStr::new(&name), false, WITHIN).inspect_err(|_| {
+        let _ = unlinkat(&project, &name, AtFlags::REMOVEDIR);
+    })?;
+    let commit = || {
+        for (path, body) in &tree {
+            write_new(&stage, path, body).with_context(|| format!("Cannot stage {path}"))?;
+        }
+        seal(&stage, &tree)?;
         renameat_with(
             &project,
-            name,
+            &name,
             &project,
             run.to_string(),
             RenameFlags::NOREPLACE,
         )
         .context("Cannot publish this run. Existing releases cannot be overwritten")
-    });
-    if let Err(error) = commit {
-        let _ = directories(&stage, &tree, Mode::RWXU);
+    };
+    if let Err(error) = commit() {
+        let _ = discard(&stage);
+        let _ = unlinkat(&project, &name, AtFlags::REMOVEDIR);
         return Err(error);
     }
-    let _ = temporary.keep();
     project
         .sync_all()
         .context("Release is visible but directory sync failed")?;
