@@ -37,7 +37,9 @@ A customer taps **Pay**. The charge succeeds. The connection drops before the re
 
 ## Launch
 
-On Linux, install stable Rust, PostgreSQL 18+, Vulkan drivers and the [system dependencies](notes/flight-manual.md#start-on-linux).
+With an [installation package](packaging/README.md), open **Terran Supremacy** from your desktop or run `terran-supremacy`. The packages include the native editor, local host and both browser renderers.
+
+To build from source on Linux, install stable Rust, PostgreSQL 18+, Vulkan drivers and the [system dependencies](notes/flight-manual.md#start-on-linux).
 
 ```sh
 git clone https://github.com/tf-wingman/terran-supremacy.git
