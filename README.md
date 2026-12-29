@@ -5,7 +5,8 @@
 </p>
 <p align="center">
   A visual IDE that plays like a space strategy game.<br>
-  Map your architecture, brief Captain Emma by voice, and put Codex or OpenCode to work.
+  Map your architecture, brief Captain Emma by voice, and put Codex or OpenCode to work.<br>
+  Command the fleet with GPT-Realtime-2.1 or dictate the Codex worker with GPT-Transcribe.
 </p>
 
 [![Watch the trailer. Fly a REST connection, deploy a queue, scope a Codex plan and inspect a working OpenCode release.](notes/flight.webp)](https://htmlpreview.github.io/?https://github.com/tf-wingman/terran-supremacy/blob/main/notes/trailer.html)
