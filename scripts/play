@@ -148,7 +148,7 @@ umask 077
 [[ $state == /* && ! -L $state ]] || terran_fail 'Use an absolute, private XDG_STATE_HOME.'
 mkdir -p -- "$state"
 [[ -O $state ]] || terran_fail "You must own $state."
-chmod 700 -- "$state"
+chmod 700 "$state"
 
 # The owner holds 9 for the service lifetime and 7 only for managed Postgres.
 # Each native client holds a shared lease on 8 so closing the first editor
