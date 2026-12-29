@@ -108,8 +108,14 @@ fn keep_generated_documents_in_run_specific_directories() {
     assert!(add_documents(&mut tree, second, &[("../../escape", "bad")]).is_err());
 }
 
+fn project_root() -> tempfile::TempDir {
+    // macOS normally puts TMPDIR under /var, a symlink to /private/var.
+    // Exercise release validation with a physical root on every platform.
+    tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
+}
+
 fn fixture() -> (tempfile::TempDir, Id, Id, PathBuf) {
-    let root = tempfile::tempdir().unwrap();
+    let root = project_root();
     let (p, r) = (Id::now_v7(), Id::now_v7());
     let release = root.path().join(p.to_string()).join(r.to_string());
     fs::create_dir_all(&release).unwrap();
@@ -206,7 +212,7 @@ fn unseal(dir: &std::path::Path) {
 #[test]
 fn publish_preserves_code_and_document_history_without_shared_inodes() {
     use std::os::unix::fs::MetadataExt;
-    let temp = tempfile::tempdir().unwrap();
+    let temp = project_root();
     let root = &temp.path().join("new/project-root");
     let (project, r1, r2) = (Id::now_v7(), Id::now_v7(), Id::now_v7());
     let first = output(&[("index.html", "first"), ("src/js/app.js", "copy me")]);
@@ -255,7 +261,7 @@ fn publication_never_replaces_an_empty_directory_or_a_symlink() {
 
 #[test]
 fn concurrent_publishers_commit_exactly_one_complete_snapshot() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = project_root();
     let root = temp.path();
     let (p, r) = (Id::now_v7(), Id::now_v7());
     let gate = std::sync::Barrier::new(6);

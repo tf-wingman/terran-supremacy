@@ -33,7 +33,7 @@ impl Editor {
             projects: vec![project],
         };
         terran_server::store::seed(&pool, &blank).await?;
-        let root = tempfile::tempdir()?;
+        let root = tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)?;
         let editor = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let preview = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = editor.local_addr()?.port();

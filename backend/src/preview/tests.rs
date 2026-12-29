@@ -28,7 +28,7 @@ fn rejects_noncanonical_paths_and_private_resources() {
 async fn fixture(index: &str) -> (tempfile::TempDir, u16, Id, Id) {
     let (project, run) = (Id::now_v7(), Id::now_v7());
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().to_path_buf();
+    let root = temp.path().canonicalize().unwrap();
     let dir = root.join(project.to_string()).join(run.to_string());
     fs::create_dir_all(dir.join("assets")).unwrap();
     fs::write(dir.join("index.html"), index).unwrap();

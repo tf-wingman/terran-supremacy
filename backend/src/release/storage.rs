@@ -1,42 +1,104 @@
-//! Linux descriptor-relative I/O. Every lookup inside a release rejects symlinks
-//! and mount crossings in the same syscall that opens the file.
+//! Descriptor-relative I/O. Never follow symlinks or cross filesystems inside
+//! the managed root.
 use super::*;
 use rustix::fs::{
-    AtFlags, Dir, Mode, OFlags, RenameFlags, ResolveFlags, fchmod, mkdirat, openat2, renameat_with,
-    unlinkat,
+    AtFlags, Dir, Mode, OFlags, RenameFlags, fchmod, mkdirat, renameat_with, unlinkat,
 };
 use rustix::io::Errno;
 use std::{
     ffi::OsStr,
     fs::File,
     io::{Read, Write},
-    os::{fd::AsRawFd, unix::fs::MetadataExt},
+    os::unix::fs::MetadataExt,
     path::{Component, Path},
 };
 
-const WITHIN: ResolveFlags = ResolveFlags::NO_SYMLINKS
-    .union(ResolveFlags::BENEATH)
-    .union(ResolveFlags::NO_XDEV);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Root,
+    Release,
+}
 
-fn directory(parent: &File, name: &OsStr, create: bool, flags: ResolveFlags) -> Result<File> {
-    let open = || {
-        openat2(
-            parent,
-            name,
-            OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            flags,
-        )
-    };
+#[cfg(target_os = "linux")]
+fn open_relative(
+    parent: &File,
+    name: &OsStr,
+    flags: OFlags,
+    mode: Mode,
+    scope: Scope,
+) -> rustix::io::Result<File> {
+    use rustix::fs::{ResolveFlags, openat2};
+    let mut resolve = ResolveFlags::NO_SYMLINKS | ResolveFlags::BENEATH;
+    if scope == Scope::Release {
+        resolve |= ResolveFlags::NO_XDEV;
+    }
+    Ok(openat2(parent, name, flags | OFlags::CLOEXEC, mode, resolve)?.into())
+}
+
+#[cfg(target_os = "macos")]
+fn open_relative(
+    parent: &File,
+    name: &OsStr,
+    flags: OFlags,
+    mode: Mode,
+    scope: Scope,
+) -> rustix::io::Result<File> {
+    use rustix::fs::{FileType, fstat, openat, statat};
+    // Walk one child at a time. Pin and check each directory before using
+    // it for another lookup, including intermediate components of file reads.
+    let mut dir = None;
+    let mut parts = Path::new(name).components().peekable();
+    while let Some(part) = parts.next() {
+        let Component::Normal(child) = part else {
+            return Err(Errno::INVAL);
+        };
+        let base = dir.as_ref().unwrap_or(parent);
+        let (access, mode) = if parts.peek().is_some() {
+            (OFlags::DIRECTORY, Mode::empty())
+        } else {
+            (flags, mode)
+        };
+        // Darwin lacks O_PATH. Reject special files before opening and
+        // recheck the descriptor in case the name was replaced meanwhile.
+        let expected = if access == OFlags::RDONLY {
+            let info = statat(base, child, AtFlags::SYMLINK_NOFOLLOW)?;
+            let kind = FileType::from_raw_mode(info.st_mode);
+            if !kind.is_dir() && !kind.is_file() {
+                return Err(Errno::INVAL);
+            }
+            Some((info.st_dev, info.st_ino))
+        } else {
+            None
+        };
+        let file = openat(
+            base,
+            child,
+            access | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY,
+            mode,
+        )?;
+        let info = fstat(&file)?;
+        if scope == Scope::Release && fstat(base)?.st_dev != info.st_dev {
+            return Err(Errno::XDEV);
+        }
+        if expected.is_some_and(|id| id != (info.st_dev, info.st_ino)) {
+            return Err(Errno::INVAL);
+        }
+        dir = Some(file.into());
+    }
+    dir.ok_or(Errno::INVAL)
+}
+
+fn directory(parent: &File, name: &OsStr, create: bool, scope: Scope) -> Result<File> {
+    let open = || open_relative(parent, name, OFlags::DIRECTORY, Mode::empty(), scope);
     match open() {
         Err(Errno::NOENT) if create => {
             match mkdirat(parent, name, Mode::RWXU) {
                 Ok(()) | Err(Errno::EXIST) => (),
                 Err(e) => return Err(e.into()),
             }
-            Ok(open()?.into())
+            Ok(open()?)
         }
-        result => Ok(result?.into()),
+        result => Ok(result?),
     }
 }
 
@@ -47,43 +109,39 @@ fn project_dir(root: &Path, project: Id, create: bool) -> Result<File> {
         match part {
             Component::RootDir | Component::CurDir => continue,
             Component::Normal(name) => {
-                dir = directory(
-                    &dir,
-                    name,
-                    create,
-                    ResolveFlags::NO_SYMLINKS | ResolveFlags::BENEATH,
-                )
-                .context("Cannot open the managed projects directory")?;
+                dir = directory(&dir, name, create, Scope::Root)
+                    .context("Cannot open the managed projects directory")?;
             }
             _ => anyhow::bail!("Use a project root without parent components"),
         }
     }
-    directory(&dir, OsStr::new(&project.to_string()), create, WITHIN)
-        .context("Cannot open this project's releases")
+    directory(
+        &dir,
+        OsStr::new(&project.to_string()),
+        create,
+        Scope::Release,
+    )
+    .context("Cannot open this project's releases")
 }
 
 fn release_dir(project: &File, run: Id) -> Result<File> {
-    directory(project, OsStr::new(&run.to_string()), false, WITHIN)
+    directory(project, OsStr::new(&run.to_string()), false, Scope::Release)
         .context("Cannot open this release")
 }
 
-fn fd_path(file: &File) -> String {
-    format!("/proc/self/fd/{}", file.as_raw_fd())
-}
-
 fn open_entry(parent: &File, path: &str) -> Result<File> {
-    // Inspect the inode without activating a device or blocking on a FIFO.
-    // Reopen that pinned inode, never the mutable user path.
-    let fd = File::from(
-        openat2(
-            parent,
-            path,
-            OFlags::PATH | OFlags::CLOEXEC,
-            Mode::empty(),
-            WITHIN,
-        )
-        .context("Missing or unsafe release entry")?,
-    );
+    #[cfg(target_os = "linux")]
+    let access = OFlags::PATH;
+    #[cfg(target_os = "macos")]
+    let access = OFlags::RDONLY;
+    let fd = open_relative(
+        parent,
+        OsStr::new(path),
+        access,
+        Mode::empty(),
+        Scope::Release,
+    )
+    .context("Missing or unsafe release entry")?;
     let meta = fd.metadata()?;
     ensure!(
         meta.is_dir() || (meta.is_file() && meta.nlink() == 1),
@@ -93,7 +151,14 @@ fn open_entry(parent: &File, path: &str) -> Result<File> {
         meta.is_dir() || meta.len() <= MAX_FILE as u64,
         "Release file exceeds 128 KiB"
     );
-    Ok(File::open(fd_path(&fd))?)
+    // Linux inspects via O_PATH before activating a device or opening a FIFO.
+    // Reopen that pinned inode, never the mutable user path.
+    #[cfg(target_os = "linux")]
+    let fd = {
+        use std::os::fd::AsRawFd;
+        File::open(format!("/proc/self/fd/{}", fd.as_raw_fd()))?
+    };
+    Ok(fd)
 }
 
 fn read_text(file: File, path: &str) -> Result<String> {
@@ -216,17 +281,17 @@ fn write_new(stage: &File, path: &str, body: &str) -> Result<()> {
     let name = parts.next().context("Missing release file name")?;
     if let Some(parent) = parts.next() {
         for part in parent.split('/') {
-            dir = directory(&dir, OsStr::new(part), true, WITHIN)?;
+            dir = directory(&dir, OsStr::new(part), true, Scope::Release)?;
         }
     }
     // This descriptor is the only writer. Each new inode starts read-only.
-    let mut file = File::from(openat2(
+    let mut file = open_relative(
         &dir,
-        name,
-        OFlags::WRONLY | OFlags::EXCL | OFlags::CREATE | OFlags::CLOEXEC,
+        OsStr::new(name),
+        OFlags::WRONLY | OFlags::EXCL | OFlags::CREATE,
         Mode::RUSR,
-        WITHIN,
-    )?);
+        Scope::Release,
+    )?;
     file.write_all(body.as_bytes())?;
     file.sync_all()?;
     Ok(())
@@ -242,7 +307,7 @@ fn seal(stage: &File, tree: &Tree) -> Result<()> {
         }
     }
     for parent in parents.into_iter().rev() {
-        let dir = directory(stage, OsStr::new(parent), false, WITHIN)?;
+        let dir = directory(stage, OsStr::new(parent), false, Scope::Release)?;
         fchmod(&dir, mode)?;
         dir.sync_all()?;
     }
@@ -262,7 +327,7 @@ fn discard(stage: &File) -> Result<()> {
             continue;
         }
         if entry.file_type().is_dir() {
-            discard(&directory(stage, OsStr::new(name), false, WITHIN)?)?;
+            discard(&directory(stage, OsStr::new(name), false, Scope::Release)?)?;
             unlinkat(stage, name, AtFlags::REMOVEDIR)?;
         } else {
             unlinkat(stage, name, AtFlags::empty())?;
@@ -294,9 +359,10 @@ pub fn publish(
 
     let name = format!(".stage-{}", Id::now_v7());
     mkdirat(&project, &name, Mode::RWXU)?;
-    let stage = directory(&project, OsStr::new(&name), false, WITHIN).inspect_err(|_| {
-        let _ = unlinkat(&project, &name, AtFlags::REMOVEDIR);
-    })?;
+    let stage =
+        directory(&project, OsStr::new(&name), false, Scope::Release).inspect_err(|_| {
+            let _ = unlinkat(&project, &name, AtFlags::REMOVEDIR);
+        })?;
     let commit = || {
         for (path, body) in &tree {
             write_new(&stage, path, body).with_context(|| format!("Cannot stage {path}"))?;
