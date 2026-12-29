@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Exercise the installed command as an ordinary desktop user in a fresh profile.
+# For headless Linux, use xvfb-run -a scripts/test-package.
+set -euo pipefail
+umask 077
+unset TERRAN_DATABASE_URL TERRAN_PROJECTS OPENAI_API_KEY TERRAN_BIN_DIR
+export TERRAN_PORT=$((21000 + RANDOM % 8000))
+export TERRAN_PREVIEW_PORT=$((TERRAN_PORT + 1))
+url=http://127.0.0.1:$TERRAN_PORT
+terran-supremacy --help
+tmp=$(mktemp -d)
+cd -P "$tmp"
+tmp=$PWD
+export XDG_STATE_HOME=$PWD/state
+state=$XDG_STATE_HOME/terran-supremacy-v2
+pid=
+cleanup() {
+    if [[ -n $pid ]]; then
+        kill -TERM "$pid" 2>/dev/null || true
+        wait "$pid" || true
+    fi
+    if [[ -e $state/postgres/postmaster.pid ]]; then
+        echo "Database still running in $state" >&2
+    else
+        cd /
+        rm -rf -- "$tmp"
+    fi
+}
+trap cleanup EXIT
+request() {
+    curl -q --noproxy '*' -fsS --max-time 10 "$@"
+}
+start() {
+    terran-supremacy "$@" &
+    pid=$!
+    for _ in {1..250}; do
+        kill -0 "$pid" || return 1
+        if [[ -s $state/postgres/postmaster.pid ]] && request "$url/api/health" >health 2>/dev/null; then
+            cat health
+            echo
+            return
+        fi
+        sleep 0.2
+    done
+    echo "Startup timed out" >&2
+    return 1
+}
+stop() {
+    local status=0
+    kill -TERM "$pid"
+    wait "$pid" || status=$?
+    pid=
+    [[ $status == 143 && ! -e $state/postgres/postmaster.pid ]]
+    ! request "$url/api/health" >/dev/null 2>&1
+}
+
+start --web
+request "$url/" >index.html
+grep -q '<title>Terran Supremacy</title>' index.html
+for file in launch.css crest.png orbit.jpg ChakraPetch-SemiBold.ttf pkg/launcher{.js,_bg.wasm} pkg/{webgpu,webgl}/editor{.js,_bg.wasm}; do
+    request "$url/$file" >asset
+    [[ -s asset ]]
+    if [[ $file == *.wasm ]]; then
+        [[ $(od -An -tx1 -N4 asset | tr -d '[:space:]') == 0061736d ]]
+    fi
+done
+echo 'Verified web files and both WebAssembly renderers.'
+request "$url/api/library" >library
+grep -q '"name":"Atlas Commerce"' library
+sed 's/"name":"Atlas Commerce"/"name":"Saved by package test"/' library >edited
+request -H 'X-Terran: editor' -H 'Content-Type: application/json' --data-binary @edited "$url/api/library" >revision
+[[ $(<revision) == 1 ]]
+stop
+export TERRAN_WINDOWED=1 TERRAN_CAPTURE=$PWD/frame.png
+start
+request "$url/api/library" >reopened
+grep -q '"name":"Saved by package test"' reopened
+echo 'Verified project persistence across restart.'
+for _ in {1..300}; do
+    kill -0 "$pid"
+    if [[ -s frame.png ]]; then break; fi
+    sleep 0.2
+done
+[[ -s frame.png ]]
+sleep 1
+kill -0 "$pid"
+stop
+[[ $(od -An -tx1 -N8 frame.png | tr -d '[:space:]') == 89504e470d0a1a0a ]]
+if [[ -n ${TERRAN_TEST_FRAME:-} ]]; then cp frame.png "$TERRAN_TEST_FRAME"; fi
+echo 'Verified native rendering and private database shutdown.'
