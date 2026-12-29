@@ -11,6 +11,7 @@ terran_fail() {
 }
 
 usage='Usage: scripts/play [--web | --server]'
+if [[ -f VERSION ]]; then usage='Usage: terran-supremacy [--web | --server]'; fi
 (( $# <= 1 )) || terran_fail "$usage"
 case ${1:-} in
     '') mode=native ;;
@@ -29,7 +30,20 @@ for port in "$TERRAN_PORT" "$TERRAN_PREVIEW_PORT"; do
 done
 [[ $TERRAN_PORT != "$TERRAN_PREVIEW_PORT" ]] || terran_fail 'Choose distinct editor and preview ports.'
 url=http://127.0.0.1:$TERRAN_PORT
-version=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
+bin=${TERRAN_BIN_DIR:-}
+if [[ -f VERSION ]]; then
+    version=$(<VERSION)
+    bin=$PWD/bin
+    # Packaged helpers and PostgreSQL installations outside the default PATH.
+    export PATH="$bin:$PATH"
+    if [[ $OSTYPE == darwin* ]]; then
+        PATH="$PATH:/Applications/Postgres.app/Contents/Versions/18/bin:/opt/homebrew/opt/postgresql@18/bin"
+    else
+        PATH="$PATH:/usr/lib/postgresql/18/bin"
+    fi
+else
+    version=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
+fi
 state=${XDG_STATE_HOME:-$HOME/.local/state}/terran-supremacy-v2
 export TERRAN_PROJECTS=${TERRAN_PROJECTS:-$state/projects}
 database_url=${TERRAN_DATABASE_URL:-}
@@ -45,7 +59,6 @@ terran_web_stale() {
     [[ -n $(find game station launcher Cargo.toml Cargo.lock scripts/web -type f -newer "$oldest" -print -quit) ]]
 }
 
-bin=${TERRAN_BIN_DIR:-}
 if [[ -z $bin ]]; then
     packages=(-p terran-server)
     if [[ $mode == native ]]; then packages+=(-p editor); fi
@@ -154,7 +167,7 @@ while ! terran_ready; do
             flock -n 7 || terran_fail 'This private database is busy. Use a different XDG_STATE_HOME for an independent service.'
             terran_start_database "$state" 7>&- 8>&- 9>&-
         fi
-        "$bin/terran-server" 7>&- 8>&- 9>&- &
+        TERRAN_ROOT=$PWD "$bin/terran-server" 7>&- 8>&- 9>&- &
         server=$!
         unset TERRAN_DATABASE_URL
         deadline=$((SECONDS + 45))

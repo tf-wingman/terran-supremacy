@@ -18,6 +18,7 @@ MOCK_VERSION=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
 
 cat > "$tmp/terran-server" <<'EOF'
 #!/usr/bin/env bash
+[[ $TERRAN_ROOT == "$PWD" ]] || exit 1
 echo "$$" > "$CASE/host"
 echo start >> "$CASE/starts"
 exec sleep 90
@@ -77,6 +78,21 @@ terran_test_start finished
 terran_test_activity false
 terran_test_exit "$owner" 7
 terran_test_stopped "$host" 2>/dev/null
+
+# Installed resources may move and have no Cargo workspace or compiler.
+package="$tmp/installed copy"
+mkdir -p "$package/scripts/lib" "$package/bin"
+cp scripts/play "$package/scripts/"
+cp scripts/lib/postgres.sh "$package/scripts/lib/"
+cp "$tmp/editor" "$tmp/terran-server" "$package/bin/"
+echo "$MOCK_VERSION" > "$package/VERSION"
+export CASE=$tmp/installed
+mkdir "$CASE"
+terran_test_activity false
+touch "$CASE/local.close"
+CLIENT=local TERRAN_BIN_DIR=/nonexistent "$package/scripts/play"
+[[ -f $CASE/local.started ]]
+terran_test_stopped "$(<"$CASE/host")" 2>/dev/null
 
 # An agent accepted after startup keeps the process alive. A failed probe
 # cannot count as completion, and a second editor can take a lease mid-job.

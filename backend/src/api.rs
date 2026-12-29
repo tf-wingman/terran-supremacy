@@ -128,9 +128,7 @@ pub fn router(fleet: Fleet, port: u16) -> Router {
                     .on_upgrade(|s| realtime::serve(s, true))
             }),
         )
-        .fallback_service(ServeDir::new(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web"),
-        ))
+        .fallback_service(ServeDir::new(config::root().join("web")))
         .layer(DefaultBodyLimit::max(24 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(port, guard))
         .with_state(fleet)

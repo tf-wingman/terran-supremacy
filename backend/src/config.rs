@@ -1,4 +1,15 @@
-use std::{env, fs, path::Path};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+/// The launcher supplies the installed resource directory. Direct Cargo runs
+/// still resolve web files and local credentials beside the workspace manifest.
+pub(crate) fn root() -> PathBuf {
+    env::var_os("TERRAN_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
+}
 
 /// Never include parse errors in logs. TOML errors can contain the original line.
 fn read_key(path: &Path) -> Option<String> {
@@ -18,7 +29,7 @@ pub fn openai_key() -> Option<String> {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| {
-            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+            let root = root();
             [".env.toml", ".env.toml.example"]
                 .iter()
                 .filter_map(|name| read_key(&root.join(name)))
