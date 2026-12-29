@@ -5,7 +5,7 @@ use std::{
 
 /// The launcher supplies the installed resource directory. Direct Cargo runs
 /// still resolve web files and local credentials beside the workspace manifest.
-pub(crate) fn root() -> PathBuf {
+pub fn root() -> PathBuf {
     env::var_os("TERRAN_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
