@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Build on the target OS. The portable web bundle can be built once with scripts/web.
+set -euo pipefail
+umask 022
+out=${1:-/srv/build/terran-supremacy/packages}
+mkdir -p "$out"
+out=$(cd -P "$out" && pwd)
+cd -P -- "$(dirname -- "$0")/.."
+version=$(awk -F'"' '/^version = / { print $2; exit }' Cargo.toml)
+work=$(mktemp -d "$out/stage.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+root=$work/root
+app=$root/usr/lib/terran-supremacy
+if [[ $OSTYPE == darwin* ]]; then
+    app="$root/Applications/Terran Supremacy.app/Contents/Resources"
+fi
+bin=${CARGO_TARGET_DIR:-target}/release
+assets=(web/pkg/launcher{.js,_bg.wasm} web/pkg/{webgpu,webgl}/editor{.js,_bg.wasm})
+for asset in "${assets[@]}"; do
+    [[ -s $asset ]] || { echo "Missing $asset. Run scripts/web first." >&2; exit 1; }
+done
+cargo build --release --locked -p editor -p terran-server
+mkdir -p "$app"/{bin,scripts/lib,web/pkg/{webgpu,webgl},licenses}
+install -m755 "$bin/editor" "$bin/terran-server" "$app/bin/"
+install -m755 scripts/play "$app/scripts/"
+install -m644 scripts/lib/postgres.sh "$app/scripts/lib/"
+install -m644 LICENSE game/assets/OFL.txt "$app/licenses/"
+install -m644 notes/flight-manual.md "$app/"
+echo "$version" > "$app/VERSION"
+install -m644 web/{index.html,launch.css,crest.png,orbit.jpg,ChakraPetch-SemiBold.ttf} "$app/web/"
+for asset in "${assets[@]}"; do
+    install -m644 "$asset" "$app/$asset"
+done
+
+if [[ $OSTYPE == darwin* ]]; then
+    /bin/bash packaging/macos/build "$root" "$version" "$out"
+    exit
+fi
+
+# shellcheck source=/dev/null
+source /etc/os-release
+mkdir -p "$root/usr/"{bin,share/{applications,pixmaps}}
+printf '%s\n' '#!/bin/sh' 'exec /usr/lib/terran-supremacy/scripts/play "$@"' > "$root/usr/bin/terran-supremacy"
+chmod 755 "$root/usr/bin/terran-supremacy"
+install -m644 packaging/terran-supremacy.desktop "$root/usr/share/applications/"
+install -m644 game/assets/crest.png "$root/usr/share/pixmaps/terran-supremacy.png"
+case $ID in
+    arch)
+        cp packaging/PKGBUILD "$work/"
+        cd "$work"
+        TERRAN_VERSION=$version PKGDEST="$out" makepkg --nodeps --force
+        ;;
+    debian|ubuntu)
+        cd "$work"
+        arch=$(dpkg --print-architecture)
+        if [[ $ID == debian ]]; then
+            release=$version-1+deb$VERSION_ID
+        else
+            release=$version-1ubuntu$VERSION_ID
+        fi
+        mkdir debian "$root/DEBIAN"
+        touch debian/control
+        shlibs=$(dpkg-shlibdeps -O "$app/bin/editor" "$app/bin/terran-server")
+        cat > "$root/DEBIAN/control" <<CONTROL
+Package: terran-supremacy
+Version: $release
+Section: devel
+Priority: optional
+Architecture: $arch
+Maintainer: Local builder <root@localhost>
+Installed-Size: $(du -sk "$root/usr" | cut -f1)
+Depends: ${shlibs#shlibs:Depends=}, bash, curl, util-linux, postgresql-18, postgresql-client-18, zenity | kdialog,
+ libx11-6, libxi6, libxcursor1, libxrandr2, libxkbcommon-x11-0, libwayland-cursor0, libvulkan1
+Recommends: mesa-vulkan-drivers, bubblewrap
+Description: Terran Supremacy visual architecture editor
+ Native and browser clients with a local project and preview server.
+CONTROL
+        dpkg-deb --root-owner-group --build "$root" "$out/terran-supremacy_${release}_$arch.deb"
+        ;;
+    fedora)
+        rpmbuild --define "_topdir $work" --define "terran_version $version" \
+            -bb packaging/terran-supremacy.spec
+        cp "$work"/RPMS/*/terran-supremacy-*.rpm "$out/"
+        ;;
+    *) echo "Unsupported distribution: $ID" >&2; exit 1 ;;
+esac

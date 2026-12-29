@@ -1,0 +1,15 @@
+pkgname=terran-supremacy
+pkgver=${TERRAN_VERSION:?Run scripts/package}
+pkgrel=1
+pkgdesc='Terran Supremacy visual architecture editor'
+arch=('x86_64')
+license=('MIT' 'OFL-1.1')
+depends=('bash' 'curl' 'util-linux' 'postgresql>=18' 'zenity'
+         'glibc' 'gcc-libs' 'alsa-lib' 'systemd-libs' 'libx11' 'libxi' 'libxcursor'
+         'libxrandr' 'libxkbcommon-x11' 'wayland' 'vulkan-icd-loader')
+optdepends=('vulkan-driver: native renderer' 'bubblewrap: local coding agents')
+options=('!strip' '!debug')
+
+package() {
+    cp -a "$startdir/root/usr" "$pkgdir/"
+}

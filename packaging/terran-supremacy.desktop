@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Terran Supremacy
+Comment=Design projects and explore their architecture
+Exec=terran-supremacy
+Icon=terran-supremacy
+Terminal=false
+Categories=Development;IDE;
+StartupWMClass=terran-supremacy-v2

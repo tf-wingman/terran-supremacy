@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+root=$1 version=$2 out=$3
+bundle="$root/Applications/Terran Supremacy.app"
+contents=$bundle/Contents
+resources=$contents/Resources
+icons=$root/../Terra.iconset
+mkdir -p "$icons" "$contents/MacOS" "$root/usr/local/bin"
+cc -Os -Wall -Wextra -Werror packaging/macos/flock.c -o "$resources/bin/flock"
+rustc --edition=2024 -C opt-level=s -C strip=symbols packaging/macos/launch.rs -o "$contents/MacOS/TerranSupremacy"
+ln -s "/Applications/Terran Supremacy.app/Contents/MacOS/TerranSupremacy" "$root/usr/local/bin/terran-supremacy"
+
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" game/assets/crest.png --out "$icons/icon_${size}x$size.png" >/dev/null
+    double=$((size * 2))
+    sips -z "$double" "$double" game/assets/crest.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil --convert icns -o "$resources/Terra.icns" "$icons"
+cat > "$contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.tf-wingman.terran-supremacy</string>
+<key>CFBundleName</key><string>Terran Supremacy</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleExecutable</key><string>TerranSupremacy</string>
+<key>CFBundleIconFile</key><string>Terra.icns</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$version</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Use the microphone for dictation and conversations with Emma.</string>
+</dict></plist>
+PLIST
+plutil -lint "$contents/Info.plist"
+for binary in "$resources/bin/"* "$bundle"; do
+    codesign --force --sign - "$binary"
+done
+codesign --verify --deep --strict "$bundle"
+pkgbuild --root "$root" --ownership recommended --install-location / \
+    --identifier com.tf-wingman.terran-supremacy --version "$version" \
+    "$out/terran-supremacy-$version-macos-$(uname -m).pkg"
